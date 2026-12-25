@@ -1340,23 +1340,42 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
 
 ### Task 13: Verify acceptance criteria
 
-- [ ] `skills/catalog.json` lists 37 skills and the README headline says 37
-- [ ] each of the ten helpers runs from its own directory with
+- [x] `skills/catalog.json` lists 37 skills and the README headline says 37
+      (37 entries, 37 skill directories, ten in `data-readiness`;
+      `python3 tools/catalog.py` leaves both files unchanged)
+- [x] each of the ten helpers runs from its own directory with
       `python3 -I scripts/analyze.py examples/input.json` and prints the
-      committed `examples/output.json`
-- [ ] each of the ten skills has a test for `pass`, `finding`, `undetermined`
+      committed `examples/output.json` (exit 0 and output identical byte for
+      byte, for all ten)
+- [x] each of the ten skills has a test for `pass`, `finding`, `undetermined`
       and malformed input, and a precedence test wherever its scope block allows
-      both a finding and an undetermined check
-- [ ] every expected number in the tests carries a comment naming its route: by
-      hand, published example, or independent calculation
-- [ ] no helper exceeds 150 lines, or the excess and the reason are recorded in
-      this plan
-- [ ] copy one new skill directory to a temporary location outside the
+      both a finding and an undetermined check (seven skills have a precedence
+      test that asserts `finding` and names both reasons. Three have none,
+      because no input can give both: `recorder-clock-alignment`,
+      `inter-annotator-agreement` and `score-threshold-calibration`. This was
+      checked in each helper, and the test module says so at each class)
+- [x] every expected number in the tests carries a comment naming its route: by
+      hand, published example, or independent calculation (all of
+      `tests/test_input_checks.py` was read. 81 comments were added or reworded
+      where a number had no route or the route was not named, one comment that
+      contradicted its assertion was corrected, and one assertion now names a
+      fourth reason it only counted before. Not counted as expected numbers:
+      the number of reasons where the test names each reason, exit codes, and
+      the form checks of the helper methods)
+- [x] no helper exceeds 150 lines, or the excess and the reason are recorded in
+      this plan (118 to 150 lines; four helpers are at 150)
+- [x] copy one new skill directory to a temporary location outside the
       repository and run its helper there, to confirm it is self-contained
-- [ ] `git diff main --name-only -- skills/` shows no existing helper or example
-- [ ] run the full suite on both CI interpreters:
+      (done for all ten, outside any git repository; `model-input-contract-check`
+      also finds its registry when run from another working directory)
+- [x] `git diff main --name-only -- skills/` shows no existing helper or example
+      (compared with `origin/main` at 4706e0d, because the local `main` is
+      stale: besides the ten new directories only `skills/catalog.json` and the
+      `description:` line of the seven `SKILL.md` files of task 12 differ)
+- [x] run the full suite on both CI interpreters:
       `mise exec python@3.11 -- python -m unittest discover -s tests -v` and
       `mise exec python@3.13 -- python -m unittest discover -s tests -v`
+      (429 tests pass on Python 3.11.18 and on 3.13.18)
 
 ### Task 14: [Final] Update documentation and open the pull request
 
