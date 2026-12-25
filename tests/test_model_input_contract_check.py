@@ -336,6 +336,25 @@ class ModelInputContractCheckTests(InputCheckTests):
         entry["licenses"]["weights"]["note"] = "two pages disagree"
         output = self.compare(registry=self.registry(entry))
         self.assertEqual(output["licenses"]["weights"]["note"], "two pages disagree")
+        # A licence is echoed whole, so every value in it has to be one that
+        # JSON can hold. NaN and Infinity are not, at any depth, although the
+        # Python reader accepts them: the entry is malformed.
+        for key in self.LICENSES:
+            for extra in (math.nan, math.inf, [1, {"x": -math.inf}]):
+                with self.subTest(key=key, extra=extra):
+                    entry = self.entry()
+                    entry["licenses"][key]["note"] = extra
+                    wrong = "^registry licenses must hold JSON values only$"
+                    with self.assertRaisesRegex(ValueError, wrong):
+                        self.compare(registry=self.registry(entry))
+        # A value that JSON can hold is echoed, whatever its kind.
+        entry = self.entry()
+        note = {"pages": ["a", 2, None, 0.5]}
+        entry["licenses"]["code"]["note"] = note
+        output = self.compare(registry=self.registry(entry))
+        self.assert_outcome(output, "pass")
+        self.assertEqual(output["licenses"]["code"]["note"], note)
+        json.dumps(output, allow_nan=False)
         # The licences are echoed when a comparison fails or is skipped too.
         output = self.compare(window_s=2.0, channels=None)
         self.assert_outcome(output, "finding")
@@ -401,6 +420,36 @@ class ModelInputContractCheckTests(InputCheckTests):
             with self.subTest(scheme=scheme):
                 output = self.compare(label_scheme=scheme)
                 self.assert_outcome(output, "finding", "label_scheme: declared")
+
+    def test_text_is_compared_in_either_unicode_form(self):
+        # By the Unicode Character Database: the letter o with an acute accent
+        # is the code point U+00F3, or the letter o followed by the combining
+        # acute accent U+0301. The two are canonically equivalent, so a label
+        # scheme, a model name and a checkpoint version match in either
+        # spelling, and in any letter case.
+        composed, decomposed = "C\u00f3digo 2024", "Co\u0301digo 2024"
+        self.assertNotEqual(composed, decomposed)
+        spellings = (composed, decomposed, decomposed.upper())
+        for stated in spellings:
+            registry = self.registry(label_scheme=stated)
+            for declared in spellings:
+                with self.subTest(stated=stated, declared=declared):
+                    output = self.compare(label_scheme=declared, registry=registry)
+                    self.assert_outcome(output, "pass")
+                    self.assertEqual(output["mismatches"], [])
+        # The accent is part of the text: without it the scheme is another.
+        output = self.compare(
+            label_scheme="Codigo 2024", registry=self.registry(label_scheme=decomposed)
+        )
+        self.assert_outcome(output, "finding", "label_scheme: declared")
+        entry = self.entry()
+        entry["name"] = "Red " + composed
+        model = {"name": "red " + decomposed, "version": entry["version"]}
+        output = self.compare(model=model, registry=self.registry(entry))
+        self.assert_outcome(output, "pass")
+        output = self.compare(checkpoint_versions=[composed, decomposed])
+        self.assertIs(output["mixed_checkpoints"], False)
+        self.assert_outcome(output, "pass")
 
     def test_finding_for_mixed_checkpoints(self):
         # By hand: "1.2", "1.1", "1.2" are two distinct versions, named in the

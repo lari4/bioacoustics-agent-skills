@@ -35,11 +35,7 @@ def exact_line(pairs):
 
 
 class RecorderClockAlignmentTests(InputCheckTests):
-    """Offset and drift between two recorder clocks.
-
-    Precedence has no test: a finding needs three pairs, a positive span and a
-    declared limit, and with those nothing is left undetermined.
-    """
+    """Offset and drift between two recorder clocks."""
 
     NAME = "recorder-clock-alignment"
     OUTPUT_KEYS = (
@@ -279,6 +275,104 @@ class RecorderClockAlignmentTests(InputCheckTests):
         # 1000000 / 3 = 333333.333333... ppm.
         output = run(self.NAME, pairs=[[0, 0], [3, 4], [6, 8]], max_residual_s=1)
         self.assertEqual(output["drift_ppm"], 333333.333333)
+
+    def test_drift_is_rounded_from_the_exact_value(self):
+        # By hand: the other clock gains 5 s over 2e12 s, so the drift is
+        # 5 / 2e12 * 1e6 = 0.0000025 ppm, exactly halfway between 0.000002 and
+        # 0.000003. The tie goes to the even digit, 0.000002. The float
+        # nearest to 0.0000025 lies above the tie and would give 0.000003.
+        pairs = [[0, 0], [2000000000000, 2000000000005]]
+        self.assertEqual(run(self.NAME, pairs=pairs)["drift_ppm"], 0.000002)
+
+    def test_finding_for_a_clock_that_does_not_advance(self):
+        # By hand. A clock that reads 5 s at every event: slope 0, so the
+        # drift is (0 - 1) * 1e6 = -1000000 ppm, the offset at the first event
+        # is 5 - 0 = 5 s, and every residual is 0, which a limit of 0 passes.
+        # A clock that counts down by 1 s for each second: slope -1, so the
+        # drift is (-1 - 1) * 1e6 = -2000000 ppm, and the residuals are 0 too.
+        for label, pairs, drift in [
+            ("stands still", [[0, 5], [1, 5], [2, 5]], -1000000.0),
+            ("runs backwards", [[0, 5], [1, 4], [2, 3]], -2000000.0),
+        ]:
+            with self.subTest(label):
+                output = run(self.NAME, pairs=pairs, max_residual_s=0)
+                self.assert_outcome(
+                    output,
+                    "finding",
+                    f"drift_ppm {drift:.6f} is at or below -1000000: "
+                    "the other clock does not advance",
+                )
+                self.assertEqual(len(output["reasons"]), 1)
+                self.assertEqual(output["drift_ppm"], drift)
+                self.assertEqual(output["offset_at_first_event_s"], 5.0)
+                self.assertEqual(output["worst_residual_s"], 0.0)
+
+    def test_a_slow_clock_that_advances_is_not_a_finding(self):
+        # By hand: the other clock counts 1 s for every 1000000 s, so the
+        # slope is 0.000001 and the drift (0.000001 - 1) * 1e6 = -999999 ppm.
+        # All three pairs lie on that line.
+        pairs = [[0, 0], [1000000, 1], [2000000, 2]]
+        output = run(self.NAME, pairs=pairs, max_residual_s=0)
+        self.assert_outcome(output, "pass")
+        self.assertEqual(output["drift_ppm"], -999999.0)
+
+    def test_the_drift_is_judged_as_it_is_reported(self):
+        # By hand: 1 s for every 1e12 s is a slope of 1e-12 and a drift of
+        # -1000000 + 0.000001 = -999999.999999 ppm, which six decimals hold,
+        # so the rate in the conversion, 1 + drift_ppm / 1e6, stays above 0.
+        # 4 s for every 1e13 s is a slope of 4e-13 and a drift of
+        # -999999.9999996 ppm, reported as -1000000.000000: the conversion
+        # would divide by zero, although the slope itself is above zero.
+        output = run(self.NAME, pairs=[[0, 0], [10**12, 1], [2 * 10**12, 2]])
+        self.assert_outcome(output, "undetermined", "max_residual_s is not declared")
+        self.assertEqual(output["drift_ppm"], -999999.999999)
+        self.assertGreater(1 + output["drift_ppm"] / 1e6, 0)
+        output = run(self.NAME, pairs=[[0, 0], [10**13, 4], [2 * 10**13, 8]])
+        self.assert_outcome(output, "finding", "drift_ppm -1000000.000000 is at or")
+        self.assertEqual(output["drift_ppm"], -1000000.0)
+
+    def test_a_finding_comes_before_the_undetermined_checks(self):
+        # By hand: two pairs with the same reading, so the slope is 0 and the
+        # drift -1000000 ppm. Two pairs leave no residual, and no limit is
+        # declared: both are still named, after the finding.
+        output = run(self.NAME, pairs=[[0, 3], [20000, 3]])
+        self.assert_outcome(
+            output,
+            "finding",
+            "drift_ppm -1000000.000000 is at or below -1000000",
+            "2 pairs",
+            "max_residual_s is not declared",
+        )
+        self.assertEqual(len(output["reasons"]), 3)
+        self.assertTrue(output["reasons"][0].startswith("drift_ppm"))
+        # The other finding alone. By hand: a clock that reads 7 s at the
+        # reference times 0, 10000 and 20000 s and 8 s at 30000 s. Its
+        # readings less 7 are the deviations w of displaced(), so the slope
+        # is 0.3 s per 10000 s, the residuals are those of displaced(), worst
+        # 0.4 s, and the drift is (0.00003 - 1) * 1e6 = -999970 ppm, which is
+        # above -1000000.
+        pairs = [[10000 * k, 7 + (k == 3)] for k in range(4)]
+        output = run(self.NAME, pairs=pairs, max_residual_s=0.25)
+        self.assert_outcome(
+            output,
+            "finding",
+            "worst residual 0.400000000 s exceeds max_residual_s 0.250000000",
+        )
+        self.assertEqual(len(output["reasons"]), 1)
+        self.assertEqual(output["drift_ppm"], -999970.0)
+
+    def test_the_conversion_in_skill_md_recovers_the_reference_times(self):
+        # The formula under "Interpretation and handoff" in SKILL.md, applied
+        # to the worked example, whose pairs lie on one line. By hand for the
+        # event k: t_other - t_first - 3 = 20001 * k, and 20001 * k / 1.00005
+        # = 20000 * k.
+        data = example_input(self.NAME)
+        output = run(self.NAME, **data)
+        first = min(reference for reference, _ in data["pairs"])
+        rate = 1 + output["drift_ppm"] / 1e6
+        for reference, other in data["pairs"]:
+            shift = other - first - output["offset_at_first_event_s"]
+            self.assertAlmostEqual(first + shift / rate, reference, places=6)
 
     def test_undetermined_for_two_pairs(self):
         # By construction: 3 s ahead, gaining 1 s over 20000 s = 50 ppm. Two

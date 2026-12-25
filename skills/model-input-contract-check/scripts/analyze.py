@@ -3,6 +3,7 @@
 import json
 import math
 import sys
+import unicodedata
 from functools import partial
 from pathlib import Path
 
@@ -33,8 +34,16 @@ def text(value, name):
 
 
 def fold(value):
-    """Return text without case and with single spaces; a number as it is."""
-    return " ".join(value.split()).casefold() if isinstance(value, str) else value
+    """Return text as it is compared; a number as it is.
+
+    Text is compared without case, with single spaces and in one Unicode form,
+    so that an accented letter matches whether it is one code point or a
+    letter and a combining mark: NFD, case folding, NFD again.
+    """
+    if not isinstance(value, str):
+        return value
+    nfd = partial(unicodedata.normalize, "NFD")
+    return nfd(nfd(" ".join(value.split())).casefold())
 
 
 def unstated(value):
@@ -125,6 +134,12 @@ def analyze(d):
     else:
         terms = obj(entry["licenses"], "registry licenses")
         licenses = {key: cell(terms, key, "licenses") for key in LICENSES}
+        # The licences are echoed whole, a note included, so they have to be
+        # values that JSON can hold. json.loads accepts NaN and Infinity.
+        try:
+            json.dumps(licenses, allow_nan=False)
+        except (TypeError, ValueError):
+            raise ValueError("registry licenses must hold JSON values only") from None
         contract = obj(entry["contract"], "registry contract")
         for field in FIELDS:
             found = cell(contract, field, "contract")

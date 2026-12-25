@@ -93,10 +93,17 @@ reference. The helper takes the least-squares solution. It needs two sensors
 more than the number of dimensions: four in 2-D and five in 3-D.
 
 The helper reads every number as the decimal that was written and makes the
-pair check and the solution in exact fractions, so arrivals written as 0.6 and
-0.8 s differ by exactly 0.2 s. This holds for a number of up to 15 significant
-digits, which is epoch seconds with five decimals. A longer number is read as
-the shortest decimal that gives the same float. The output holds:
+pair check, the solution and the comparison with both limits in exact
+fractions, so arrivals written as 0.6 and 0.8 s differ by exactly 0.2 s. This
+holds for a number of up to 15 significant digits, which is epoch seconds with
+five decimals. A longer number is read as the shortest decimal that gives the
+same float.
+
+A distance is the square root of a fraction, and the helper compares without
+taking the root: it squares both sides. A residual or a shift that equals its
+limit therefore never exceeds it. The residuals and the shift in the output
+are floats, rounded to twelve decimals of a second and to nine of a metre. The
+comparison is not made on these rounded numbers. The output holds:
 
 - `reference_sensor`: the first sensor listed.
 - `impossible_pairs`: every pair of sensors whose arrival times differ by more
@@ -105,11 +112,11 @@ the shortest decimal that gives the same float. The output holds:
 - `residuals_s`: for each sensor other than the reference, the observed arrival
   time difference to the reference less the difference that the position
   implies. Positive means the call arrived later than the position explains.
-- `worst_residual_s`: the largest absolute residual. This is the number
+- `worst_residual_s`: the largest absolute residual. This is the quantity
   compared with `max_residual_s`.
 - `largest_position_shift_m`: how far the position moves, at most, when the
   sound speed and then each arrival time is moved up and down by its
-  uncertainty, one input at a time. This is the number compared with
+  uncertainty, one input at a time. This is the quantity compared with
   `max_position_shift_m`.
 
 A number that could not be computed is `null`. The outcomes are:
@@ -125,6 +132,10 @@ A number that could not be computed is `null`. The outcomes are:
   diagonal entry it started from.
 - `pass`: no pair is impossible, a position was solved, and both the worst
   residual and the largest shift are at or below their declared limits.
+
+A reason gives seconds with nine decimals and metres with six. A residual or
+a shift that exceeds its limit by less than that prints the same number
+twice, and it is still a finding.
 
 ## Interpretation and handoff
 
@@ -158,12 +169,13 @@ hydrophones in a plane cannot be checked this way.
 
 ## Gotchas
 
-- Three rows of `references/sources.md` are marked `no`: the slack in the pair
-  check, the one-at-a-time position shift and the tolerance for an
-  ill-conditioned system. Wahlberg, Møhl and Madsen (2001) could be read only
-  as an abstract, and Spiesberger and Fristrup (1990) could not be opened. So
-  these three are this helper's own simple checks, not a published error
-  analysis.
+- Five rows of `references/sources.md` are marked `no`: the slack in the pair
+  check, the one-at-a-time position shift, the tolerance for an
+  ill-conditioned system, the comparison of a root with a limit by squaring,
+  and the decimals of the output. Wahlberg, Møhl and Madsen (2001) could be
+  read only as an abstract, and Spiesberger and Fristrup (1990) could not be
+  opened. So the first three are this helper's own simple checks, not a
+  published error analysis. The last two are arithmetic of this helper.
 - The shift leaves out sensor position error. In the one array study whose
   abstract could be read, that error had the largest impact on the position.
 - Sound speed is not one number. In sea water it is about 1500 m/s and rises by

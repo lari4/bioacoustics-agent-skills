@@ -215,6 +215,7 @@ class OfflineTests(ProblemTests):
             "from collections import Counter as C",
             "from collections.abc import Mapping",
             "from datetime import datetime",
+            "import unicodedata",
             'import re\nre.compile("x")',
             "evaluate(1)",
             # These names are also the names of modules that are not allowed.

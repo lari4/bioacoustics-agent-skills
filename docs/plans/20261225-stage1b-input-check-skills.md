@@ -197,8 +197,8 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
 - Computes: least-squares line `t_other = a + rate * t_reference`;
   `offset_at_first_event_s` (fitted `t_other` minus `t_reference` at the first
   reference time, so absolute timestamps give a meaningful number);
-  `drift_ppm` as `(rate - 1) * 1e6`, rounded to six decimals; `span_s` covered
-  by the sync events; the residual standard deviation `residual_sd_s`, with the
+  `drift_ppm` as `(rate - 1) * 1e6`, rounded to six decimals from the exact
+  value, a tie to the even digit; `span_s` covered by the sync events; the residual standard deviation `residual_sd_s`, with the
   divisor n - 2 that the cited source states (NIST/SEMATECH e-Handbook, section
   4.4.3.1; this replaces the "RMS residual" the plan first named, because the
   source defines and names the quantity with that divisor); worst absolute
@@ -209,11 +209,21 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   the binary value of each float, so that a worst residual of 0.2 s exceeded
   a limit written as 0.2. Changed after the review, with a row in
   `references/sources.md`.
-- `finding`: worst residual exceeds `max_residual_s`.
+- `finding`: worst residual exceeds `max_residual_s`; or `drift_ppm`, as
+  reported, is -1000000 or below, which is a fitted rate of zero or less. The
+  first version passed three pairs with the same reading of the other clock
+  (rate 0, residuals 0), and the conversion in `SKILL.md` then divided by
+  zero. Added after the external review: a clock counts oscillations, so its
+  time rises with the reference time, and the conversion divides by the rate
+  (two rows in `references/sources.md`). The drift is judged at the six
+  decimals reported, so that the rate a caller computes from the output is
+  above zero whenever the outcome is not a finding. This finding needs no
+  limit and no third pair, so a finding and an undetermined check can now
+  occur together.
 - `undetermined`: one or two pairs (two points leave no residual); zero time
   span; `max_residual_s` not declared. An empty list is malformed.
-- `pass`: three or more pairs, a positive span, and the worst residual within
-  `max_residual_s`.
+- `pass`: three or more pairs, a positive span, a drift above -1000000 ppm
+  and the worst residual within `max_residual_s`.
 
 **`tdoa-localization`**
 - Input: `sensors` (name to coordinates in metres, all 2-D or all 3-D),
@@ -237,6 +247,14 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   two sensors was reported as an impossible pair whenever its arrival times
   were not exact in binary (0.6 and 0.8 s for sensors 300 m apart at 1500
   m/s). Changed after the review, with a row in `references/sources.md`.
+- A residual and the shift are compared with their limits in exact fractions,
+  without a root being taken: both sides are squared. The first version
+  compared floats, so that a worst residual of exactly 0.00012 s, computed as
+  0.0001200000000000002 s, exceeded a limit written as 0.00012. The residuals
+  in the output are rounded to twelve decimals and the shift to nine. Changed
+  after the external review, with two rows marked `no` in
+  `references/sources.md`: the comparison is derived for this helper and the
+  decimals are its choice.
 - Computes, in exact fractions:
   - pair feasibility with slack: an arrival-time difference is impossible when
     it exceeds separation divided by (sound speed minus its uncertainty), plus
@@ -272,6 +290,15 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   level over the window, each with its reference written out for the medium;
   combined uncertainty as root sum of squares. The reference strings, including
   the exposure reference in air, are taken from the verified source.
+- The component uncertainties and the limit are read as the decimals that
+  were written, and the sum of the squares is compared with the square of the
+  limit in fractions. The first version compared `math.hypot` of the floats
+  with the float limit, so that components of 0.21 and 0.28 dB exceeded a
+  limit written as 0.35, with a reason that printed 0.350000 twice, and the
+  outcome differed between Python 3.11 and 3.13 for some inputs. The combined
+  uncertainty in the output is rounded to six decimals from the exact root, a
+  tie going up. Changed after the external review, with a row in
+  `references/sources.md`.
 - `finding`: a sensitivity in decibels whose sign is implausible for its unit;
   `clipped_samples` above zero; combined uncertainty above `max_uncertainty_db`.
   With an implausible sign no level is returned. The sign is read in the unit
@@ -315,11 +342,27 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   to the first row and counted. This is normal export behaviour and is not a
   finding. Where the table names a file, the rows must share the file too.
 - Where a Raven table has `File Offset (s)`, the start of an event is that
-  offset and its end the offset plus end less begin, computed in `fractions`
-  from the decimal values of the cells, so that an event that ends with its
-  file is not put past the end by a float remainder. The file is read from
-  `Begin File`, or from `Begin Path`, which is the column BirdNET-Analyzer
-  writes.
+  offset and its end the offset plus end less begin, computed exactly from
+  the digits of the three cells with `decimal`, so that an event that ends
+  with its file is not put past the end by a float remainder. The file is
+  read from `Begin File`, or from `Begin Path`, which is the column
+  BirdNET-Analyzer writes.
+- Changed after the external review, each with a row in
+  `references/sources.md`. (1) The end was computed in fractions built from
+  the floats, so cells of more than 15 digits were already rounded: begin
+  3659.7000000000003, end 3660.0000000000003 and offset 59.7 gave
+  60.0000000000002 and a finding at a duration of 60 s. The sum is now made
+  on the text of the cells, in a decimal context of 1000 digits that fails
+  where a result is not exact; only then are the floats used. (2) With both
+  `Begin File` and `Begin Path`, the files /A/01.wav and /B/01.wav both gave
+  the recording 01.wav and a pass. One name with more than one path is now a
+  finding. (3) A BirdNET csv result was split into lines before the csv
+  reader saw it, so a quoted field with a line end became two detections. The
+  whole text now goes to the reader in strict mode: a row may run over
+  several lines, `source_row` is the line it starts on, and a quote that is
+  not closed is malformed. (4) A byte order mark before a quoted first header
+  was removed after the csv reader had read it as part of the cell, so the
+  first column was reported missing. It is removed before the text is read.
 - `finding`: collapsed Raven rows that disagree in a time, the file offset,
   a frequency or, when `label_column` is given, the label; a row of a Raven
   table or of a BirdNET csv result with a cell that is not blank after the
@@ -383,7 +426,10 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   1 over its ratings less one; every disagreeing label pair with the plain
   number of rating pairs that carry it, most frequent first; the number of
   items used and the number dropped for having fewer than two ratings.
-- `finding`: alpha below `minimum_alpha`.
+- `finding`: alpha below `minimum_alpha`. Alpha is computed in fractions and
+  compared as the number in the result, the float nearest to it, so a
+  minimum copied from a result is met by it. Stated after the external
+  review, with a row in `references/sources.md`; the helper did so before.
 - `undetermined`: after dropping items with fewer than two ratings, no item
   remains or only one label value is observed (chance-corrected agreement is
   undefined); `minimum_alpha` not declared.
@@ -428,6 +474,15 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   F1 is `null` when precision or recall is. Average precision is 0 with
   reference events and no detection, and `null` without a reference event.
 - `finding`: a defined metric below its declared minimum, naming the label.
+  The metric is compared as the number in the result, the float nearest to
+  the ratio of the two counts, so a minimum copied from a result is met by
+  it. Stated after the external review; the helper did so before.
+- The quantile of the Wilson interval is taken at the lower tail,
+  (1 - level) / 2, with its sign turned. Changed after the external review:
+  the upper tail, (1 + level) / 2, is the float 1.0 for the allowed level
+  0.9999999999999999, which raised `StatisticsError`, and it lost digits for
+  a level such as 0.999999999999, where the sixth decimal of a limit was
+  wrong by one.
 - `undetermined`: a declared minimum whose metric is `null`; a minimum not
   declared; `reference` and `detections` both empty, so there is no label to
   evaluate. Either list alone may be empty.
@@ -460,15 +515,34 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   at or below every incorrect one): the score does not predict correctness; a
   target above the fitted probability at the highest validated score: "not
   reached within the validated range", with no threshold returned.
-  The helper never clamps and never extrapolates. The slope is read at the
-  nine decimals reported, so a slope that is reported as 0 counts as zero. The
-  score at which the line reaches the target is compared with the lowest and
-  the highest validated score at nine decimals too.
+  The helper never extrapolates. The slope is read at the nine decimals
+  reported, so a slope that is reported as 0 counts as zero.
+- Changed after the external review, which found two outcomes that floats
+  decided. (1) For the scores 0.25 and 0.2500001, each with 3 of 4 correct,
+  the slope is exactly zero, and the fit gave 2e-9 on Python 3.13, a pass,
+  and -4e-9 on Python 3.11, a finding. The sign of the slope is now exact: it
+  is the sign of the mean correct score less the mean incorrect score, in
+  fractions from the scores as written, and a slope of that sign zero is
+  reported as 0. The fit is made on standard scores (score less mean, over
+  the largest distance from the mean), worked out in fractions, and every sum
+  is `math.fsum`, so the output does not depend on the order of the rows or
+  on the version of Python. Scores of any size are fitted. (2) A threshold
+  was rounded after it was held inside the range, so that with the highest
+  score at 2.9999999997 the threshold 3.0 was above every validated
+  detection. A validated score now reaches the target when the fitted
+  probability there is not below the target at nine decimals; the target is
+  not reached when the highest score does not reach it and met at the lowest
+  score when that one does. The threshold is the score at which the line
+  reaches the target, rounded to nine decimals, and where that rounding would
+  change which validated detections lie at or above it, it is the lowest
+  validated score that reaches the target, as written. The first version
+  compared scores at nine decimals instead, which a float remainder decided
+  for scores a million apart.
 - `undetermined`: only one outcome class; all scores identical; separation in
   the expected direction (every incorrect detection scores at or below every
   correct one), where no finite fit exists; an iteration that does not
-  converge within its cap, or that ends on a number that is not finite, as for
-  scores whose squares are beyond a float.
+  converge within its cap, or a fitted number beyond the largest float, as
+  the slope is for scores that differ by 1e-308 or so.
 - `pass`: a finite fit with a positive slope and a threshold inside the
   validated range. When the target is already met at the lowest validated
   score, the threshold is that score and the output says so, in
@@ -504,14 +578,21 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
 - Computes: the list of mismatches between `declared` and the registry entry,
   each with the source of the registry value; the list of skipped fields;
   the three licence fields, echoed whole with their source and never compared,
-  so no licence value changes the outcome; a flag when more than one checkpoint
+  so no licence value changes the outcome (a licence must hold JSON values
+  only: a `note` of `NaN` in a supplied registry used to give a result that
+  is not JSON, which only the command refused; changed after the external
+  review, with a row in `references/sources.md`); a flag when more than one checkpoint
   version is listed; a note when the recording rate differs from the model
   input rate, which is the rate the entry states, or the declared one when no
   entry states a rate.
 - Comparison: numbers must be equal, with no tolerance. Names, versions and
   label schemes are compared without regard to case and to the amount of
   spacing, and the registry words `not stated` and `variable` are recognized
-  in the same way. `checkpoint_versions` is not compared with `model.version`.
+  in the same way. Text is compared in one Unicode form, as in
+  `pretraining-contamination-audit`, so that a label scheme with an accented
+  letter does not differ from itself by the way the letter is written; added
+  after the external review, with a row in `references/sources.md`.
+  `checkpoint_versions` is not compared with `model.version`.
 - `finding`: any mismatch; more than one checkpoint version.
 - `undetermined`: the model or the exact version is not in the registry;
   `version` is not available, so only a family name is given; a contract field is
@@ -538,7 +619,15 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   compared, and the helper does not look for an item that is listed twice.
   `sources_complete` is `true`, `false` or `null`; anything else is malformed.
 - Archive names are compared after lower-casing and removing spaces and
-  punctuation. A name must hold a letter or a digit. The same archive may be
+  punctuation. Changed after the external review: the first version kept the
+  characters for which `str.isalnum` holds, which drops a combining mark, so
+  `São` written with a combining tilde was another name than `São` written
+  as one code point, and an evaluation item of that archive passed as
+  `not-in-declared-sources`. Names are now compared as the Unicode caseless
+  match, NFD(casefold(NFD(name))), and letters, marks and digits are kept.
+  This needs `unicodedata`, which was added to the allowed imports in
+  `tools/checks.py` and `docs/skill-contract.md`: it holds character data
+  only. A name must hold a letter or a digit. The same archive may be
   listed more than once in
   `training_sources`, for instance once per training set. This is not malformed.
   Every entry whose name matches is a matching source of the item, and all of them
@@ -1459,10 +1548,12 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
 - [x] each of the ten skills has a test for `pass`, `finding`, `undetermined`
       and malformed input, and a precedence test wherever its scope block allows
       both a finding and an undetermined check (seven skills have a precedence
-      test that asserts `finding` and names both reasons. Three have none,
-      because no input can give both: `recorder-clock-alignment`,
+      test that asserts `finding` and names both reasons. Three had none,
+      because no input could give both: `recorder-clock-alignment`,
       `inter-annotator-agreement` and `score-threshold-calibration`. This was
-      checked in each helper, and the test module says so at each class)
+      checked in each helper, and the test module says so at each class.
+      After the external review `recorder-clock-alignment` has one too: its
+      finding for a clock that does not advance needs no limit)
 - [x] every expected number in the tests carries a comment naming its route: by
       hand, published example, or independent calculation (all of
       `tests/test_input_checks.py` was read. 81 comments were added or reworded
@@ -1486,11 +1577,17 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
       a named tuple, a function with its docstring and a tuple with one item
       on a line each take more room than the packed form they replace. The
       sizes below are the sizes after it, with the lines it added and why.
-      - `recorder-clock-alignment`: 124. 6 lines more: the comment on reading
-        a time as the decimal that was written.
+      - `recorder-clock-alignment`: 129. 6 lines more: the comment on reading
+        a time as the decimal that was written. 5 lines from the external
+        review: the finding for a drift of -1000000 ppm or below.
       - `inter-annotator-agreement`: 135, as before.
-      - `pretraining-contamination-audit`: 139, as before.
-      - `model-input-contract-check`: 179, 29 over. The command block; a
+      - `pretraining-contamination-audit`: 148. 9 lines from the external
+        review: archive names are normalized before they are compared, with a
+        docstring that says how.
+      - `model-input-contract-check`: 194, 44 over. 15 lines from the
+        external review: the check that the licences hold JSON values only,
+        and text compared in one Unicode form, with a docstring. Before that
+        179: The command block; a
         repeated name and version is found over all entries of the registry,
         whichever model is looked up; a registry value that stands for no
         value is recognized without regard to case and spacing; plain `if`
@@ -1498,7 +1595,13 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
         smell review: the numeric fields have a name, a field that was not
         declared and a field the registry does not state have a branch each,
         and the messages are named as messages.
-      - `score-threshold-calibration`: 189, 39 over. The command block; the
+      - `score-threshold-calibration`: 239, 89 over. 50 lines from the
+        external review: the Newton steps became a function of their own, so
+        that the fit can first turn the scores into standard scores in
+        fractions and then turn the coefficients back, with a docstring that
+        says why; the sign of the slope from the two mean scores; and the
+        rule that keeps the rounded threshold from changing which validated
+        detections it selects. Before that 189: The command block; the
         test of convergence on the full Newton step, in a function of its
         own; the guard against a fit that is not finite; the threshold
         compared with the lowest and the highest validated score at nine
@@ -1506,7 +1609,10 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
         name, the names that five-fold assignments packed stand on lines of
         their own, and the output is built by key. 7 lines for the check
         that `model.settings` holds JSON values only.
-      - `acoustic-units-and-calibration`: 203, 53 over. The command block, and
+      - `acoustic-units-and-calibration`: 221, 71 over. 18 lines from the
+        external review: the combined uncertainty and its comparison with the
+        limit are worked out in fractions, in a function with its docstring.
+        Before that 203: The command block, and
         a docstring that says a sensitivity in mV/Pa is not screened for its
         sign. 44 lines from the smell review: `analyze` was one function of
         79 lines and is now `read_input`, `sound_levels` and `analyze`; the
@@ -1514,7 +1620,11 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
         a line where it is built; a range rule is a text with its test and
         no longer a word that a misspelling would switch off; the command
         block prints inside the `try`.
-      - `tdoa-localization`: 208, 58 over. The command block; seconds in a
+      - `tdoa-localization`: 254, 104 over. 46 lines from the external
+        review: a residual and the shift are compared with their limits in
+        fractions, which takes a function that compares a root with a
+        fraction by squaring, a function for the residuals with its
+        docstring, and the limits read as fractions. Before that 208: The command block; seconds in a
         reason with nine decimals and metres with six, which gives each limit
         its number of decimals; a residual that is not finite, from a sound
         speed close to zero, is malformed input. 29 lines from the smell
@@ -1531,7 +1641,9 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
         and no longer read by index; versions are compared by their place in
         the list of versions and not as text; each condition is named with
         its code in one table.
-      - `detector-performance-evaluation`: 239, 89 over. Matching compared
+      - `detector-performance-evaluation`: 242, 92 over. 3 lines from the
+        external review: the comment on the tail at which the quantile is
+        taken. Before that 239: Matching compared
         every detection with every reference event of its recording and
         label, which took 27 s for 4000 events in one recording. The
         reference events are now indexed by recording and label and found by
@@ -1540,7 +1652,11 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
         review: an event is a named tuple where it was a five-item tuple
         read by index in five functions, and the results are built by key.
         9 lines for the check of the optional keys of an event.
-      - `annotation-format-conversion`: 261, 111 over. Events are built with
+      - `annotation-format-conversion`: 298, 148 over. 37 lines from the
+        external review: a reader of csv records that keeps the line each
+        starts on, the file-relative end from the digits of the cells, each
+        a function with a docstring, and the finding for one file name with
+        several paths. Before that 261: Events are built with
         their keys where they were nine-item lists read by index; the end of
         an event in its file is computed exactly; four findings and two
         refusals were added (start before 0, frequency below 0, low above
@@ -1569,7 +1685,7 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
       `mise exec python@3.13 -- python -m unittest discover -s tests -v`
       (429 tests pass on Python 3.11.18 and on 3.13.18; 471 after the last
       review round, when the tests of each skill had moved to a module of
-      their own)
+      their own; 496 after the fixes for the external review)
 
 ### Task 14: [Final] Update documentation and open the pull request
 
@@ -1595,13 +1711,15 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
       `/private/tmp/claude-501/s/470998097942/scratchpad/pr-body-stage1b.md`
       for the orchestrator, from the `status` of each skill and the `no` rows
       of each `references/sources.md`: nine skills, 39 rows; 46 rows after
-      the review, 47 after its second round and 50 after the last one, and
-      the file was brought up to date with the review fixes each time)
+      the review, 47 after its second round, 50 after the last one and 55
+      after the external review, and the file was brought up to date with
+      the review fixes each time)
 - [x] move this plan to `docs/plans/completed/`
       (done by the orchestrator after the review phases)
 - [x] run the full suite once more after the documentation edits
       (433 tests pass on Python 3.11.18 and on 3.13.18, and
-      `python3 tools/catalog.py` leaves both generated files unchanged)
+      `python3 tools/catalog.py` leaves both generated files unchanged; 496
+      tests after the fixes for the external review)
 - [x] push `stage1b-input-check-skills` and open a pull request against `main`
       (done by the orchestrator after the review phases)
 
@@ -1615,9 +1733,16 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
 - Try the skills closest to the first users on real metadata:
   `recorder-clock-alignment` and `tdoa-localization` on a hydrophone array
   deployment, `annotation-format-conversion` and `inter-annotator-agreement`
-  on a bird annotation set. If the available data lack sync events, sensor
-  coordinates or a second annotator, the helpers return `undetermined`, which
-  is the intended behaviour and also a finding about the dataset.
+  on a bird annotation set. Data that are too thin give `undetermined`, which
+  is the intended behaviour and also a finding about the dataset: one sync
+  event only, or several at one reference time; fewer sensors than the
+  dimension needs; a second annotator who rated none of the clips of the
+  first. Data that lack the input altogether cannot be given to the helper:
+  an empty `pairs`, an empty `sensors` and a `labels` with one annotator are
+  malformed, and the helper raises `ValueError`, as its contract says.
+  Corrected after the external review: this paragraph said that the helpers
+  return `undetermined` for data without sync events, sensor coordinates or
+  a second annotator.
 
 **Left out of the first versions, with the reason**:
 - `annotation-format-conversion`: writing events back to the source format (it

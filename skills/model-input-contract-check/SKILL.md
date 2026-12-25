@@ -56,7 +56,9 @@ have a `note`. A contract value is a number or text of the kind described
 above, or `not stated`, or `variable` for a model that fixes no value. These
 two words are recognized in any letter case and with any amount of spacing.
 The shipped registry uses `variable` only for the window of a model that takes
-input of any length. A licence value is any non-empty text.
+input of any length. A licence value is any non-empty text. A licence is
+echoed whole, so everything in it, a `note` included, must be a value that
+JSON can hold: `NaN` or `Infinity` at any depth is malformed.
 
 These are malformed: a `model` or `declared` that is not an object; a `model`
 without `name`; a blank name or version, or one that is not text; a declared
@@ -113,8 +115,9 @@ the model takes 22050 Hz, so the note on resampling is given.
 The helper finds the entry whose name and version equal those of `model`. It
 compares each declared contract field with the value of the entry. Numbers
 must be equal, with no tolerance. Names, versions and label schemes are
-compared without regard to case and to the amount of spacing, and in no other
-way: `v2.4` is not `2.4`.
+compared without regard to case and to the amount of spacing, and an accented
+letter matches whether it is written as one character or as a letter followed
+by a combining mark. Text is compared in no other way: `v2.4` is not `2.4`.
 
 The output holds:
 

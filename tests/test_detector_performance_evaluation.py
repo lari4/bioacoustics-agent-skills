@@ -35,6 +35,25 @@ def normal_quantile(p):
     return (low + high) / 2
 
 
+def two_sided_quantile(level):
+    """Return z with the share 1 - level of a standard normal outside -z to z.
+
+    By bisection on math.erfc: the share outside -z to z is erfc(z / sqrt(2)).
+    It serves a level so near 1 that (1 + level) / 2 is the float 1.0, which
+    normal_quantile cannot tell from 1. The share is taken from the level as
+    it is written.
+    """
+    outside = float(1 - Fraction(str(level)))
+    low, high = 0.0, 40.0
+    for _ in range(200):
+        middle = (low + high) / 2
+        if math.erfc(middle / math.sqrt(2)) > outside:
+            low = middle
+        else:
+            high = middle
+    return (low + high) / 2
+
+
 def wilson_limits(hits, n, level):
     """Return the Wilson limits as the roots of a quadratic, without the helper.
 
@@ -238,6 +257,41 @@ class DetectorPerformanceEvaluationTests(InputCheckTests):
                     # Rounding a limit just below 0 must not leave -0.0, which
                     # is equal to 0.0 and is printed with its sign.
                     self.assertEqual(math.copysign(1, missed[key][0]), 1)
+
+    def test_confidence_level_next_to_one_or_to_zero(self):
+        # The level 0.9999999999999999 is below 1, so it is allowed, and
+        # (1 + level) / 2 is the float 1.0. Independent calculation: z from
+        # two_sided_quantile, which works on 1 - level, then the roots by hand
+        # as in test_wilson_limits_by_hand: n / (n + z^2) and 1 with every one
+        # of n found, 0 and z^2 / (n + z^2) with none.
+        # At the level 0.999999999999 the float (1 + level) / 2 has lost the
+        # last digits of the level, and a limit taken from it is wrong in the
+        # sixth decimal for a sample of 8 or of 30.
+        for level in (0.9999999999999999, 0.999999999999, 0.99999):
+            z = two_sided_quantile(level)
+            for n in (1, 8, 30, 40):
+                with self.subTest(level=level, n=n):
+                    found = self.tally(n, 0, 0, confidence_level=level)["pooled"]
+                    missed = self.tally(0, n, n, confidence_level=level)["pooled"]
+                    for key in ("precision_interval", "recall_interval"):
+                        self.assertEqual(found[key], [round(n / (n + z * z), 6), 1.0])
+                        self.assertEqual(
+                            missed[key], [0.0, round(z * z / (n + z * z), 6)]
+                        )
+        # two_sided_quantile is itself checked against normal_quantile, the
+        # bisection on math.erf, at the levels where both work.
+        for level in (0.8, 0.9, 0.95, 0.99, 0.99999):
+            with self.subTest(level=level):
+                self.assertAlmostEqual(
+                    two_sided_quantile(level),
+                    normal_quantile((1 + level) / 2),
+                    delta=1e-9,
+                )
+        # By hand: for a level of 1e-300 the quantile is below 1e-299, so both
+        # limits are the proportion itself at six decimals: 4/5 and 4/6.
+        output = self.tally(4, 1, 2, confidence_level=1e-300)["pooled"]
+        self.assertEqual(output["precision_interval"], [0.8, 0.8])
+        self.assertEqual(output["recall_interval"], [0.666667, 0.666667])
 
     def test_published_wilson_example(self):
         # Published example: NIST/SEMATECH e-Handbook, section 7.2.4.1, gives
@@ -808,6 +862,28 @@ class DetectorPerformanceEvaluationTests(InputCheckTests):
             "label 'call': recall 0.500000 is below minimum_recall 0.600000",
         )
         self.assertEqual(len(output["reasons"]), 2)
+
+    def test_a_metric_is_compared_as_the_number_in_the_result(self):
+        # By hand: 5/7 is 0.714285714285714285714... Floats between 0.5 and 1
+        # are 2^-53, 1.11e-16, apart. The minimum 0.7142857142857143 is above
+        # 5/7 by 1.4e-17, less than half of that, so it is the float that the
+        # result holds for 5 of 7, and the result meets it. The minimum
+        # 0.7142857142857144 is above 5/7 by 1.14e-16: it is the next float,
+        # and 5 of 7 is below it.
+        self.assertEqual(5 / 7, 0.7142857142857143)
+        self.assertLess(5 / 7, 0.7142857142857144)
+        for key, tally in [("precision", (5, 2, 0)), ("recall", (5, 0, 2))]:
+            other = {f"minimum_{m}": 0.5 for m in ("precision", "recall")}
+            with self.subTest(key=key):
+                limits = {**other, f"minimum_{key}": 0.7142857142857143}
+                output = self.tally(*tally, **limits)
+                self.assertEqual(output["pooled"][key], 0.7142857142857143)
+                self.assert_outcome(output, "pass")
+                self.assertEqual(output["reasons"], [])
+                limits = {**other, f"minimum_{key}": 0.7142857142857144}
+                output = self.tally(*tally, **limits)
+                self.assert_outcome(output, "finding", f"label 'song': {key} 0.714286")
+                self.assertEqual(len(output["reasons"]), 1)
 
     def test_finding_for_recall_zero_without_a_detection(self):
         event = self.event

@@ -149,7 +149,10 @@ The outcome is decided label by label. The pooled values do not enter it. The
 outcomes are:
 
 - `finding`: for at least one label, a precision or a recall that has a value
-  is below its declared minimum. Each such label is named in `reasons`.
+  is below its declared minimum. Each such label is named in `reasons`. The
+  value compared is the number in the result, which is the float nearest to
+  the ratio of the two counts. A minimum copied from a result, such as
+  0.7142857142857143 for 5 of 7, is therefore met by that result.
 - `undetermined`: no value is below its minimum, and a declared minimum could
   not be checked because the metric of some label is `null`; or a minimum is
   not declared; or both lists are empty.
@@ -203,10 +206,11 @@ reference lacks has no recall.
 
 ## Gotchas
 
-- Seven rows of `references/sources.md` are marked `no`. No source read states
+- Eight rows of `references/sources.md` are marked `no`. No source read states
   how to match by score under the `onset_offset` rule, which reference event
   wins when two share the same amount of time, that F1 has no value when
-  precision or recall has none, or the two edge cases of average precision.
+  precision or recall has none, the two edge cases of average precision, or
+  that a metric is compared with its minimum as the number in the result.
   The pooled average precision carries a definition from classification over
   to events. That events within a recording make the intervals too narrow was
   not read in a source either. Which type an optional key of an event has is

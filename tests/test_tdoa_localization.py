@@ -6,6 +6,7 @@ tests/test_input_checks.py.
 """
 
 import math
+from decimal import Decimal, localcontext
 from fractions import Fraction
 
 from test_input_checks import InputCheckTests, example_input, example_output, run
@@ -148,11 +149,12 @@ class TdoaLocalizationTests(InputCheckTests):
             speed = data["sound_speed_m_s"]
         return exact_position([data["sensors"][name] for name in names], times, speed)
 
-    def shift(self, data):
+    def shift(self, data, root=True):
         """Return the largest position shift by the independent exact calculation.
 
         The sound speed, then each arrival time, is moved up and down by its
-        uncertainty, one at a time, and the position is solved again.
+        uncertainty, one at a time, and the position is solved again. With
+        root set to False the result is the square of the shift, as a fraction.
         """
         names = list(data["sensors"])
         times = [Fraction(str(data["arrivals_s"][name])) for name in names]
@@ -167,10 +169,8 @@ class TdoaLocalizationTests(InputCheckTests):
                 changed[k] += sign * time_error
                 others.append(self.solved(data, times=changed))
         base = self.solved(data)
-        return max(
-            math.sqrt(sum((a - b) ** 2 for a, b in zip(base, other)))
-            for other in others
-        )
+        squares = [sum((a - b) ** 2 for a, b in zip(base, other)) for other in others]
+        return math.sqrt(max(squares)) if root else max(squares)
 
     @staticmethod
     def residuals(data, position):
@@ -589,12 +589,165 @@ class TdoaLocalizationTests(InputCheckTests):
         for got, wanted in zip(output["position_m"], position):
             self.assertAlmostEqual(got, wanted, places=9)
         self.assertEqual(sorted(output["residuals_s"]), ["h2", "h3", "h4"])
+        # The helper rounds a residual to twelve decimals.
         for name, wanted in residuals.items():
-            self.assertAlmostEqual(output["residuals_s"][name], wanted, places=12)
-        self.assertAlmostEqual(output["worst_residual_s"], worst, places=12)
+            self.assertAlmostEqual(output["residuals_s"][name], wanted, delta=1e-12)
+            self.assertEqual(output["residuals_s"][name], round(wanted, 12))
+        self.assertAlmostEqual(output["worst_residual_s"], worst, delta=1e-12)
         # The same arrivals pass a limit above the worst residual.
         output = run(self.NAME, **dict(data, max_residual_s=0.05))
         self.assert_outcome(output, "pass")
+
+    def on_axes(self, **changes):
+        """Return four sensors on the axes around a source at the origin.
+
+        The sensors a, b, c and d are 0.33, 0.39, 0.57 and 1.59 m from the
+        origin, so at 1500 m/s a call from there arrives at b, c and d
+        0.06 / 1500 = 0.00004 s, 0.24 / 1500 = 0.00016 s and 1.26 / 1500 =
+        0.00084 s after it arrives at a. The arrivals given are 0.00008,
+        0.00024 and 0.00096 s after a, which leaves 0.00004, 0.00008 and
+        0.00012 s unexplained by a source at the origin.
+        """
+        data = {
+            "sensors": {
+                "a": [0.33, 0],
+                "b": [0, 0.39],
+                "c": [-0.57, 0],
+                "d": [0, -1.59],
+            },
+            "arrivals_s": {"a": 0, "b": 0.00008, "c": 0.00024, "d": 0.00096},
+            "sound_speed_m_s": 1500,
+            "sound_speed_uncertainty_m_s": 0,
+            "timing_uncertainty_s": 0,
+            "max_residual_s": 0.00012,
+            "max_position_shift_m": 0,
+        }
+        data.update(changes)
+        return data
+
+    def test_residual_equal_to_the_limit_does_not_exceed_it(self):
+        # Independent calculation: solved() puts the source of on_axes() at
+        # the origin, by Cramer's rule in fractions. By hand from there, as
+        # in on_axes(): the residuals are 0.00004, 0.00008 and 0.00012 s, and
+        # the worst one equals the limit. In floats the difference of the
+        # roots gives 0.0001200000000000002 s, which is above the limit.
+        # Property: both uncertainties are 0, so the largest shift is 0.
+        data = self.on_axes()
+        self.assertEqual(self.solved(data), [0, 0])
+        output = run(self.NAME, **data)
+        self.assert_outcome(output, "pass")
+        self.assertEqual(output["reasons"], [])
+        residuals = {"b": 0.00004, "c": 0.00008, "d": 0.00012}
+        self.assertEqual(output["residuals_s"], residuals)
+        self.assertEqual(output["worst_residual_s"], 0.00012)
+        self.assertEqual(output["largest_position_shift_m"], 0.0)
+        # By hand: with d listed first the residuals of a, b and c against d
+        # are those against a less 0.00012 s: -0.00012, -0.00008 and -0.00004
+        # s. The worst one is negative and equals the limit in size. The
+        # position does not depend on the sensor that is listed first.
+        order = ["d", "a", "b", "c"]
+        turned = dict(
+            data,
+            sensors={name: data["sensors"][name] for name in order},
+            arrivals_s={name: data["arrivals_s"][name] for name in order},
+        )
+        self.assertEqual(self.solved(turned), [0, 0])
+        output = run(self.NAME, **turned)
+        self.assert_outcome(output, "pass")
+        self.assertEqual(
+            output["residuals_s"], {"a": -0.00012, "b": -0.00008, "c": -0.00004}
+        )
+        self.assertEqual(output["worst_residual_s"], 0.00012)
+        # A limit one unit lower in its ninth decimal is exceeded, from both
+        # sides.
+        for label, case in [("late", data), ("early", turned)]:
+            with self.subTest(label):
+                output = run(self.NAME, **dict(case, max_residual_s=0.000119999))
+                self.assert_outcome(
+                    output,
+                    "finding",
+                    "worst residual 0.000120000 s exceeds max_residual_s 0.000119999",
+                )
+                self.assertEqual(len(output["reasons"]), 1)
+
+    def test_residual_is_judged_exactly_and_not_as_it_is_reported(self):
+        # Independent calculation: solved() gives the position in fractions,
+        # and the residuals are then worked out in decimals of 50 digits. The
+        # arrival at d of on_axes() is 4e-16 s later, which leaves a worst
+        # residual of about 0.0001200000000006 s. That is above the limit of
+        # 0.0001200000000003 s, although the output rounds it to 0.00012 s,
+        # which is below that limit.
+        arrivals = {"a": 0, "b": 0.00008, "c": 0.00024, "d": 0.0009600000000004}
+        data = self.on_axes(arrivals_s=arrivals, max_residual_s=0.0001200000000003)
+        with localcontext() as context:
+            context.prec = 50
+
+            def decimal(value):
+                return Decimal(value.numerator) / Decimal(value.denominator)
+
+            position = [decimal(v) for v in self.solved(data)]
+            ranges = {
+                name: sum(
+                    (decimal(Fraction(str(v))) - x) ** 2 for v, x in zip(at, position)
+                ).sqrt()
+                for name, at in data["sensors"].items()
+            }
+            worst = max(
+                abs(Decimal(str(arrivals[n])) - (ranges[n] - ranges["a"]) / 1500)
+                for n in "bcd"
+            )
+        self.assertGreater(worst, Decimal("0.0001200000000006"))
+        self.assertLess(worst, Decimal("0.0001200000000007"))
+        output = run(self.NAME, **data)
+        self.assert_outcome(
+            output,
+            "finding",
+            "worst residual 0.000120000 s exceeds max_residual_s 0.000120000",
+        )
+        self.assertEqual(output["worst_residual_s"], 0.00012)
+
+    def test_shift_equal_to_the_limit_does_not_exceed_it(self):
+        # By construction: the sensors are 6, 9, 36 and 9 m from a source at
+        # the origin, and at 1000 m/s the call arrives after 0.006, 0.009,
+        # 0.036 and 0.009 s. Independent calculation: shift() solves each
+        # system with one arrival moved by 0.0001 s, by Cramer's rule in
+        # fractions, and the square of the largest move is exactly the square
+        # of 51/160 = 0.31875 m. In floats the root of that square is
+        # 0.31875000000000003 m, which is above the limit.
+        data = {
+            "sensors": {"a": [6, 0], "b": [0, 9], "c": [-36, 0], "d": [0, -9]},
+            "arrivals_s": {"a": 0.006, "b": 0.009, "c": 0.036, "d": 0.009},
+            "sound_speed_m_s": 1000,
+            "sound_speed_uncertainty_m_s": 0,
+            "timing_uncertainty_s": 0.0001,
+            "max_residual_s": 0,
+            "max_position_shift_m": 0.31875,
+        }
+        self.assertEqual(self.solved(data), [0, 0])
+        self.assertEqual(self.shift(data, root=False), Fraction(51, 160) ** 2)
+        output = run(self.NAME, **data)
+        self.assert_outcome(output, "pass")
+        self.assertEqual(output["largest_position_shift_m"], 0.31875)
+        self.assertEqual(output["worst_residual_s"], 0.0)
+        output = run(self.NAME, **dict(data, max_position_shift_m=0.318749))
+        self.assert_outcome(
+            output,
+            "finding",
+            "largest position shift 0.318750 m exceeds max_position_shift_m 0.318749",
+        )
+
+    def test_residuals_and_shift_are_rounded_in_the_output(self):
+        # Independent calculation, as in test_finding_above_the_residual_limit:
+        # residuals() and shift() give the numbers, and the output holds them
+        # with twelve and with nine decimals. Neither is a round number here.
+        data = self.moved("h3", 0.05, max_residual_s=1, max_position_shift_m=1000)
+        residuals = self.residuals(data, [float(v) for v in self.solved(data)])
+        output = run(self.NAME, **data)
+        for name, wanted in residuals.items():
+            self.assertNotEqual(wanted, round(wanted, 12))
+            self.assertEqual(output["residuals_s"][name], round(wanted, 12))
+        self.assertNotEqual(self.shift(data), round(self.shift(data), 9))
+        self.assertEqual(output["largest_position_shift_m"], round(self.shift(data), 9))
 
     def test_worst_residual_is_the_largest_in_size_when_all_are_negative(self):
         # Independent calculation, as in the test above, with the arrival at h3
@@ -616,8 +769,8 @@ class TdoaLocalizationTests(InputCheckTests):
         self.assertEqual(len(output["reasons"]), 1)
         self.assertEqual(output["impossible_pairs"], [])
         for name, wanted in residuals.items():
-            self.assertAlmostEqual(output["residuals_s"][name], wanted, places=12)
-        self.assertAlmostEqual(output["worst_residual_s"], worst, places=12)
+            self.assertAlmostEqual(output["residuals_s"][name], wanted, delta=1e-12)
+        self.assertAlmostEqual(output["worst_residual_s"], worst, delta=1e-12)
 
     def test_raised_sound_speed_moves_the_position_farther_than_lowered(self):
         # By hand: with the unknown R replaced by speed * R, the left side of

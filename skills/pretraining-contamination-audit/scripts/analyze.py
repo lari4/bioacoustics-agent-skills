@@ -3,6 +3,7 @@
 import json
 import re
 import sys
+import unicodedata
 from datetime import date
 from functools import partial
 from pathlib import Path
@@ -35,10 +36,18 @@ def text(value, name):
 
 
 def archive_key(value, name):
-    """Return an archive name in lower case, without spaces and punctuation."""
-    folded = "".join(ch for ch in text(value, name).casefold() if ch.isalnum())
-    check(folded, f"{name} must hold a letter or a digit")
-    return folded
+    """Return an archive name as it is compared: its letters, marks and digits.
+
+    Two spellings that differ in case, or in how an accented letter is written
+    (one code point, or a letter and a combining mark), give one key. This is
+    the caseless match of the Unicode Standard: NFD, case folding, NFD again.
+    """
+    nfd = partial(unicodedata.normalize, "NFD")
+    folded = nfd(nfd(text(value, name)).casefold())
+    # General categories: L is a letter, M a mark and N a number.
+    kept = [ch for ch in folded if unicodedata.category(ch)[0] in "LMN"]
+    check(any(ch.isalnum() for ch in kept), f"{name} must hold a letter or a digit")
+    return "".join(kept)
 
 
 def day(value, name):

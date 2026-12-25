@@ -487,6 +487,29 @@ class InterAnnotatorAgreementTests(InputCheckTests):
                 self.assertEqual(output["reasons"], [])
                 self.assertEqual(output["alpha"], 0.6875)
 
+    def test_alpha_is_compared_as_the_number_in_the_result(self):
+        # By hand: two raters and six clips. They agree on a for two clips and
+        # on b for two, and differ on two. There are 12 ratings, 6 a and 6 b.
+        # The observed agreement is 4/6 = 2/3. The expected agreement is
+        # (6 * 5 + 6 * 5) / (12 * 11) = 60/132 = 5/11. So alpha is
+        # (2/3 - 5/11) / (1 - 5/11) = (7/33) / (6/11) = 7/18 = 0.38888...
+        # Floats between 0.25 and 0.5 are 2^-54, 5.6e-17, apart. The minimum
+        # 0.3888888888888889 is above 7/18 by 1.1e-17, less than half of that,
+        # so it is the float that the result holds, and the result meets it.
+        # The minimum 0.38888888888888895 is above 7/18 by 6.1e-17: it is the
+        # next float, and alpha is below it.
+        labels = {"x": list("aabbab"), "y": list("aabbba")}
+        self.assertEqual(7 / 18, 0.3888888888888889)
+        self.assertLess(7 / 18, 0.38888888888888895)
+        output = run(self.NAME, labels=labels, minimum_alpha=0.3888888888888889)
+        self.assertEqual(output["alpha"], 0.3888888888888889)
+        self.assertEqual(output["observed_agreement"], 2 / 3)
+        self.assert_outcome(output, "pass")
+        self.assertEqual(output["reasons"], [])
+        output = run(self.NAME, labels=labels, minimum_alpha=0.38888888888888895)
+        self.assert_outcome(output, "finding", "alpha 0.388889 is below")
+        self.assertEqual(len(output["reasons"]), 1)
+
     def test_finding_below_the_minimum(self):
         # By hand: alpha is 0.8 in the derivation at FOUR_FIFTHS, and 0.6875 for
         # the worked example in the derivation of test_worked_example.

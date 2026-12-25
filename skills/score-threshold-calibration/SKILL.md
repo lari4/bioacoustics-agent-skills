@@ -97,12 +97,22 @@ and 9/10 at the score 3. On the logit scale that is the line from -ln 3 to
 
 The helper fits ln(p / (1 - p)) = `intercept` + `slope` * score by maximum
 likelihood, where p is the probability that a detection with that score is
-correct. It uses Newton's method from a start at zero, with the scores centred
-on their mean. A step that lowers the log-likelihood is halved, up to 30 times.
-The fit is accepted after a step that changes each coefficient c by no more
-than 1e-10 * (1 + the absolute value of c), and given up after 100 steps. When
-halving leaves a step that small, the step is taken in full instead: that
-close to the maximum the log-likelihood no longer tells two steps apart.
+correct. It uses Newton's method from a start at zero. A step that lowers the
+log-likelihood is halved, up to 30 times. The fit is accepted after a step
+that changes each coefficient c by no more than 1e-10 * (1 + the absolute
+value of c), and given up after 100 steps. When halving leaves a step that
+small, the step is taken in full instead: that close to the maximum the
+log-likelihood no longer tells two steps apart.
+
+The fit is made on standard scores: each score less the mean score, divided
+by the largest distance of a score from that mean. They lie from -1 to 1
+whatever the unit and the size of the scores, and the coefficients are turned
+back into the unit of the scores afterwards. The helper reads each score as
+the decimal that was written and works out the mean and the standard scores
+in exact fractions. This holds for a score of up to 15 significant digits. A
+longer one is read as the shortest decimal that gives the same float. Every
+sum of the fit is taken with `math.fsum`, so the output does not depend on the
+order of the detections or on the version of Python.
 
 The output holds:
 
@@ -117,7 +127,8 @@ The output holds:
   It is reported and decides nothing.
 - `threshold_score`: the score at which the fitted probability equals
   `target_probability`, in the unit of the scores. It lies within
-  `score_range`.
+  `score_range`, and the validated detections at or above it are those whose
+  score reaches the target.
 - `target_met_at_lowest_score`: `true` when the fitted probability is at or
   above the target already at the lowest validated score. `threshold_score` is
   then that score, and the fit says nothing about lower scores. Otherwise
@@ -128,31 +139,45 @@ to nine decimals. The first three are `null` when there is no fit.
 `threshold_score` and `target_met_at_lowest_score` are `null` unless the
 outcome is `pass`.
 
-The helper decides at the same nine decimals. A slope counts as zero when it
-is reported as 0. The score at which the line reaches the target is compared
-with the lowest and the highest validated score, and a difference that is 0
-at nine decimals counts as none.
+The helper decides as follows:
+
+- The sign of the slope is exact. It is the sign of the mean score of the
+  correct detections less the mean score of the incorrect ones, worked out in
+  fractions from the scores as written. The fit only gives the size of the
+  slope. A slope whose sign is zero is reported as exactly 0.
+- A slope also counts as zero when it is reported as 0 at nine decimals.
+- A validated score reaches the target when the fitted probability at that
+  score is not below the target at nine decimals. The target is "not reached"
+  when the highest validated score does not reach it, and it is met at the
+  lowest score when that score reaches it.
+- `threshold_score` is the score at which the line reaches the target, rounded
+  to nine decimals. Where the rounding would change which validated detections
+  lie at or above the threshold, the threshold is the lowest validated score
+  that reaches the target, as it was written. That is the case when the target
+  is met at the lowest score or just reached at the highest one, and for
+  validated scores that differ by less than nine decimals.
 
 The outcomes are:
 
 - `finding`: the score does not predict correctness, or the target is out of
   reach. That is one of:
-  - the slope is at or below zero at the nine decimals reported. The fit is
-    returned, and no threshold;
+  - the slope is at or below zero, or is 0 at the nine decimals reported. The
+    fit is returned, and no threshold;
   - every correct detection scores at or below every incorrect one, and the
     scores are not all the same. No fit exists;
   - the target is above the fitted probability at the highest validated
-    score, so that the line reaches it only at a higher score: "not reached
-    within the validated range". The fit is returned, and no threshold. The
-    helper never extrapolates and never clamps to the highest score.
+    score at nine decimals, so that the line reaches it only at a higher
+    score: "not reached within the validated range". The fit is returned, and
+    no threshold. The helper never extrapolates, and it gives the highest
+    score as the threshold only when that score reaches the target.
 - `undetermined`: no fit exists, for one of these reasons:
   - only one outcome was validated, all correct or all incorrect;
   - all scores are identical;
   - every incorrect detection scores at or below every correct one. The
     outcomes are separated, and the slope would grow without bound;
-  - the iteration did not converge, or it ended on a number that is not
-    finite. That happens for scores whose squares are too large for a float,
-    from about 1e154 on, and for scores that differ by 1e-160 or so.
+  - the iteration did not converge, or a fitted number is beyond the largest
+    float, about 1.8e308. The slope is that large for scores that differ by
+    1e-308 or so. The size of the scores does not stop the fit.
 - `pass`: a fit with a positive slope, and a threshold inside the validated
   range.
 
@@ -205,12 +230,12 @@ checked them, and the whole output.
 
 - Seven rows of `references/sources.md` are marked `no`. No source read gives
   the closed form for two score values that the worked example is derived
-  from, or the rule that gives the sign of the slope, which the tests use;
-  both follow from the score equations. Four rules are the helper's own:
-  reversed separation is a finding, the slope is read at the nine decimals
-  reported, no threshold is given outside the validated scores, and the
-  settings of the iteration. That grouped detections make the standard error
-  too small was not read in a source either.
+  from, or the rule that gives the sign of the slope, which the helper and the
+  tests use; both follow from the score equations. Four rules are the helper's
+  own: reversed separation is a finding, the slope is read at the nine
+  decimals reported, no threshold is given outside the validated scores, and
+  the settings of the iteration. That grouped detections make the standard
+  error too small was not read in a source either.
 - A threshold belongs to one species, one model version and one set of
   settings. Scores are not transferable among species or recording settings.
   Fit each species by itself, and fit again after a change of model version,
@@ -255,6 +280,10 @@ checked them, and the whole output.
   is below 5e-10 for each unit, such as logit scores multiplied by 1e10, give
   a finding for a slope of zero although the score does predict correctness.
   Supply the scores as the detector writes them.
+- The sign of the slope comes from the scores as written, so two mean scores
+  that differ in the sixteenth digit give a slope that is not zero. A score
+  that your own arithmetic produced, such as 0.1 + 0.7 where 0.8 is meant,
+  carries such a digit. Supply the scores as the detector wrote them.
 - The validated detections of one recording or one night are not independent.
   The standard error treats them as if they were, so it is too small when a
   few recordings supply most of the sample.

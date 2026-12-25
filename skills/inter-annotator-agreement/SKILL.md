@@ -94,7 +94,10 @@ The output holds:
 `alpha` is `null` when it cannot be computed, and `observed_agreement` is `null`
 when no item is used. The outcomes are:
 
-- `finding`: `alpha` is below `minimum_alpha`.
+- `finding`: `alpha` is below `minimum_alpha`. The value compared is the
+  number in the result, which is the float nearest to the exact alpha. A
+  minimum copied from a result, such as 0.3888888888888889 for an alpha of
+  7/18, is therefore met by that result.
 - `undetermined`: no item has two or more ratings; the ratings of the items
   used all carry one label, so that agreement beyond chance is undefined; or
   `minimum_alpha` is not declared.
@@ -133,11 +136,13 @@ cannot show that the raters tell the labels apart.
 
 ## Gotchas
 
-- Four rows of `references/sources.md` are marked `no`. Cohen (1960), the paper
+- Five rows of `references/sources.md` are marked `no`. Cohen (1960), the paper
   that defines kappa, could not be opened, so the kappa formula rests on a
   peer-reviewed survey that presents it. That alpha and kappa have no value
   when only one label occurs follows from the formulas and was not read in a
-  source. The plain count in `disagreeing_pairs` is this helper's own.
+  source. The plain count in `disagreeing_pairs` is this helper's own, and so
+  is the rule that alpha is compared with its minimum as the number in the
+  result.
 - Kappa and alpha can be low while the raters agree on nearly every item. This
   happens when one label dominates: chance alone then makes them agree on most
   items, and what is left measures agreement on the rare label. Two raters who

@@ -275,6 +275,45 @@ class PretrainingContaminationAuditTests(InputCheckTests):
                 )
                 self.assertEqual(got, [self.UNDECLARED])
 
+    def test_archive_names_match_in_either_unicode_form(self):
+        # By the Unicode Character Database: the letter a with a tilde is the
+        # code point U+00E3, or the letter a followed by the combining tilde
+        # U+0303. The two are canonically equivalent, so both spellings name
+        # one archive, in either list and in any letter case. With
+        # sources_complete set to true a name that does not match would be
+        # not-in-declared-sources, and the outcome a pass.
+        composed, decomposed = "Arquivo S\u00e3o Paulo", "Arquivo Sa\u0303o Paulo"
+        self.assertNotEqual(composed, decomposed)
+        spellings = (composed, decomposed, decomposed.upper(), composed.upper())
+        for declared in spellings:
+            for used in spellings:
+                with self.subTest(declared=declared, used=used):
+                    item = self.item(used, self.BEFORE)
+                    sources = [self.source(declared, self.CUTOFF)]
+                    output = self.audit([item], sources, sources_complete=True)
+                    self.assert_outcome(output, "finding", "likely-seen, 1 of 1")
+                    self.assertEqual(output["items"], [{**item, "class": self.SEEN}])
+        # An accent is part of the name, however it is written: the name
+        # without the tilde is another archive. So is a name whose accented
+        # letter has no code point of its own, such as g with a tilde, next
+        # to the name with a plain g.
+        for declared, used in [
+            (composed, "Arquivo Sao Paulo"),
+            (decomposed, "Arquivo Sao Paulo"),
+            ("Arquivo Sao Paulo", decomposed),
+            ("Arquivo G\u0303 Paulo", "Arquivo G Paulo"),
+            ("Arquivo G Paulo", "Arquivo g\u0303 Paulo"),
+        ]:
+            with self.subTest(declared=declared, used=used):
+                item = self.item(used, self.BEFORE)
+                sources = [self.source(declared, self.CUTOFF)]
+                got = self.classes([item], sources, sources_complete=True)
+                self.assertEqual(got, [self.UNDECLARED])
+        # The same letter and mark match in either case.
+        item = self.item("ARQUIVO G\u0303 PAULO", self.BEFORE)
+        sources = [self.source("arquivo g\u0303 paulo", self.CUTOFF)]
+        self.assertEqual(self.classes([item], sources), [self.SEEN])
+
     def test_counts_per_class(self):
         # By hand: the frog archive has the cutoff 2024-06-30, the pond
         # library has none, and the list of sources is not declared complete.
@@ -688,7 +727,11 @@ class PretrainingContaminationAuditTests(InputCheckTests):
                 with self.assertRaises(KeyError):
                     self.audit([good_item], [good_source, source])
         # An archive name that is not text, or holds no letter and no digit.
-        for archive in (None, "", "  ", "--", "?!", 7, True, ["Invented Frog Archive"]):
+        # A combining mark alone is neither.
+        for archive in (
+            *(None, "", "  ", "--", "?!", 7, True, ["Invented Frog Archive"]),
+            *("\u0303", "-\u0301 \u0303"),
+        ):
             with self.subTest(archive=archive):
                 with self.assertRaises(ValueError):
                     self.audit([{**good_item, "archive": archive}])

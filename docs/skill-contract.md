@@ -26,13 +26,15 @@ and offline rules, but not the section, sources and outcome rules.
    the name as underscores. It takes `run`, the worked example and the
    assertions of `InputCheckTests` from
    [tests/test_input_checks.py](../tests/test_input_checks.py).
-4. Run `python3 tools/catalog.py`. It rewrites `skills/catalog.json`, and the
-   skill count and catalog section of the README. Do not edit those by hand.
-5. Run `python3 -m unittest discover -s tests -v`.
-6. For a `data-readiness` skill, link it once in the README section "Before you
+4. For a `data-readiness` skill, link it once in the README section "Before you
    analyse" and name it in at least one other skill, in the description as
    `(use <name>)` or under `## Related skills`. The README section is written
    by hand and `tools/catalog.py` does not rewrite it. The suite checks both.
+5. Run `python3 tools/catalog.py`. It rewrites `skills/catalog.json`, and the
+   skill count and catalog section of the README. Do not edit those by hand.
+   Run it after step 4: a description that names the new skill is copied into
+   the catalog.
+6. Run `python3 -m unittest discover -s tests -v`.
 
 A skill is installed by copying its directory, so it must work alone. A skill
 never imports from `tools/` or from another skill. If two helpers need the same
@@ -462,6 +464,21 @@ example or by an independent calculation. Never copy them from the helper output
   comparison has to hold in the decimals the caller wrote, such as a value
   that equals its limit, build the fraction from the text of the number,
   `Fraction(str(x))`, and say so in `SKILL.md` (checked in review).
+- Do not decide an outcome on a float that several operations produced: a
+  sum, a root, a fitted value, a time rebuilt from a rounded one. Its last
+  digits are noise, and a value that equals its limit becomes a finding.
+  Settle one rule for the helper and state it in `SKILL.md`: compare exact
+  values, for instance squares in `fractions` where the formula has a root,
+  or compare the number as the result holds it, at the decimals it is
+  reported with (checked in review).
+- `sum()` of floats gives other last digits on Python 3.12 and later than on
+  3.11. Where an outcome or a reported number depends on a sum, use
+  `math.fsum` or `fractions`, so that both versions of the CI matrix agree
+  (checked in review).
+- Text that is matched without regard to case is also matched without regard
+  to its Unicode form: an accented letter is one code point or a letter and a
+  combining mark. Compare `NFD(casefold(NFD(text)))` with
+  `unicodedata.normalize` (checked in review).
 
 ### Allowed imports
 
@@ -470,7 +487,7 @@ and their submodules:
 
 `bisect`, `cmath`, `collections`, `csv`, `datetime`, `decimal`, `fractions`,
 `functools`, `heapq`, `io`, `itertools`, `json`, `math`, `operator`, `pathlib`,
-`random`, `re`, `statistics`, `string`, `sys`.
+`random`, `re`, `statistics`, `string`, `sys`, `unicodedata`.
 
 Any other import fails the suite, including `os`, `subprocess`, `urllib` and
 third-party packages. These fail too:

@@ -32,7 +32,8 @@ of its own. A negative limit is malformed.
 
 `pairs` is required and may not be `null`. An empty list is malformed, and so is
 a pair that is not two finite numbers. One pair, two pairs, and pairs that all
-have the same reference time are well formed and give `undetermined`.
+have the same reference time are well formed and give `undetermined`, unless
+the two pairs show a clock that does not advance, which is a `finding`.
 
 Follow `examples/input.json`.
 
@@ -77,8 +78,9 @@ float. The output holds:
 - `span_s`: the reference time from the first sync event to the last.
 - `offset_at_first_event_s`: fitted `t_other` minus `t_reference` at the earliest
   reference time. Positive means the other clock is ahead.
-- `drift_ppm`: `(rate - 1) * 1e6`, rounded to six decimals. Positive means the
-  other clock runs fast.
+- `drift_ppm`: `(rate - 1) * 1e6`, rounded to six decimals from the exact
+  value, a tie to the even digit. Positive means the other clock runs fast.
+  At -1000000 the other clock stands still, and below that it runs backwards.
 - `residual_sd_s`: the residual standard deviation, which is the square root of
   the sum of squared residuals divided by the number of pairs less two.
 - `worst_residual_s`: the largest absolute residual. This is the number compared
@@ -86,13 +88,22 @@ float. The output holds:
 
 A number that could not be computed is `null`. The outcomes are:
 
-- `finding`: the worst residual exceeds `max_residual_s`.
+- `finding`: the worst residual exceeds `max_residual_s`; or `drift_ppm`, as
+  it is reported, is -1000000 or below. The rate `1 + drift_ppm / 1e6` is then
+  zero or negative: the other clock does not advance while the reference
+  clock does, and the line converts no time. This needs no limit, and two
+  pairs are enough for it. The fit is still returned.
 - `undetermined`: the pairs span no reference time, so no line can be fitted;
   there are two pairs, which fix the line and leave no residual; or
   `max_residual_s` is not declared. Offset and drift are still returned when a
   line could be fitted.
-- `pass`: three or more pairs, a positive span, and a worst residual at or below
-  `max_residual_s`.
+- `pass`: three or more pairs, a positive span, a `drift_ppm` above -1000000
+  and a worst residual at or below `max_residual_s`.
+
+Both comparisons are exact. The residual and its limit are compared as the
+fractions they are, so a residual that equals the limit does not exceed it.
+The drift is judged at the six decimals it is reported with, so a rate that
+the reported drift turns into zero is a finding too.
 
 ## Interpretation and handoff
 
@@ -102,15 +113,22 @@ sync events, and it shows nothing outside their span. The result is relative: an
 error of the reference clock is not visible.
 
 With a `finding`, do not use the line. Find the pair or the period that causes
-it first.
+it first. A drift of -1000000 ppm or below does not describe a clock: look for
+sync events paired in the wrong order, a column that holds something other
+than a time, or a clock that restarted between the events.
 
-To move a time from the other clock to the reference clock, with `t_first` the
-earliest reference time among the pairs:
+To move a time from the other clock to the reference clock, set it equal to
+the fitted line and solve for the reference time. With `t_first` the earliest
+reference time among the pairs:
 
 ```text
 t_reference = t_first
     + (t_other - t_first - offset_at_first_event_s) / (1 + drift_ppm / 1e6)
 ```
+
+The divisor is the fitted rate. It is above zero whenever the outcome is not a
+`finding`, so the division is defined, and a later time of the other clock
+gives a later reference time. Do not apply the formula after a `finding`.
 
 Return the pairs and where they came from, any travel-time correction, the limit
 and why you chose it, and the whole output. An `undetermined` outcome is a result

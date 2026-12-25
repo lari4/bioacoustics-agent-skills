@@ -69,35 +69,40 @@ def analyze(d):
     ys = [y - first for _, y in times]
     span = max(xs)
 
-    reasons = []
+    findings, unknown = [], []
     offset = drift = deviation = worst = None
     if span == 0:
-        reasons.append("no line can be fitted: the pairs span 0 s of reference time")
+        unknown.append("no line can be fitted: the pairs span 0 s of reference time")
     else:
         # xs is 0 at the first event, so the intercept is the offset there.
         intercept, slope, residuals = fit(xs, ys)
         offset = as_float(intercept)
-        drift = round(as_float((slope - 1) * 10**6), 6)
+        # Rounded as a fraction: the drift that is judged is the one reported.
+        ppm = round((slope - 1) * 10**6, 6)
+        drift = as_float(ppm)
+        if ppm <= -(10**6):
+            # The rate, 1 + drift_ppm / 1e6, is the divisor of a conversion.
+            still = "the other clock does not advance, so no time can be converted"
+            findings.append(f"drift_ppm {drift:.6f} is at or below -1000000: {still}")
         if len(pairs) == 2:
-            reasons.append("2 pairs fix the line and leave no residual to check")
+            unknown.append("2 pairs fix the line and leave no residual to check")
         else:
             worst_exact = max(abs(r) for r in residuals)
             worst = as_float(worst_exact)
             # The divisor is the number of pairs less the two fitted parameters.
             variance = sum(r * r for r in residuals) / (len(pairs) - 2)
             deviation = math.sqrt(as_float(variance))
-    finding = worst is not None and limit is not None and worst_exact > limit
-    if finding:
+    if worst is not None and limit is not None and worst_exact > limit:
         # Nine decimals: a residual of less than a microsecond is still told
         # apart from its limit.
-        reasons.append(
+        findings.append(
             f"worst residual {worst:.9f} s exceeds max_residual_s {as_float(limit):.9f}"
         )
     if limit is None:
-        reasons.append("max_residual_s is not declared, so no residual was judged")
+        unknown.append("max_residual_s is not declared, so no residual was judged")
     return dict(
-        outcome="finding" if finding else "undetermined" if reasons else "pass",
-        reasons=reasons,
+        outcome="finding" if findings else "undetermined" if unknown else "pass",
+        reasons=findings + unknown,
         span_s=as_float(span),
         offset_at_first_event_s=offset,
         drift_ppm=drift,

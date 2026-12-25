@@ -3,12 +3,13 @@
 import json
 import math
 import sys
+from fractions import Fraction
 from pathlib import Path
 
 MAX_ITERATIONS, MAX_HALVINGS, TOLERANCE = 100, 30, 1e-10
-# The decimals of the fitted numbers in the output. The sign of the slope and
-# the place of the threshold in the validated range are decided at the same
-# number of decimals, so that the outcome agrees with the numbers reported.
+# The decimals of the fitted numbers in the output. The slope is judged as it
+# is reported, and the target is compared with a fitted probability at the
+# same number of decimals.
 DECIMALS = 9
 SEPARATED = "every {} detection scores at or below every {} one"
 NO_USE = "the score does not predict correctness"
@@ -68,7 +69,7 @@ def sigmoid(t):
 def log_likelihood(a, b, points):
     """Return the sum of y * t - log(1 + exp(t)), where t = a + b * x."""
     ts = [(a + b * x, y) for x, y in points]
-    return sum(y * t - max(t, 0) - math.log1p(math.exp(-abs(t))) for t, y in ts)
+    return math.fsum(y * t - max(t, 0) - math.log1p(math.exp(-abs(t))) for t, y in ts)
 
 
 def small(step, coefficients):
@@ -77,25 +78,29 @@ def small(step, coefficients):
     return all(abs(change) <= TOLERANCE * (1 + abs(c)) for change, c in pairs)
 
 
-def fit(right, wrong):
-    """Return intercept, slope and its standard error by Newton steps, or Nones."""
-    mean = (sum(right) + sum(wrong)) / (len(right) + len(wrong))
-    points = [(x - mean, 1) for x in right] + [(x - mean, 0) for x in wrong]
+def newton(points):
+    """Return intercept, slope and its standard error for (x, y) points, or None.
+
+    Every sum is math.fsum, which rounds the exact sum once, so the result
+    does not depend on the order of the detections or on how the Python
+    version adds floats. None means that the steps did not converge.
+    """
     a, b = 0.0, 0.0
     done = False
     for _ in range(MAX_ITERATIONS):
-        # Each row: score less the mean, residual y - p and weight p * (1 - p).
+        # Each row: x, residual y - p and weight p * (1 - p).
         ps = [(x, y, sigmoid(a + b * x)) for x, y in points]
         rows = [(x, y - p, p * (1 - p)) for x, y, p in ps]
-        g0, g1 = sum(r for x, r, w in rows), sum(x * r for x, r, w in rows)
-        h00, h01 = sum(w for x, r, w in rows), sum(w * x for x, r, w in rows)
-        # x * x is infinite for a huge score, where x**2 would raise an error.
-        h11 = sum(w * x * x for x, r, w in rows)
+        g0 = math.fsum(r for x, r, w in rows)
+        g1 = math.fsum(x * r for x, r, w in rows)
+        h00 = math.fsum(w for x, r, w in rows)
+        h01 = math.fsum(w * x for x, r, w in rows)
+        h11 = math.fsum(w * x * x for x, r, w in rows)
         det = h00 * h11 - h01 * h01
         # After a step that was small enough, these sums are those of the fit.
         if done or not det > 0:
             break
-        newton = da, db = (h11 * g0 - h01 * g1) / det, (h00 * g1 - h01 * g0) / det
+        full = da, db = (h11 * g0 - h01 * g1) / det, (h00 * g1 - h01 * g0) / det
         before = log_likelihood(a, b, points)
         for _ in range(MAX_HALVINGS):  # Halve a step that lowers the likelihood.
             if log_likelihood(a + da, b + db, points) >= before:
@@ -104,12 +109,42 @@ def fit(right, wrong):
         if small((da, db), (a, b)):
             # Close to the maximum the log-likelihood no longer tells two steps
             # apart, and halving leaves nothing of the step. Take it in full.
-            da, db = newton
+            da, db = full
         a, b = a + da, b + db
         done = small((da, db), (a, b))
-    fitted = (a - b * mean, b, math.sqrt(h00 / det)) if done and det > 0 else ()
-    # Scores too large for these sums leave numbers that are not finite.
-    return fitted if fitted and all(map(math.isfinite, fitted)) else (None,) * 3
+    return (a, b, math.sqrt(h00 / det)) if done and det > 0 else None
+
+
+def fit(right, wrong):
+    """Return the sign of the slope, then intercept, slope and standard error.
+
+    Each score is read as the decimal that was written. The sign is that of
+    the mean correct score less the mean incorrect one, which is the sign of
+    the fitted slope, and it is exact. The three numbers are fractions in the
+    unit of the scores, or None when there is no fit.
+
+    The fit is made on standard scores x = (score - mean) / spread, where
+    spread is the largest distance of a score from the mean, so x lies from -1
+    to 1 whatever the unit and the size of the scores. The fitted slope gets
+    the exact sign: it is set to 0 where that sign is 0, and where the
+    rounding of the sums has put it on the other side of zero.
+    """
+    exact = {x: Fraction(str(x)) for x in {*right, *wrong}}
+    correct, incorrect = (sum(exact[x] for x in xs) for xs in (right, wrong))
+    mean = (correct + incorrect) / (len(right) + len(wrong))
+    spread = max(abs(value - mean) for value in exact.values())
+    gap = correct * len(wrong) - incorrect * len(right)
+    sign = (gap > 0) - (gap < 0)
+    x = {score: float((value - mean) / spread) for score, value in exact.items()}
+    try:
+        fitted = newton([(x[s], 1) for s in right] + [(x[s], 0) for s in wrong])
+    except (ArithmeticError, ValueError):  # Coefficients beyond a float.
+        fitted = None
+    if not fitted or not all(map(math.isfinite, fitted)):
+        return sign, None
+    a, b, error = map(Fraction, fitted)
+    slope = sign * max(sign * b, 0) / spread
+    return sign, (a - slope * mean, slope, error / spread)
 
 
 def analyze(d):
@@ -134,26 +169,41 @@ def analyze(d):
     elif not unknown and max(right) <= min(wrong):
         findings.append(f"{SEPARATED.format('correct', 'incorrect')}: {NO_USE}")
     elif not unknown:
-        intercept, slope, error = result = fit(right, wrong)
-        if slope is None:
+        sign, line = fit(right, wrong)
+        try:  # Rounded as fractions, so a tie goes to the even digit.
+            result = tuple(float(round(v, DECIMALS)) for v in line or ())
+        except OverflowError:  # A coefficient beyond a float.
+            result = ()
+        if not result:
+            result = (None,) * 3
             unknown.append("the fit did not converge, so no threshold can be given")
-        elif (shown := round(slope, DECIMALS) + 0.0) <= 0:  # The slope as reported.
-            findings.append(f"slope {shown:.6f} is at or below zero: {NO_USE}")
+        elif sign <= 0 or result[1] == 0:  # The slope as it is reported.
+            findings.append(f"slope {result[1]:.6f} is at or below zero: {NO_USE}")
         else:
-            # The score that the line gives, against the validated scores at the
-            # decimals reported: a difference smaller than that is none.
-            wanted = (math.log(target / (1 - target)) - intercept) / slope
-            if round(wanted - high, DECIMALS) > 0:
-                top = f"fitted probability {sigmoid(intercept + slope * high):.6f}"
+            # A validated score reaches the target when the fitted probability
+            # there is not below it at the decimals reported.
+            intercept, slope, _ = line
+            exact = {x: Fraction(str(x)) for x in sorted({*right, *wrong})}
+            fitted = {x: sigmoid(float(intercept + slope * exact[x])) for x in exact}
+            reached = [x for x in exact if round(target - fitted[x], DECIMALS) <= 0]
+            if not reached:
+                top = f"fitted probability {fitted[high]:.6f}"
                 top = f"{top} at the highest validated score {high:.6f}: {NOT_REACHED}"
                 findings.append(f"target_probability {target:.6f} is above the {top}")
             else:
-                threshold = min(max(wanted, low), high)
-                at_lowest = round(wanted - low, DECIMALS) <= 0
-    # Adding 0.0 turns a rounded -0.0 into 0.0.
-    intercept, slope, error, threshold = (
-        v if v is None else round(v, DECIMALS) + 0.0 for v in (*result, threshold)
-    )
+                at_lowest = reached[0] == low
+                # The score at which the line reaches the target, rounded. It
+                # is the threshold while it lies above every validated score
+                # that does not reach the target and not above the lowest one
+                # that does, so the rounding does not change which validated
+                # detections the threshold selects. Otherwise the threshold
+                # is that lowest score, as it was written.
+                logit = Fraction(math.log(target / (1 - target)))
+                wanted = round((logit - intercept) / slope, DECIMALS)
+                under = (exact[x] for x in exact if x < reached[0])
+                inside = max(under, default=wanted) < wanted <= exact[reached[0]]
+                threshold = float(wanted) if inside else reached[0]
+    intercept, slope, error = result
     return dict(
         outcome="finding" if findings else "undetermined" if unknown else "pass",
         reasons=findings + unknown,

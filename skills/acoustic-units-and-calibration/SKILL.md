@@ -113,11 +113,21 @@ holds:
 - `averaging_window_s` and `band_hz`: the window and the band as given. The
   levels hold for these and for no other.
 - `combined_uncertainty_db`: the square root of the sum of the squared
-  `uncertainties_db`. This is the number compared with `max_uncertainty_db`.
+  `uncertainties_db`. This is the quantity compared with
+  `max_uncertainty_db`.
 
-The levels and the combined uncertainty are rounded to six decimals. A number
-that could not be computed is `null`. The three references are always written
-out. The outcomes are:
+The levels and the combined uncertainty are rounded to six decimals. The
+combined uncertainty is rounded from its exact value, and a tie goes up. A
+number that could not be computed is `null`. The three references are always
+written out.
+
+The comparison with `max_uncertainty_db` is exact, and it is not made on the
+rounded number. The helper reads each component and the limit as the decimal
+number that was written and compares the sum of the squares with the square
+of the limit, in fractions. Components of 0.21 and 0.28 dB then combine to
+0.35 dB and do not exceed a limit written as 0.35. This holds for a number of
+up to 15 significant digits. A longer number is read as the shortest decimal
+that gives the same float. The outcomes are:
 
 - `finding`: a sensitivity in decibels is above zero, which is implausible for
   its unit; `clipped_samples` is above zero; or the combined uncertainty
@@ -130,6 +140,10 @@ out. The outcomes are:
   limit are not declared. Each reason names the key.
 - `pass`: every constant is present, the sign is plausible, no sample is
   clipped, and the combined uncertainty is at or below its declared limit.
+
+A reason gives the combined uncertainty and the limit with six decimals. A
+combined uncertainty that exceeds its limit by less than that prints the same
+number twice, and it is still a finding.
 
 ## Interpretation and handoff
 

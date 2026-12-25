@@ -27,6 +27,11 @@ LIMITS = (
         6,
     ),
 )
+RESIDUAL, SHIFT = (key for key, *_ in LIMITS)
+# The decimals of a residual and of a shift in the output, three more than in
+# a reason. A float computes a root to about 16 digits, and the digits after
+# these are its rounding and not the result.
+RESIDUAL_PLACES, SHIFT_PLACES = 12, 9
 TOO_LARGE = "the numbers are too large to report"
 # The validated input, in fractions: the sensors in the order given, a point
 # and an arrival time for each, the three settings, and each limit by its key,
@@ -53,8 +58,21 @@ def exact(x, name):
     return Fraction(str(x))
 
 
-def distance(a, b):
-    return math.sqrt(sum((p - q) ** 2 for p, q in zip(a, b)))
+def square(a, b):
+    """Return the squared distance between two points, as a fraction."""
+    return sum((p - q) ** 2 for p, q in zip(a, b))
+
+
+def longer(q, near, far):
+    """Say whether q + sqrt(near) is above sqrt(far), without taking a root.
+
+    q is a fraction of either sign, and near and far are squared distances.
+    """
+    if q >= 0:  # Squared once: 2 * q * sqrt(near) is above gap.
+        gap = far - near - q * q
+        return gap < 0 or 4 * q * q * near > gap * gap
+    gap = near - far - q * q  # sqrt(near) is above sqrt(far) - q.
+    return gap > 0 and gap * gap > 4 * q * q * far
 
 
 def solve(points, times, speed):
@@ -98,9 +116,10 @@ def read_input(d):
     speed, speed_error, time_error = (exact(d[key], key) for key in SETTINGS)
     check(speed > speed_error >= 0, f"{SETTINGS[0]} must be above {SETTINGS[1]} >= 0")
     check(time_error >= 0, "timing_uncertainty_s must not be negative")
-    limits = {key: d.get(key) for key, *_ in LIMITS}
-    for key, limit in limits.items():
-        check(limit is None or exact(limit, key) >= 0, f"{key} must not be negative")
+    limits = {}
+    for key, *_ in LIMITS:
+        limits[key] = None if d.get(key) is None else exact(d[key], key)
+        check(limits[key] is None or limits[key] >= 0, f"{key} must not be negative")
     return Input(names, points, times, speed, speed_error, time_error, limits)
 
 
@@ -114,8 +133,8 @@ def impossible_pairs(v):
     slow = v.speed - v.speed_error
     for (a, p, t), (b, q, u) in combinations(zip(v.names, v.points, v.times), 2):
         excess = (abs(t - u) - 2 * v.time_error) * slow
-        if excess > 0 and excess**2 > sum((x - y) ** 2 for x, y in zip(p, q)):
-            largest = float(distance(p, q) / slow + 2 * v.time_error)
+        if excess > 0 and excess**2 > square(p, q):
+            largest = float(math.sqrt(square(p, q)) / slow + 2 * v.time_error)
             pairs.append([a, b])
             reasons.append(
                 f"arrivals at {a} and {b} differ by {float(abs(t - u)):.9f} s, "
@@ -124,11 +143,35 @@ def impossible_pairs(v):
     return pairs, reasons
 
 
+def residuals(v, solved):
+    """Return the residual at each sensor but the first, and whether one is too large.
+
+    A residual is the arrival-time difference to the first sensor, less the
+    difference of the two distances to the solved position over the sound
+    speed. The numbers are floats. The comparison with the limit is made on
+    the fractions, with each distance left as the root of its square.
+    """
+    limit = v.limits[RESIDUAL]
+    first, *squares = (square(solved, point) for point in v.points)
+    found, over = {}, False
+    for name, time, far in zip(v.names[1:], v.times[1:], squares):
+        step = time - v.times[0]
+        metres = math.sqrt(far) - math.sqrt(first)
+        seconds = float(step) - metres / float(v.speed)
+        found[name] = round(seconds, RESIDUAL_PLACES) + 0.0  # Never -0.0.
+        if limit is not None:
+            late = longer(v.speed * (step - limit), first, far)
+            early = longer(-v.speed * (step + limit), far, first)
+            over = over or late or early
+    return found, over
+
+
 def largest_shift(v, solved):
-    """Return how far the position moves at most, or None if a system is singular.
+    """Return the square of the largest move of the position, as a fraction.
 
     The sound speed, then each arrival time, is moved up and down by its
-    uncertainty, one at a time, and the position is solved again.
+    uncertainty, one at a time, and the position is solved again. The result
+    is None if one of these systems is singular.
     """
     trials = [
         solve(v.points, v.times, v.speed + sign * v.speed_error) for sign in (1, -1)
@@ -139,7 +182,7 @@ def largest_shift(v, solved):
             trials.append(solve(v.points, moved, v.speed))
     if None in trials:
         return None
-    return max(distance(solved, trial) for trial in trials)
+    return max(square(solved, trial) for trial in trials)
 
 
 def locate(d):
@@ -147,6 +190,7 @@ def locate(d):
     size, count = len(v.points[0]), len(v.names)
     impossible, reasons = impossible_pairs(v)
     out = dict.fromkeys(["position_m", "residuals_s", *(n for _, n, *_ in LIMITS)])
+    over = dict.fromkeys(v.limits, False)  # Whether each limit is exceeded.
     if count < size + 2:
         reasons.append(f"too few sensors: {count} given, {size + 2} needed in {size}-D")
     elif impossible:
@@ -155,23 +199,25 @@ def locate(d):
         reasons.append(f"{ILL_CONDITIONED}: the position is not fixed")
     else:
         out["position_m"] = [float(x) for x in solved]
-        ranges = [distance(solved, point) for point in v.points]
-        out["residuals_s"] = {
-            name: float(time - v.times[0]) - (far - ranges[0]) / float(v.speed)
-            for name, time, far in list(zip(v.names, v.times, ranges))[1:]
-        }
+        out["residuals_s"], over[RESIDUAL] = residuals(v, solved)
         out["worst_residual_s"] = max(abs(r) for r in out["residuals_s"].values())
-        shift = out["largest_position_shift_m"] = largest_shift(v, solved)
+        shift = largest_shift(v, solved)
         if shift is None:
             moved = "when an input is moved by its uncertainty"
             reasons.append(f"{ILL_CONDITIONED} {moved}")
+        else:
+            out["largest_position_shift_m"] = round(math.sqrt(shift), SHIFT_PLACES)
+            # Squares in place of roots: a shift equal to its limit passes.
+            limit = v.limits[SHIFT]
+            over[SHIFT] = limit is not None and shift > limit**2
     finding = bool(impossible)
     for key, name, label, unit, places in LIMITS:
         if v.limits[key] is None:
             reasons.append(f"{key} is not declared, so the {label} was not judged")
-        elif out[name] is not None and out[name] > v.limits[key]:
+        elif over[key]:
             finding = True
-            value, limit = (f"{x:.{places}f}" for x in (out[name], v.limits[key]))
+            both = (out[name], float(v.limits[key]))
+            value, limit = (f"{x:.{places}f}" for x in both)
             reasons.append(f"{label} {value} {unit} exceeds {key} {limit}")
     outcome = "finding" if finding else "undetermined" if reasons else "pass"
     head = dict(outcome=outcome, reasons=reasons, reference_sensor=v.names[0])

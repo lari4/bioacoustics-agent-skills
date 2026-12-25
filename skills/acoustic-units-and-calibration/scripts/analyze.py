@@ -4,6 +4,7 @@ import json
 import math
 import sys
 from collections import namedtuple
+from fractions import Fraction
 from pathlib import Path
 
 # For each medium: the reference pressure in micropascals, then the reference
@@ -29,12 +30,12 @@ UNCERTAINTY = ("uncertainties_db", "max_uncertainty_db")
 POSITIVE = ("must be above zero", lambda x: x > 0)
 NOT_NEGATIVE = ("must not be negative", lambda x: x >= 0)
 # The validated input. A value that is not available is None. wrong_sign is
-# the sensitivity as text when its sign is implausible, and combined is the
-# root sum of squares of uncertainties_db.
+# the sensitivity as text when its sign is implausible, combined is the root
+# sum of squares of uncertainties_db, and over says whether it exceeds limit.
 Input = namedtuple(
     "Input",
     "medium rms peak volts convention gain sensitivity wrong_sign window band "
-    "clipped combined limit",
+    "clipped combined limit over",
 )
 
 
@@ -56,6 +57,22 @@ def number(x, name, rule=None):
 
 def optional(d, key, rule=None):
     return None if d.get(key) is None else number(d[key], key, rule)
+
+
+def combine(parts):
+    """Return the sum of the squares as a fraction, and its root to six decimals.
+
+    The parts are read as the decimals that were written. The float nearest to
+    0.35 is not the root of the float sum of 0.21 and 0.28 squared, so floats
+    would put that sum above a limit of 0.35.
+    """
+    squares = sum(Fraction(str(part)) ** 2 for part in parts)
+    # The whole number nearest to the root, in millionths; a tie goes up.
+    millionths = (math.isqrt(int(4 * squares * 10**12)) + 1) // 2
+    try:
+        return squares, millionths / 10**6
+    except OverflowError:
+        raise ValueError("uncertainties_db is too large to combine") from None
 
 
 def read_sensitivity(s):
@@ -105,14 +122,15 @@ def read_input(d):
     clipped = d.get("clipped_samples")
     ok = clipped is None or type(clipped) is int and clipped >= 0
     check(ok, "clipped_samples must be a whole number, 0 or more")
-    parts, combined = d.get("uncertainties_db"), None
+    parts, squares, combined = d.get("uncertainties_db"), None, None
     if parts is not None:
         ok = isinstance(parts, list) and parts
         check(ok, "uncertainties_db must be a list that is not empty")
         name = "each value of uncertainties_db"
-        combined = math.hypot(*(number(u, name, NOT_NEGATIVE) for u in parts))
-        check(combined < math.inf, "uncertainties_db is too large to combine")
+        squares, combined = combine([number(u, name, NOT_NEGATIVE) for u in parts])
     limit = optional(d, "max_uncertainty_db", NOT_NEGATIVE)
+    # Squares in place of roots: a sum that equals the limit does not exceed it.
+    over = None not in (squares, limit) and squares > Fraction(str(limit)) ** 2
     return Input(
         medium,
         rms,
@@ -127,6 +145,7 @@ def read_input(d):
         clipped,
         combined,
         limit,
+        over,
     )
 
 
@@ -156,7 +175,7 @@ def analyze(d):
         findings.append(f"sensitivity {v.wrong_sign} {text}")
     if v.clipped:
         findings.append(f"clipped_samples is {v.clipped}: clipping distorts the signal")
-    if None not in (v.combined, v.limit) and v.combined > v.limit:
+    if v.over:
         text = f"combined uncertainty {v.combined:.6f} dB exceeds max_uncertainty_db"
         findings.append(f"{text} {v.limit:.6f} dB")
     reasons = findings + [
@@ -167,7 +186,6 @@ def analyze(d):
     undeclared = " and ".join(key for key in UNCERTAINTY if d.get(key) is None)
     if undeclared:
         reasons.append(f"{undeclared} not declared, so the uncertainty was not judged")
-    combined = None if v.combined is None else round(v.combined, 6)
     return dict(
         outcome="finding" if findings else "undetermined" if reasons else "pass",
         reasons=reasons,
@@ -179,7 +197,7 @@ def analyze(d):
         sel_reference=exposure_reference,
         averaging_window_s=v.window,
         band_hz=v.band,
-        combined_uncertainty_db=combined,
+        combined_uncertainty_db=v.combined,
     )
 
 

@@ -1,12 +1,13 @@
 """Convert Raven, Audacity or BirdNET annotation tables to one event format and flag rows that cannot be right."""
 
 import csv
+import decimal
+import io
 import json
 import math
 import re
 import sys
 from collections import namedtuple
-from fractions import Fraction
 from pathlib import Path
 
 BEGIN, END, OFFSET = "Begin Time (s)", "End Time (s)", "File Offset (s)"
@@ -20,6 +21,9 @@ READ = 3  # An Audacity label line is read by position: start, end and label.
 # What a reader returns: why the table cannot be converted, then its events, the
 # columns that were not carried, the number of rows collapsed and the findings.
 Table = namedtuple("Table", "reasons events not_carried collapsed findings")
+# Arithmetic that fails where a result does not fit in 1000 digits. The sum of
+# any three floats does.
+EXACT = decimal.Context(prec=1000, traps=[decimal.Inexact])
 
 
 def check(ok, message):
@@ -46,12 +50,39 @@ def refused(reasons):
     return Table(reasons, None, None, None, [])
 
 
-def tab_cells(line):
-    return line.split("\t")
+def csv_records(table):
+    """Return the records of a csv text, each with the line that it starts on.
+
+    A field in quotes may hold commas, quotes and line ends, so a record may
+    run over several lines. A blank line is no record.
+    """
+    text = io.StringIO(table.removeprefix("\ufeff"), newline="")
+    reader = csv.reader(text, strict=True)
+    records, line = [], 1
+    try:
+        for cells in reader:
+            if len(cells) > 1 or "".join(cells).strip():
+                records.append((line, cells))
+            line = reader.line_num + 1
+    except csv.Error as error:
+        raise ValueError(f"row {line}: {error}") from None
+    return records
 
 
-def csv_cells(line):
-    return next(csv.reader([line]))
+def file_end(texts, values):
+    """Return file offset + end - begin of a Raven row, as a float.
+
+    A file offset counts from the start of the file; a begin time may not. The
+    sum is exact in the decimals that the three cells hold: in floats
+    59.7 + (3660.0 - 3659.7) is a little above 60. Cells with more digits than
+    EXACT holds are taken as the floats that they were read as.
+    """
+    for cells in (texts, map(repr, values)):
+        try:
+            offset, end, begin = (decimal.Decimal(cell.strip()) for cell in cells)
+            return float(EXACT.subtract(EXACT.add(offset, end), begin))
+        except decimal.DecimalException:
+            continue
 
 
 def event(row, recording, start, end, **more):
@@ -60,17 +91,18 @@ def event(row, recording, start, end, **more):
     return {**dict.fromkeys(KEYS), **given, "source_row": row}
 
 
-def table_rows(lines, needed, optional=(), split=tab_cells):
+def table_rows(records, needed, optional=()):
     """Return the header, the data rows by header name and two lists of faults.
 
-    The first says what the header lacks. The second names each row that has a
-    cell after the last column of the header.
+    records holds the cells of each row after the number of its line. The
+    first list says what the header lacks. The second names each row that has
+    a cell after the last column of the header.
     """
-    header = [cell.strip("\ufeff \t") for cell in split(lines[0][1])]
+    header = [cell.strip("\ufeff \t") for cell in records[0][1]] if records else []
     while header and not header[-1]:  # A separator at the end names no column.
         header.pop()
     pad = [""] * len(header)
-    cells = [(n, split(line)) for n, line in lines[1:]]
+    cells = records[1:]
     rows = [(n, dict(zip(header, row + pad))) for n, row in cells]
     # A separator inside a cell moves every cell after it one column on.
     long = [n for n, row in cells if any(c.strip() for c in row[len(header) :])]
@@ -87,7 +119,8 @@ def table_rows(lines, needed, optional=(), split=tab_cells):
 def read_raven(lines, files, label, name):
     """Read a selection table by header and collapse the views of one selection."""
     needed = [BEGIN, END] + ([label] if label else [])
-    header, rows, wrong, found = table_rows(lines, needed, RAVEN)
+    records = [(n, line.split("\t")) for n, line in lines]
+    header, rows, wrong, found = table_rows(records, needed, RAVEN)
     file = next((c for c in FILES if c in header), None)
     named = {row[file].strip() for _, row in rows} - {""} if file else set()
     # Without a file offset the times count from the start of the first file.
@@ -100,6 +133,7 @@ def read_raven(lines, files, label, name):
     used = (BEGIN, END, OFFSET, LOW, HIGH, SELECTION, CHANNEL, label, file)
     events = []
     seen = {}  # The row and the values of the first view of each selection.
+    paths = {}  # For each name in Begin File, its paths and the row of each.
     collapsed = 0
     for n, row in rows:
         begin, end = (number(row[c], n, c) for c in (BEGIN, END))
@@ -112,6 +146,9 @@ def read_raven(lines, files, label, name):
             channel = int(channel)
         recording = (row[file].strip() or None) if file else name
         text = (row[label].strip() or None) if label else None
+        path = row.get(FILES[1], "").strip() if file == FILES[0] else ""
+        if recording and path:
+            paths.setdefault(recording, {}).setdefault(path, n)
         values = (begin, end, offset, low, high, text)
         key = (row.get(SELECTION, "").strip(), channel, recording)
         if key[0] and key in seen:
@@ -122,16 +159,17 @@ def read_raven(lines, files, label, name):
         seen[key] = (n, values)
         start, stop = begin, end
         if offset is not None:
-            # A file offset counts from the start of the file; a begin time may
-            # not. The end is worked out in the decimal fractions that the cells
-            # hold: in floats 59.7 + (3660.0 - 3659.7) is a little above 60.
-            exact = [Fraction(repr(value)) for value in (offset, end, begin)]
-            try:
-                start, stop = offset, float(exact[0] + exact[1] - exact[2])
-            except OverflowError:  # Each cell is a float, and their sum is not.
-                raise ValueError(f"row {n}: the end is too large to report") from None
+            texts = (row[OFFSET], row[END], row[BEGIN])
+            start, stop = offset, file_end(texts, (offset, end, begin))
+            # Each cell is a float, and their sum may not be.
+            check(math.isfinite(stop), f"row {n}: the end is too large to report")
         more = {"low_hz": low, "high_hz": high, "label": text, "channel": channel}
         events.append(event(n, recording, start, stop, **more))
+    for recording, rows_of in paths.items():
+        if len(rows_of) > 1:  # Two files of one name would become one recording.
+            first, second, *_ = rows_of.values()
+            names = f"{FILES[0]} {recording!r} has {len(rows_of)} paths in {FILES[1]}"
+            found.append(f"rows {first} and {second}: {names}")
     return Table([], events, [c for c in header if c not in used], collapsed, found)
 
 
@@ -161,10 +199,9 @@ def read_audacity(lines, files, name):
     return Table([], events, [f"column {READ + 1 + i}" for i in range(extra)], 0, [])
 
 
-def read_birdnet(lines):
+def read_birdnet(table):
     """Read a BirdNET-Analyzer csv result by header."""
-    check(max(len(s) for _, s in lines) < csv.field_size_limit(), "a row is too long")
-    header, rows, wrong, found = table_rows(lines, BIRDNET, split=csv_cells)
+    header, rows, wrong, found = table_rows(csv_records(table), BIRDNET)
     if wrong:
         return refused(wrong)
     events = []
@@ -219,7 +256,7 @@ def analyze(d):
     elif fmt == "audacity":
         read = read_audacity(lines, files, name)
     else:
-        read = read_birdnet(lines)
+        read = read_birdnet(table)
     reasons, events, findings = read.reasons, read.events, read.findings
     for e in events or []:
         findings += row_findings(e, duration, rate)

@@ -216,6 +216,13 @@ class AnnotationFormatConversionTests(InputCheckTests):
         )
         table = "\ufeff" + self.BIRDNET_HEADER + self.DETECTION
         self.assert_outcome(self.convert("birdnet", table), "pass")
+        # The same header with each name in quotes: the mark stands before
+        # the first quote, and the first column is still found.
+        quoted = ",".join(f'"{name}"' for name in self.BIRDNET_HEADER.split(","))
+        output = self.convert("birdnet", "\ufeff" + quoted + self.DETECTION)
+        self.assert_outcome(output, "pass")
+        expected = [self.event(2, 0.0, 3.0, None, None, "Parus major", 0.5, "a.wav")]
+        self.assert_events(output, expected, ["Common name"])
         with self.assertRaises(ValueError) as caught:
             self.convert("audacity", "\ufeff1\t2\tsong\n")
         self.assertIn("row 1:", str(caught.exception))
@@ -336,6 +343,58 @@ class AnnotationFormatConversionTests(InputCheckTests):
         self.assert_outcome(output, "pass")
         expected = [self.event(2, 0.0, 3.0, None, None, "Parus major", 0.5, "a.wav")]
         self.assert_events(output, expected, ["Common name"])
+
+    def test_birdnet_field_in_quotes(self):
+        # By hand: a field in double quotes may hold a line end, a comma and a
+        # doubled quote. The file cell of the first detection holds a line end
+        # and four commas, so that detection takes lines 2 and 3, and the next
+        # one starts on line 4. Read line by line, line 3 would be a detection
+        # of its own, from 4 to 6 s in a file named b.wav".
+        # The line end inside the quotes is kept as it is written.
+        for end in ("\n", "\r\n", "\r"):
+            with self.subTest(end=end):
+                first = f"a.wav{end}4,6,call,0.8,b.wav"
+                table = (
+                    f"{self.BIRDNET_HEADER}{end}"
+                    f'1,2,Parus major,"Tit, Great",0.9,"{first}"{end}'
+                    f'7,8,Parus major,Great Tit,0.25,"the ""old"" one.wav"{end}'
+                )
+                output = self.convert("birdnet", table, source_files=2)
+                self.assert_outcome(output, "pass")
+                second = 'the "old" one.wav'
+                expected = [
+                    self.event(2, 1.0, 2.0, None, None, "Parus major", 0.9, first),
+                    self.event(4, 7.0, 8.0, None, None, "Parus major", 0.25, second),
+                ]
+                self.assert_events(output, expected, ["Common name"])
+        # A blank line is no detection, and the lines after it keep their
+        # numbers: the detection is on line 4.
+        output = self.convert("birdnet", self.BIRDNET_HEADER + "\n\n" + self.DETECTION)
+        expected = [self.event(4, 0.0, 3.0, None, None, "Parus major", 0.5, "a.wav")]
+        self.assert_events(output, expected, ["Common name"])
+
+    def test_malformed_birdnet_quotes_name_the_row(self):
+        # By hand: the header is on line 1 and a good detection on line 2. The
+        # bad one starts on line 3, and the error names that line also when
+        # the reader meets the fault further down.
+        for label, bad in [
+            (
+                "a quote that is not closed",
+                '3.0,6.0,Parus major,Great Tit,0.5,"a.wav\n',
+            ),
+            (
+                "a quote that is not closed, with lines after it",
+                '3.0,6.0,Parus major,"Great Tit,0.5,a.wav\n6.0,9.0,x,y,0.5,a.wav\n',
+            ),
+            (
+                "text after a closing quote",
+                '3.0,6.0,Parus major,"Great" Tit,0.5,a.wav\n',
+            ),
+        ]:
+            with self.subTest(label):
+                table = self.BIRDNET_HEADER + self.DETECTION + bad
+                with self.assertRaisesRegex(ValueError, "^row 3: "):
+                    self.convert("birdnet", table)
 
     def test_audacity_by_position_without_frequency_lines(self):
         # No header: the first line is a label. The third column is the label
@@ -620,9 +679,18 @@ class AnnotationFormatConversionTests(InputCheckTests):
         self.assertGreater(59.7 + (3660.0 - 3659.7), 60.0)
         self.assertGreater(1.3 + (61.9 - 61.3), 1.9)
         header = (*self.TIMES, "Begin File", "File Offset (s)")
+        # The sum is made on the digits of the cells and not on the floats
+        # that they are read as. By hand: 3660.0000000000003 less
+        # 3659.7000000000003 is 0.3, and 59.7 + 0.3 = 60.0; no float holds
+        # either time, and the two nearest floats are 0.3000000000001819
+        # apart. A cell may be written with an exponent: 3E-1 less 1e-1 is
+        # 0.2, and 0.1 + 0.2 = 0.3.
+        self.assertEqual(3660.0000000000003 - 3659.7000000000003, 0.3000000000001819)
         for begin, end, offset, duration, want in [
             ("3659.7", "3660.0", "59.7", 60.0, 60.0),
             ("61.3", "61.9", "1.3", 1.9, 1.9),
+            ("3659.7000000000003", "3660.0000000000003", "59.7", 60.0, 60.0),
+            ("1e-1", "3E-1", "0.1", 0.3, 0.3),
         ]:
             with self.subTest(begin=begin):
                 table = self.tsv(header, (begin, end, "b.wav", offset))
@@ -638,6 +706,18 @@ class AnnotationFormatConversionTests(InputCheckTests):
         table = self.tsv(header, ("0.2", "0.3", "a.wav", "0.1"))
         output = self.convert("raven", table)
         self.assertEqual(output["events"][0]["end_s"], 0.2)
+        # Cells whose sum needs more than 1000 digits are taken as the floats
+        # that they are read as. By hand: each begin time below is above 0 by
+        # less than any float is, so it is read as 0, and the end is
+        # 10.25 + 2.5 - 0 = 12.75.
+        for begin in ("1e-999999999", "0." + "0" * 1200 + "1"):
+            with self.subTest(begin=begin[:12]):
+                self.assertEqual(float(begin), 0.0)
+                table = self.tsv(header, (begin, "2.5", "a.wav", "10.25"))
+                output = self.convert("raven", table)
+                self.assert_outcome(output, "pass")
+                event = self.event(2, 10.25, 12.75, recording="a.wav")
+                self.assert_events(output, [event])
 
     def test_finding_for_a_start_before_the_recording(self):
         # By hand: a time counts from the start of the recording, so no event
@@ -838,6 +918,57 @@ class AnnotationFormatConversionTests(InputCheckTests):
                 self.assert_outcome(output, "pass")
                 expected = [self.event(2, 1.0, 2.0, recording="a.wav")]
                 self.assert_events(output, expected, ["Begin Path"])
+
+    def test_finding_for_two_paths_under_one_file_name(self):
+        # By hand: Begin File is the name without its folder, so the files
+        # /A/01.wav and /B/01.wav both give the recording 01.wav. The events
+        # are returned, and the reason names the first row of each path. The
+        # header is line 1. Each file offset equals the begin time, so the
+        # end of an event is its end time.
+        header = (*self.TIMES, "File Offset (s)", "Begin File", "Begin Path")
+        rows = [
+            ("1", "2", "1", "01.wav", "/A/01.wav"),
+            ("3", "4", "3", "01.wav", "/B/01.wav"),
+            ("5", "6", "5", "01.wav", "/A/01.wav"),
+            ("7", "8", "7", "02.wav", "/A/02.wav"),
+        ]
+        output = self.convert("raven", self.tsv(header, *rows), source_files=2)
+        reason = "rows 2 and 3: Begin File '01.wav' has 2 paths in Begin Path"
+        self.assert_outcome(output, "finding", reason)
+        self.assertEqual(len(output["reasons"]), 1)
+        expected = [
+            self.event(2, 1.0, 2.0, recording="01.wav"),
+            self.event(3, 3.0, 4.0, recording="01.wav"),
+            self.event(4, 5.0, 6.0, recording="01.wav"),
+            self.event(5, 7.0, 8.0, recording="02.wav"),
+        ]
+        self.assert_events(output, expected, ["Begin Path"])
+        # A third path under the same name is counted, with the same two rows.
+        more = [*rows, ("9", "10", "9", "01.wav", "/C/01.wav")]
+        output = self.convert("raven", self.tsv(header, *more), source_files=2)
+        reason = "rows 2 and 3: Begin File '01.wav' has 3 paths in Begin Path"
+        self.assert_outcome(output, "finding", reason)
+        self.assertEqual(len(output["reasons"]), 1)
+        # Rows that share the selection number and the file name are taken
+        # for two views of one selection, and the second is left out. Its
+        # path is still compared.
+        same = ("1", "2", "1", "01.wav", "/B/01.wav")
+        table = self.tsv(("Selection", *header), ("1", *rows[0]), ("1", *same))
+        output = self.convert("raven", table)
+        self.assert_outcome(output, "finding", reason.replace("3 paths", "2 paths"))
+        self.assertEqual(len(output["reasons"]), 1)
+        self.assert_events(output, expected[:1], ["Begin Path"], collapsed=1)
+        # One path for each name passes, and a blank path cell says nothing.
+        one = [rows[0], rows[2], ("3", "4", "3", "01.wav", ""), rows[3]]
+        output = self.convert("raven", self.tsv(header, *one), source_files=2)
+        self.assert_outcome(output, "pass")
+        # Without Begin File the path is the name of the recording, so two
+        # paths are two recordings.
+        table = self.tsv(header[:3] + header[4:], *(row[:3] + row[4:] for row in rows))
+        output = self.convert("raven", table, source_files=3)
+        self.assert_outcome(output, "pass")
+        names = [event["recording"] for event in output["events"]]
+        self.assertEqual(names, ["/A/01.wav", "/B/01.wav", "/A/01.wav", "/A/02.wav"])
 
     def test_cells_are_read_without_the_spaces_around_them(self):
         # By hand, a Raven table with spaces around its header cells and its
@@ -1314,8 +1445,10 @@ class AnnotationFormatConversionTests(InputCheckTests):
                     self.assert_outcome(output, "pass")
 
     def test_a_row_too_long_for_the_csv_reader(self):
+        # By hand: the header is line 1, so the long row is line 2.
         table = self.BIRDNET_HEADER + "\n0.0,3.0," + "a" * 200000 + ",b,0.5,a.wav\n"
-        with self.assertRaises(ValueError):
+        too_long = "^row 2: field larger than field limit"
+        with self.assertRaisesRegex(ValueError, too_long):
             self.convert("birdnet", table)
 
     def test_missing_required_keys(self):

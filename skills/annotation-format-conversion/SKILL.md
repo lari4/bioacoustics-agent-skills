@@ -54,7 +54,9 @@ What is read from each format:
   frequency of -1 is undefined and becomes `null`.
 - `birdnet`: comma-separated, with the columns found by their header in any
   order. `Start (s)`, `End (s)`, `Scientific name`, `Confidence` and `File`
-  are all required. The label is the scientific name.
+  are all required. The label is the scientific name. A field in double
+  quotes may hold commas, line ends and quotes written twice, so one row may
+  run over several lines of the table.
 
 An unknown `format` is malformed, and so is a `table` that is empty or blank. A
 time, frequency, channel, file offset or score that is not a number written
@@ -62,8 +64,10 @@ with a decimal point is malformed, and the error names the line of the table.
 A number is written in the digits 0 to 9: the digits of another script, such
 as Arabic-Indic ones, are malformed, and so is an underscore between digits.
 So is a channel that is not a whole number, and a Raven row whose file offset
-plus end time less begin time is too large for a floating-point number. A
-blank time, file offset or score is malformed. In a Raven table a blank
+plus end time less begin time is too large for a floating-point number. In a
+csv result a quote that is not closed is malformed, and so is text between a
+closing quote and the next comma; the error names the line on which that row
+starts. A blank time, file offset or score is malformed. In a Raven table a blank
 frequency or channel is `null`. A blank label is `null` in every format. In an
 Audacity frequency line a blank frequency is malformed: write -1 for an
 undefined one.
@@ -115,16 +119,21 @@ The output holds:
   `recording`, `start_s`, `end_s`, `low_hz`, `high_hz`, `label`, `channel`,
   `score` and `source_row`. A value that the table does not supply is `null`.
   `source_row` is the line of `table` that the event was read from, counted
-  from 1 with the header and blank lines included.
-- `columns_not_carried`: the columns that the helper did not read, in the order
-  of the table. For `audacity` these are positions, such as `column 4`.
+  from 1 with the header and blank lines included. For a row of a csv result
+  that runs over several lines it is the first of them.
+- `columns_not_carried`: the columns that no key of an event comes from, in
+  the order of the table. For `audacity` these are positions, such as
+  `column 4`. `Begin Path` is one of them where the file is read from
+  `Begin File`: it is only compared with that name.
 - `rows_collapsed`: how many Raven rows were left out because an earlier row
   shows the same selection in another view.
 
 The two times count from the start of the recording. Where a Raven table has
 `File Offset (s)`, `start_s` is that offset and `end_s` is the offset plus
-`End Time (s)` less `Begin Time (s)`, worked out in the decimal fractions that
-the cells hold. `recording` is the cell of the file column, and `null` when
+`End Time (s)` less `Begin Time (s)`. That sum is made exactly, on the digits
+that the three cells hold, and then turned into a float. Only where the three
+cells need more than 1000 digits between them are they taken as the floats
+nearest to them. `recording` is the cell of the file column, and `null` when
 that cell is blank. `recording.name` is used only when the table has no file
 column. `channel` is the whole number Raven wrote. `score` is the BirdNET
 confidence.
@@ -142,6 +151,9 @@ The outcomes are:
 - `finding`, with the events still returned, for one of these:
   - rows of one selection disagree in a time, the file offset, a frequency
     or the label;
+  - a Raven table has both `Begin File` and `Begin Path`, and one name in
+    `Begin File` stands with more than one path: two files of one name would
+    become one recording. The reason names the first row of two of the paths;
   - a row of a Raven table or of a csv result has a cell that is not blank
     after the last column of the header;
   - an event starts before 0 s, or its start is not before its end;
@@ -197,16 +209,17 @@ whole output. Say what `columns_not_carried` held if a later step needs it.
 
 ## Gotchas
 
-- Eleven rows of `references/sources.md` are marked `no`. No source read says
+- Twelve rows of `references/sources.md` are marked `no`. No source read says
   which decimal separator Raven writes on a computer set to a decimal comma.
-  The other ten are rules of this helper and not of a source: the findings
-  for rows of one selection that disagree, for a row with a cell after the
-  last column of the header, for an event without extent, for a start before
-  0 s, for a frequency below 0 Hz, for a low frequency above the high one and
-  for more recordings than `source_files`, the refusal of a header that holds
-  a column twice, the refusal of a number in the digits of another script, and
-  the reading of a header that ends in a separator. The Raven rows rest on the manual for version 1.4 and
-  on an undated article.
+  The other eleven are rules of this helper and not of a source: the findings
+  for rows of one selection that disagree, for one file name with several
+  paths, for a row with a cell after the last column of the header, for an
+  event without extent, for a start before 0 s, for a frequency below 0 Hz,
+  for a low frequency above the high one and for more recordings than
+  `source_files`, the refusal of a header that holds a column twice, the
+  refusal of a number in the digits of another script, and the reading of a
+  header that ends in a separator. The Raven rows rest on the manual for
+  version 1.4 and on an undated article.
 - Time in a Raven table over several files counts from the start of the first
   file. Only `File Offset (s)` counts from the start of the file that holds
   the selection. Used as file times, the cumulative times are wrong by the
@@ -237,6 +250,15 @@ whole output. Say what `columns_not_carried` held if a later step needs it.
   converted, also with `source_files` set to 1. Its times count from the start
   of the first file. Add the measurement File Offset in Raven and save the
   table again.
+- `recording` is the cell of `Begin File` where a Raven table has that
+  column, and that cell is a name without its folder. Recordings in two
+  folders may share a name. The helper sees that only where the table has
+  `Begin Path` as well. Without it, check the names yourself before you match
+  events by `recording`.
+- A line end inside a quoted field of a csv result is part of that field, so
+  one quote that is not closed takes in every line up to the next quote. The
+  helper then reports the row as malformed or reads a long cell. Look at the
+  line that the error names and at the quotes before it.
 - A tab inside a cell of a Raven table, or a comma in a cell of a csv result
   that is not in quotes, moves every later cell of that row one column on. The
   helper reports the row when a cell then stands after the last column of the

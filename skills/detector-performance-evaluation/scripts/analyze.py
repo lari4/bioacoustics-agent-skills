@@ -189,7 +189,10 @@ def analyze(d):
     scored = match_events(reference, detections, *read_match(d["match"]))
     threshold = number(d["score_threshold"], "score_threshold")
     level = number(d["confidence_level"], "confidence_level", *INSIDE)
-    z = NormalDist().inv_cdf((1 + float(level)) / 2)
+    # The quantile is taken at the lower tail, (1 - level) / 2, and its sign is
+    # turned. The upper tail, (1 + level) / 2, is the float 1.0 for a level of
+    # 0.9999999999999999, and has no quantile.
+    z = -NormalDist().inv_cdf(float((1 - level) / 2))
     labels = {
         name: metrics(own, total, threshold, z)
         for name, own, total in by_name("label", reference, detections, scored)

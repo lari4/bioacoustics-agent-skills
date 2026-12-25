@@ -234,6 +234,56 @@ class AcousticUnitsAndCalibrationTests(InputCheckTests):
                 self.assert_outcome(output, "pass")
                 self.assertEqual(output["combined_uncertainty_db"], 5.0)
 
+    def test_uncertainties_are_read_as_the_decimals_written(self):
+        # By hand: 0.21^2 + 0.28^2 = 0.0441 + 0.0784 = 0.1225 = 0.35^2, and
+        # 0.016^2 + 0.008^2 + 0.002^2 = 0.000256 + 0.000064 + 0.000004 =
+        # 0.000324 = 0.018^2. Each sum equals its limit and does not exceed
+        # it. In floats the root of the first sum is the float above the one
+        # nearest to 0.35.
+        for parts, limit in [([0.21, 0.28], 0.35), ([0.016, 0.008, 0.002], 0.018)]:
+            with self.subTest(parts=parts):
+                data = self.case(uncertainties_db=parts, max_uncertainty_db=limit)
+                output = run(self.NAME, **data)
+                self.assert_outcome(output, "pass")
+                self.assertEqual(output["reasons"], [])
+                self.assertEqual(output["combined_uncertainty_db"], limit)
+        # By hand: 0.35 dB is above a limit of 0.349999 dB, by a millionth.
+        data = self.case(uncertainties_db=[0.21, 0.28], max_uncertainty_db=0.349999)
+        self.assert_outcome(
+            run(self.NAME, **data),
+            "finding",
+            "combined uncertainty 0.350000 dB exceeds max_uncertainty_db 0.349999 dB",
+        )
+        # The comparison is made on the values as written and not on the six
+        # decimals of the output. One component is its own combination.
+        # 0.5000004 dB is above a limit of 0.5 dB, although both print as
+        # 0.500000. 0.4999996 dB equals a limit of 0.4999996 dB, although it
+        # is reported as 0.5 dB, which is above that limit.
+        data = self.case(uncertainties_db=[0.5000004], max_uncertainty_db=0.5)
+        output = run(self.NAME, **data)
+        self.assert_outcome(
+            output,
+            "finding",
+            "combined uncertainty 0.500000 dB exceeds max_uncertainty_db 0.500000 dB",
+        )
+        self.assertEqual(output["combined_uncertainty_db"], 0.5)
+        data = self.case(uncertainties_db=[0.4999996], max_uncertainty_db=0.4999996)
+        output = run(self.NAME, **data)
+        self.assert_outcome(output, "pass")
+        self.assertEqual(output["combined_uncertainty_db"], 0.5)
+
+    def test_combined_uncertainty_is_rounded_to_six_decimals(self):
+        # By hand: sqrt(1 + 1) = 1.41421356..., which is 1.414214 at six
+        # decimals. One component is its own combination: 0.0000035 lies
+        # halfway between 0.000003 and 0.000004, and a tie goes up. The float
+        # nearest to 0.0000035 lies below the tie and would give 0.000003.
+        for parts, combined in [([1, 1], 1.414214), ([0.0000035], 0.000004)]:
+            with self.subTest(parts=parts):
+                data = self.case(uncertainties_db=parts, max_uncertainty_db=2)
+                output = run(self.NAME, **data)
+                self.assert_outcome(output, "pass")
+                self.assertEqual(output["combined_uncertainty_db"], combined)
+
     def test_finding_for_an_implausible_sign(self):
         for unit in ("dB re 1 V/µPa", "dB re 1 V/Pa"):
             with self.subTest(unit):
