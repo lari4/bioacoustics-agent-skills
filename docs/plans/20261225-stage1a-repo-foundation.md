@@ -383,19 +383,19 @@ Every formula and threshold is traced to a primary source in
 - Create: `tests/test_catalog.py`
 - Modify: `tests/test_skills.py`
 
-- [ ] write tests for `read_frontmatter`: three-key frontmatter as used today;
+- [x] write tests for `read_frontmatter`: three-key frontmatter as used today;
       frontmatter with a `metadata` map; a description containing a colon, a
       double quote and a parenthesis; a quoted metadata value; blank lines
-- [ ] write one test per error case listed under "Frontmatter subset"
-- [ ] implement `read_frontmatter` in `tools/catalog.py`
-- [ ] replace `text.splitlines()[2][13:]` and the `startswith` check in
+- [x] write one test per error case listed under "Frontmatter subset"
+- [x] implement `read_frontmatter` in `tools/catalog.py`
+- [x] replace `text.splitlines()[2][13:]` and the `startswith` check in
       `tests/test_skills.py` with the reader; keep the name pattern, the 64 and
       1024 character limits and the directory-name equality
-- [ ] write a test that all 27 real `SKILL.md` files parse and that `name`
+- [x] write a test that all 27 real `SKILL.md` files parse and that `name`
       equals the directory name
-- [ ] write a test that the suite's imports work when the current directory is
+- [x] write a test that the suite's imports work when the current directory is
       not the repository root
-- [ ] run tests - must pass before task 4
+- [x] run tests - must pass before task 4
 
 ### Task 4: Add description and metadata linters
 

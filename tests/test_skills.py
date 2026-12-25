@@ -10,6 +10,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SKILLS = ROOT / "skills"
 CASES = json.loads((ROOT / "tests/cases.json").read_text())
+sys.path.insert(0, str(ROOT / "tools"))
+
+from catalog import read_frontmatter  # noqa: E402
 
 
 def run(name, **kwargs):
@@ -193,11 +196,11 @@ class SkillTests(unittest.TestCase):
 def example(name):
     def test(self):
         path = SKILLS / name
-        text = (path / "SKILL.md").read_text()
-        self.assertTrue(text.startswith(f"---\nname: {name}\n"))
+        front = read_frontmatter((path / "SKILL.md").read_text())
+        self.assertEqual(front["name"], name)
         self.assertRegex(name, r"^[a-z0-9]+(-[a-z0-9]+)*$")
         self.assertLessEqual(len(name), 64)
-        self.assertTrue(0 < len(json.loads(text.splitlines()[2][13:])) <= 1024)
+        self.assertTrue(0 < len(front["description"]) <= 1024)
         self.assertEqual(
             (path / "LICENSE").read_bytes(), (ROOT / "LICENSE").read_bytes()
         )
