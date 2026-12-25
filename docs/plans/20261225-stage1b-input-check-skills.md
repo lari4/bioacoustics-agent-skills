@@ -507,32 +507,60 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
 - Input: `records` (a non-empty list of `id`, `license`, `recordist`; `license`
   and `recordist` are required and may be `null`), `intended_use` (`commercial`,
   `modify`, `redistribute`, and optional `outbound_license`).
-- Computes: licence counts by identifier and version; the combined conditions
-  (attribution, non-commercial, no-derivatives, share-alike); the list of
-  conflicts with the intended use.
-- Compatibility is an explicit table in the helper, one row per verified pair
-  of input licence and outbound licence. Anything not in the table is
+- An `id` is non-empty text or a whole number, and no two records share one. A
+  licence, a recordist and an outbound licence are non-empty text when given.
+  The three flags of `intended_use` are `true` or `false`; anything else is
+  malformed. `outbound_license` is looked up only when `redistribute` is true.
+- A licence is recognized as the abbreviation with its version (`CC BY-NC-SA
+  4.0`, also with hyphens for the spaces) or as its address on
+  creativecommons.org, with or without a scheme, in any letter case. The helper
+  recognizes 25 values, the ones whose deeds were read: the six licences in the
+  versions 2.0, 2.5, 3.0 and 4.0, and CC0 1.0. A version 1.0 licence, a ported
+  licence, the Public Domain Mark and a licence outside Creative Commons are
+  not recognized.
+- Computes: licence counts by abbreviation and version; the number of records
+  without a recognized licence; the combined conditions (attribution,
+  non-commercial, no-derivatives, share-alike) over the recognized records; the
+  list of conflicts with the intended use, each with its rule, the licence and
+  the number of records.
+- Compatibility is two explicit tables in the helper, both read in the Creative
+  Commons FAQ: the adapter's licence chart (49 pairs of input licence and
+  outbound licence, for modified copies that are shared) and the collection
+  table (for unmodified copies that are shared). Anything not in a table is
   `undetermined`.
-- Working statements to verify on creativecommons.org before they enter the
-  table:
-  - no-derivatives conflicts when a modified version is redistributed, and the
-    rule depends on the licence version;
-  - share-alike binds only when a modified version is redistributed;
-  - a non-commercial input conflicts with commercial use and with an outbound
-    licence that permits it;
-  - two different share-alike licences in one modified, redistributed set
-    conflict whatever the outbound licence is.
-- `finding`: any conflict from the table; attribution required and `recordist`
-  is `null`.
+- Verified on creativecommons.org, and where the source says otherwise than the
+  working statement, the source is followed:
+  - no-derivatives conflicts when a modified version is redistributed, in every
+    version; a modified version that is not redistributed conflicts in the
+    versions before 4.0 only;
+  - share-alike binds only when a modified version is redistributed; the
+    outbound licence must then be the same licence in the same or a later
+    version;
+  - a non-commercial input conflicts with commercial use, also when nothing is
+    modified or redistributed, and with a collection under BY, BY-SA or BY-ND;
+  - for a modified copy of BY-NC material an outbound licence without NC is
+    "technically permitted" and not recommended, and the same holds for BY
+    material under CC0. This is not the conflict the working statement named.
+    The helper reports it as a finding under a rule of its own,
+    `outbound-not-recommended`;
+  - records under BY-SA and records under BY-NC-SA in one modified,
+    redistributed set conflict whatever the outbound licence is. Two versions
+    of one share-alike licence do not;
+  - attribution is due only when the material is redistributed.
+- `finding`: any conflict from the tables, including a pair that is not
+  recommended; attribution required and `recordist` is `null`.
 - `undetermined`: a `null` licence; an unrecognized licence string or one
-  without a version; a combination not in the table; share-alike input with
-  modified redistribution and no `outbound_license`.
+  without a version; a combination not in a table (an outbound licence that is
+  not recognized or has no version, and a collection under CC0); share-alike
+  input with modified redistribution and no `outbound_license`.
 - `pass`: every record is recognized and every condition is compatible with the
   intended use.
 - Absence of a licence is never treated as permission.
 - The skill text states that the helper reports conditions and conflicts and is
   not legal advice, and that whether clipping or resampling counts as an
   adaptation is a legal question it flags but does not decide.
+- Four rules are the helper's own and three statements on Xeno-canto rest on an
+  archived copy of its terms, so the skill ships as `sources-pending`.
 
 ## What Goes Where
 
@@ -1200,34 +1228,72 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
 - Modify: `tests/test_input_checks.py`
 - Regenerate: `README.md`, `skills/catalog.json`
 
-- [ ] verify on creativecommons.org each working statement in the scope block,
+- [x] verify on creativecommons.org each working statement in the scope block,
       the conditions of each licence and version the table will hold, and the
       distinction between a collection and an adaptation; read the archive
       terms at https://xeno-canto.org/about/terms ; record one row per rule the
       table encodes
-- [ ] write the example as an invented manifest with four recognized licences
+      ⚠️ read on 2026-12-25: the FAQ of Creative Commons, with its two tables
+      and its chart of material that can be remixed (a picture); the page
+      "Compatible Licenses"; the wiki page "License Versions"; the deeds of
+      the 24 licences in the versions 2.0 to 4.0 and of CC0 1.0; and the
+      clauses of the legal code that state a rule. Not read: version 1.0, the
+      ported licences, the legal code of CC0 beyond its headings
+      ⚠️ the sources changed the scope block above. A modified copy of BY-NC
+      material under a licence without NC is "technically permitted" and not
+      recommended, so it is not the conflict the working statement named; the
+      helper reports it under a rule of its own. No-derivatives material of a
+      version before 4.0 may not be modified even when the result is not
+      shared. Attribution is due only when the material is shared. The FAQ
+      has a second table, for collections, which the helper holds as well
+      ⚠️ the Xeno-canto terms could not be opened: the page answered one
+      automated request with a check that the visitor is not a bot and the
+      other with "Access Denied". The check was not worked around. The terms
+      were read in the copy that the Wayback Machine made on 2026-03-03, and
+      their three rows are `no`. That copy does not say that an uploader can
+      change the licence of a published recording
+      ⚠️ seven rows are `no`, so the skill is `sources-pending`: the three on
+      Xeno-canto, and four rules that no source states (a pair that is not
+      recommended is a finding; a shared record without a recordist is a
+      finding; a missing or unrecognized licence is `undetermined`; the
+      spellings that are accepted)
+- [x] write the example as an invented manifest with four recognized licences
       and no unlicensed record, so its outcome is a single finding
-- [ ] write tests: licence strings in the identifier form and in the URL form
+      ⚠️ six records under four licences, clipped and released under
+      CC BY-NC-SA 4.0; the record under CC BY-NC-ND 4.0 is the one conflict
+- [x] write tests: licence strings in the identifier form and in the URL form
       normalize to the same value; versions are kept apart; a public-domain
       dedication carries no conditions; combined conditions; `pass`
-- [ ] write tests: `finding` for each verified conflict and for required
+- [x] write tests: `finding` for each verified conflict and for required
       attribution with a `null` recordist
-- [ ] write tests: `undetermined` for a `null` licence, an unrecognized string,
+      ⚠️ the tests run all 49 cells of the adapter's licence chart and the
+      whole collection table against a copy written out from the page, and a
+      further test compares the helper with an independent reading of the
+      sources over every licence, use and outbound licence (5200 cases)
+- [x] write tests: `undetermined` for a `null` licence, an unrecognized string,
       a string without a version, a combination not in the table, and
       share-alike with no outbound licence, absent and `null`; precedence for a conflict
       together with a `null` licence
-- [ ] write tests for malformed input: an empty `records`, duplicate record
+- [x] write tests for malformed input: an empty `records`, duplicate record
       identifiers, a record without the `license` key, a missing `intended_use`
-- [ ] implement `scripts/analyze.py`
-- [ ] write `SKILL.md` with the not-legal-advice statement; Related skills:
+- [x] implement `scripts/analyze.py`
+      ⚠️ the helper is 149 lines. To stay within the limit the reasons are
+      short and the chart of material that can be remixed is left out; it is
+      under Post-Completion
+- [x] write `SKILL.md` with the not-legal-advice statement; Related skills:
       `pretraining-contamination-audit`, `data-leakage-audit`,
       `scientific-claim-audit`; Gotchas: the licence is set per recording and
       the uploader can change it; a mirror that drops the licence; attribution
       lists for large derived sets
-- [ ] add `creative-commons-license-propagation` to the Related skills of
+      ⚠️ the gotcha on a changed licence is worded otherwise. The terms read
+      do not say that an uploader can change it. The FAQ says that a licence
+      cannot be taken back from a copy and that a licensor may stop offering
+      it, so the skill says to keep the licence string and the day it was read
+      ⚠️ the worked example has the outcome `finding`, as the task asks
+- [x] add `creative-commons-license-propagation` to the Related skills of
       `pretraining-contamination-audit`
-- [ ] add the `tests/cases.json` entry, run `python3 tools/catalog.py`
-- [ ] run tests - must pass before task 12
+- [x] add the `tests/cases.json` entry, run `python3 tools/catalog.py`
+- [x] run tests - must pass before task 12
 
 ### Task 12: Link the new skills from the existing ones
 
@@ -1361,7 +1427,14 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   which catalogue numbers name the same recording).
 - `creative-commons-license-propagation`: the share of records held by the
   largest recordists and the check of received against expected count (neither
-  is a licence question).
+  is a licence question); the chart of material that can be remixed, for
+  recordings that are mixed into one new recording (it pairs two inputs, not
+  an input and an outbound licence, and the helper is at 149 lines); the
+  version 1.0 licences, the ported licences and the Public Domain Mark (their
+  texts were not read); the Free Art License 1.3 and the GPLv3 as outbound
+  licences for BY-SA 4.0 material (they need names for licences outside
+  Creative Commons); an outbound licence for each record in place of one for
+  the set; the parts of an attribution other than the recordist.
 - `tdoa-localization`: assigning a localized call to a named individual (needs
   animal positions from another data stream).
 

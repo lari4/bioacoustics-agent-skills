@@ -323,6 +323,15 @@
       "status": "sources-pending",
       "template": "2",
       "path": "skills/pretraining-contamination-audit/SKILL.md"
+    },
+    {
+      "name": "creative-commons-license-propagation",
+      "summary": "Report the conditions that Creative Commons licences of recordings place on a derived dataset.",
+      "description": "Report the conditions that Creative Commons licences of recordings place on a derived dataset. Use when checking whether recordings from Xeno-canto or another archive may be used commercially, clipped, shared or released under a chosen licence. Not for recordings a pretrained model may have seen (use pretraining-contamination-audit) or for train-test overlap (use data-leakage-audit).",
+      "category": "data-readiness",
+      "status": "sources-pending",
+      "template": "2",
+      "path": "skills/creative-commons-license-propagation/SKILL.md"
     }
   ]
 }

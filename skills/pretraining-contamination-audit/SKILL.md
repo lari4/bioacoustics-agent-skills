@@ -195,6 +195,9 @@ items by archive and catalogue number.
   show.
 - `perch-embeddings`: when extracting Perch embeddings or ranking clips by
   their similarity, after the evaluation recordings are cleared.
+- `creative-commons-license-propagation`: when asking what the licences of
+  the recordings allow a derived dataset to do, which an upload date cannot
+  show.
 
 ## Gotchas
 
