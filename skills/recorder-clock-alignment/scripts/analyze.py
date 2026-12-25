@@ -1,0 +1,118 @@
+"""Fit the offset and drift between two recorder clocks from shared sync events."""
+
+import json
+import math
+import sys
+from fractions import Fraction
+from pathlib import Path
+
+
+def check(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def exact(x, name):
+    """Return a JSON number as a fraction; a boolean is not a number."""
+    try:
+        ok = type(x) in (float, int) and math.isfinite(x)
+    except OverflowError:  # An integer beyond the range of a float.
+        ok = False
+    check(ok, f"{name} must be a finite number")
+    return Fraction(x)
+
+
+def as_float(value):
+    try:
+        return float(value)
+    except OverflowError:
+        raise ValueError("the times are too far apart to report") from None
+
+
+def fit(xs, ys):
+    """Return intercept, slope and residuals of the least-squares line of ys on xs."""
+    n = len(xs)
+    mean_x, mean_y = sum(xs) / n, sum(ys) / n
+    slope = sum((x - mean_x) * (y - mean_y) for x, y in zip(xs, ys)) / sum(
+        (x - mean_x) ** 2 for x in xs
+    )
+    intercept = mean_y - slope * mean_x
+    return intercept, slope, [y - intercept - slope * x for x, y in zip(xs, ys)]
+
+
+def analyze(d):
+    check(isinstance(d, dict), "the input must be a JSON object")
+    pairs = d["pairs"]
+    check(isinstance(pairs, list) and pairs, "pairs must be a list that is not empty")
+    for number, pair in enumerate(pairs, 1):
+        check(
+            isinstance(pair, list) and len(pair) == 2,
+            f"pair {number} must be [t_reference_s, t_other_s]",
+        )
+    limit = d.get("max_residual_s")
+    if limit is not None:
+        limit = exact(limit, "max_residual_s")
+        check(limit >= 0, "max_residual_s must not be negative")
+
+    # Exact fractions, counted from the first reference time: a float cannot
+    # hold the products of epoch timestamps without losing the drift.
+    times = [
+        [exact(t, f"pair {number}: each time") for t in pair]
+        for number, pair in enumerate(pairs, 1)
+    ]
+    first = min(x for x, _ in times)
+    xs = [x - first for x, _ in times]
+    ys = [y - first for _, y in times]
+    span = max(xs)
+
+    reasons = []
+    offset = drift = deviation = worst = None
+    if span == 0:
+        reasons.append("no line can be fitted: the pairs span 0 s of reference time")
+    else:
+        # xs is 0 at the first event, so the intercept is the offset there.
+        intercept, slope, residuals = fit(xs, ys)
+        offset = as_float(intercept)
+        drift = round(as_float((slope - 1) * 10**6), 6)
+        if len(pairs) == 2:
+            reasons.append("2 pairs fix the line and leave no residual to check")
+        else:
+            worst_exact = max(abs(r) for r in residuals)
+            worst = as_float(worst_exact)
+            # The divisor is the number of pairs less the two fitted parameters.
+            variance = sum(r * r for r in residuals) / (len(pairs) - 2)
+            deviation = math.sqrt(as_float(variance))
+    finding = worst is not None and limit is not None and worst_exact > limit
+    if finding:
+        reasons.append(
+            f"worst residual {worst:.6f} s exceeds max_residual_s {as_float(limit):.6f}"
+        )
+    if limit is None:
+        reasons.append("max_residual_s is not declared, so no residual was judged")
+    return dict(
+        outcome="finding" if finding else "undetermined" if reasons else "pass",
+        reasons=reasons,
+        span_s=as_float(span),
+        offset_at_first_event_s=offset,
+        drift_ppm=drift,
+        residual_sd_s=deviation,
+        worst_residual_s=worst,
+    )
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        sys.exit("Usage: python3 analyze.py INPUT.json")
+    try:
+        payload = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+        print(json.dumps(analyze(payload), indent=2, allow_nan=False))
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        AttributeError,
+        ArithmeticError,
+        IndexError,
+    ) as error:
+        sys.exit(f"Input error: {error}")

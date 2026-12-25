@@ -1,0 +1,9 @@
+{
+  "outcome": "pass",
+  "reasons": [],
+  "span_s": 60000.0,
+  "offset_at_first_event_s": 3.0,
+  "drift_ppm": 50.0,
+  "residual_sd_s": 0.0,
+  "worst_residual_s": 0.0
+}

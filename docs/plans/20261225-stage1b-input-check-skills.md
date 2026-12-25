@@ -196,8 +196,11 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   `offset_at_first_event_s` (fitted `t_other` minus `t_reference` at the first
   reference time, so absolute timestamps give a meaningful number);
   `drift_ppm` as `(rate - 1) * 1e6`, rounded to six decimals; `span_s` covered
-  by the sync events; RMS residual with the divisor stated in the source that
-  is cited; worst absolute residual.
+  by the sync events; the residual standard deviation `residual_sd_s`, with the
+  divisor n - 2 that the cited source states (NIST/SEMATECH e-Handbook, section
+  4.4.3.1; this replaces the "RMS residual" the plan first named, because the
+  source defines and names the quantity with that divisor); worst absolute
+  residual. A number that cannot be computed is `null`.
 - `finding`: worst residual exceeds `max_residual_s`.
 - `undetermined`: one or two pairs (two points leave no residual); zero time
   span; `max_residual_s` not declared. An empty list is malformed.
@@ -500,38 +503,38 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
 - Modify: `docs/skill-contract.md`
 - Regenerate: `README.md`, `skills/catalog.json`
 
-- [ ] verify the least-squares line, its residuals and the residual RMS divisor
+- [x] verify the least-squares line, its residuals and the residual RMS divisor
       against a primary statistics reference, and how recorder documentation
       states clock drift; record both in `references/sources.md`. Context
       sources: https://biodcase.github.io/challenge2026/task1 and
       https://opensoundscape.org/en/latest/
-- [ ] build the example from a chosen offset and drift with absolute timestamps,
+- [x] build the example from a chosen offset and drift with absolute timestamps,
       so the expected values are exact by construction; write
       `examples/input.json` and `examples/output.json` with the derivation in
       the test comment. Keep every time a whole number of seconds, for instance
       a drift of 1 s per 20000 s: a float cannot hold an epoch time with a
       fraction such as `.05` exactly, and the error shows in the drift
-- [ ] write tests: recovery of offset at the first event and of drift; `pass`
+- [x] write tests: recovery of offset at the first event and of drift; `pass`
       within the limit; `finding` for a case whose residuals are derived by
       hand in the comment (a displaced pair does not have a residual equal to
       its displacement)
-- [ ] write tests: `undetermined` for two pairs, for zero time span and for
+- [x] write tests: `undetermined` for two pairs, for zero time span and for
       `max_residual_s` both absent and `null`; precedence does not apply to this
       skill
-- [ ] write tests for malformed input: non-numeric times, a pair of the wrong
+- [x] write tests for malformed input: non-numeric times, a pair of the wrong
       length, an empty list
-- [ ] implement `scripts/analyze.py`
-- [ ] write `SKILL.md` to template 2; Related skills: `turn-taking-analysis`;
+- [x] implement `scripts/analyze.py`
+- [x] write `SKILL.md` to template 2; Related skills: `turn-taking-analysis`;
       Gotchas: acoustic sync events include travel time (about two thirds of a
       second per kilometre in water, to verify) and must be corrected first;
       three pairs barely reveal a mis-paired event; drift varies with
       temperature; the clock may reset after a power cycle; do not extrapolate
       beyond the span of the sync events
-- [ ] add the `tests/cases.json` entry with `outcome` as the compared key, run
+- [x] add the `tests/cases.json` entry with `outcome` as the compared key, run
       `python3 tools/catalog.py`
-- [ ] record anything awkward about the template in `docs/skill-contract.md`
+- [x] record anything awkward about the template in `docs/skill-contract.md`
       before starting the next skill
-- [ ] run tests - must pass before task 3
+- [x] run tests - must pass before task 3
 
 ### Task 3: Add `tdoa-localization`
 

@@ -121,5 +121,9 @@
   "scientific-claim-audit": [
     "flagged",
     1
+  ],
+  "recorder-clock-alignment": [
+    "outcome",
+    "pass"
   ]
 }

@@ -251,6 +251,11 @@ The rules for the body:
   continue on indented lines, but it has no bullets or numbered items of its own.
   The section has no code block. Each skill named exists and is not this one.
 - Words in backticks in other sections are not read as skill names.
+- The six sections have no place of their own for the output. Describe it under
+  `## Local check`: each key with its unit and what its sign means, and the input
+  that leads to each outcome (checked in review). The skeleton is too short to
+  show this. See
+  [recorder-clock-alignment](../skills/recorder-clock-alignment/SKILL.md).
 - If the file states a minimum Python version in the form used in the README
   (`Python 3.<n>+`), it must be the lowest version tested in CI.
 
@@ -315,6 +320,10 @@ rows below are invented:
 - Every line outside a code block that contains a pipe is read as part of the
   table. Write a pipe inside a cell as `\|`, and do not use pipes in the text
   around the table.
+- A number that `SKILL.md` quotes outside a formula gets a row too, such as a
+  typical sound speed under `## Gotchas` (checked in review).
+- In the `Source` cell, name the document, its date or version and the section
+  you read, and write the address as plain text (checked in review).
 - The rules for [code blocks](#code-blocks) and HTML are the same as in `SKILL.md`.
 
 When a source is not confirmed, name the gap under `## Gotchas` as well (checked
@@ -352,6 +361,9 @@ other key is required and may not be `null`. The rules are (checked in review):
 - A `null` in a key that may not be `null` is malformed.
 - An empty list never leads to a `pass` that checked nothing. `## Input contract`
   says whether it is malformed or leads to `undetermined`.
+- An optional key that is present and not `null` is checked like a required one.
+  A limit of the wrong type is malformed, and so is one that cannot be a limit,
+  such as a negative tolerance. Neither leads to `undetermined`.
 
 ### Outcomes
 
@@ -381,6 +393,9 @@ The output has an `outcome` and a list of `reasons`:
   no built-in acceptance threshold (checked in review).
 - With `undetermined`, still return the numbers that could be computed (checked in
   review).
+- The output has the same keys for every outcome. A value that could not be
+  computed is `null`, not left out, so a caller can tell it from a key that the
+  helper never writes (checked in review).
 
 For the invented skill above, where `files` is required and `max_gap_s` is
 optional:
@@ -417,6 +432,11 @@ example or by an independent calculation. Never copy them from the helper output
   such as three decimals (checked in review).
 - Round a value scaled by a large factor, such as parts per million, inside the
   helper, and state the number of decimals in `SKILL.md` (checked in review).
+- A float keeps about 16 digits, and an absolute timestamp such as epoch seconds
+  uses ten of them before the decimal point. The product of two such times loses
+  the fraction of a second. Subtract the first time before multiplying, or
+  compute in `fractions`. An example that is exact by construction then prints
+  exactly (checked in review).
 
 ### Allowed imports
 

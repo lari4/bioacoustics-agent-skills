@@ -242,6 +242,15 @@
       "status": "checked",
       "template": "1",
       "path": "skills/scientific-claim-audit/SKILL.md"
+    },
+    {
+      "name": "recorder-clock-alignment",
+      "summary": "Estimate the offset and drift between two recorder clocks from shared sync events.",
+      "description": "Estimate the offset and drift between two recorder clocks from shared sync events. Use when checking whether two recorders or hydrophones kept the same time, how many parts per million one clock drifted against another, or whether sync pulses fit a straight line before comparing arrival times. Not for gaps and overlaps between callers once the clocks agree (use turn-taking-analysis).",
+      "category": "data-readiness",
+      "status": "checked",
+      "template": "2",
+      "path": "skills/recorder-clock-alignment/SKILL.md"
     }
   ]
 }
