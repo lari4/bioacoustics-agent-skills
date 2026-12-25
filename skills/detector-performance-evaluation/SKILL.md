@@ -190,6 +190,9 @@ reference lacks has no recall.
   be filtered at a chosen confidence or checked by hand.
 - `data-leakage-audit`: when the test recordings may share animals, sessions
   or recordings with the data the detector was trained on.
+- `score-threshold-calibration`: when the question is which score threshold
+  gives a detection of one species a chosen probability of being correct,
+  from detections that a person checked.
 
 ## Gotchas
 

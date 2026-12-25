@@ -296,6 +296,15 @@
       "status": "sources-pending",
       "template": "2",
       "path": "skills/detector-performance-evaluation/SKILL.md"
+    },
+    {
+      "name": "score-threshold-calibration",
+      "summary": "Fit a per-species score threshold for a target probability that a detection is correct.",
+      "description": "Fit a per-species score threshold for a target probability that a detection is correct. Use when turning BirdNET or other detector scores into probabilities from hand-checked detections, or choosing the score above which a species is kept. Not for precision and recall against annotations (use detector-performance-evaluation) or for filtering at a chosen threshold (use birdnet-analysis).",
+      "category": "data-readiness",
+      "status": "sources-pending",
+      "template": "2",
+      "path": "skills/score-threshold-calibration/SKILL.md"
     }
   ]
 }

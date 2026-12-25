@@ -145,5 +145,9 @@
   "detector-performance-evaluation": [
     "outcome",
     "finding"
+  ],
+  "score-threshold-calibration": [
+    "outcome",
+    "pass"
   ]
 }

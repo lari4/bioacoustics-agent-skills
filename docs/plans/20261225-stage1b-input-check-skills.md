@@ -376,25 +376,35 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
 **`score-threshold-calibration`**
 - Input: `model` (`name`, `version`, `settings`), `species`, `validated` as a
   list of `[score, 0 or 1]`, `scale` (`logit` or `confidence`, naming the scale
-  of the supplied scores), `target_probability`.
+  of the supplied scores), `target_probability`. `name`, `version` and
+  `species` are non-empty text, and `settings` is an object, empty for a
+  detector without settings. The outcome is the integer 0 or 1. The target is
+  above 0 and below 1.
 - The fit uses the scores exactly as supplied. The helper does not convert
-  between scales. An empty `validated` is malformed.
+  between scales. An empty `validated` is malformed, and so is a score outside
+  0 to 1 when the scale is `confidence`.
 - Computes: one-predictor logistic regression of the verified outcome on the
   score, by Newton iterations with a cap and step halving; intercept, slope and
   the slope's standard error; counts per class; the validated score range; the
-  score at which the fitted probability equals `target_probability`.
+  score at which the fitted probability equals `target_probability`. The four
+  fitted numbers are rounded to nine decimals. The model, the species, the
+  scale and the target are echoed.
 - `finding`: a slope at or below zero, or reversed separation (both classes are
   present, the scores are not all identical, and every correct detection scores
   at or below every incorrect one): the score does not predict correctness; a
   target above the fitted probability at the highest validated score: "not
   reached within the validated range", with no threshold returned.
-  The helper never clamps and never extrapolates.
+  The helper never clamps and never extrapolates. The sign of the slope is
+  decided exactly, from the mean scores of the two outcomes read as decimal
+  fractions, and a slope that is 0 at nine decimals counts as zero.
 - `undetermined`: only one outcome class; all scores identical; separation in
   the expected direction (every incorrect detection scores at or below every
-  correct one), where no finite fit exists.
+  correct one), where no finite fit exists; an iteration that does not
+  converge within its cap.
 - `pass`: a finite fit with a positive slope and a threshold inside the
   validated range. When the target is already met at the lowest validated
-  score, the threshold is that score and the output says so.
+  score, the threshold is that score and the output says so, in
+  `target_met_at_lowest_score`.
 - The slope's standard error is reported and not gated on.
 - Facts from the source re-check to carry into the skill text:
   - Wood & Kahl 2024 gives no recommended validation sample size, so the skill
@@ -922,38 +932,79 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
 - Modify: `tests/test_input_checks.py`
 - Regenerate: `README.md`, `skills/catalog.json`
 
-- [ ] read Wood & Kahl 2024 (https://doi.org/10.1007/s10336-024-02144-5, author
+- [x] read Wood & Kahl 2024 (https://doi.org/10.1007/s10336-024-02144-5, author
       copy at
       https://connormwood.com/wp-content/uploads/2024/02/wood-kahl-2024-guidelines-for-birdnet-scores.pdf
       ) and record the regression, the predictor scale and the per-detection
       threshold exactly as published
-- [ ] confirm in the BirdNET-Analyzer release notes which versions the published
+      ⚠️ the author copy was read in full; the publisher's page answered 503,
+      and the Supplementary Materials were not opened. The regression, the
+      threshold and the preference for the logit scale are recorded as
+      published. The paper names no number of detections to validate. Its
+      forward equation for the confidence score has no minus sign in the
+      exponent in the text of the copy read, while its back-transform and
+      the BirdNET code agree with each other
+      ⚠️ the paper gives no fitting method beyond R's `glm`. The likelihood,
+      its gradient and the Newton step were read in Minka (2007), and the
+      standard error and what R does under separation in the R source. That
+      no finite fit exists under separation was read in Šinkovec et al.
+      (2019) and on a teaching page of UCLA, whose two tables the tests use;
+      Albert and Anderson (1984) was not opened. "The Elements of
+      Statistical Learning" and three other sources could not be opened
+      ⚠️ six rows are `no`, so the skill is `sources-pending`: the closed
+      form for two score values; the rule for the sign of the slope;
+      reversed separation as a finding; no threshold outside the validated
+      scores; the settings of the iteration; a standard error that is too
+      small for grouped detections
+- [x] confirm in the BirdNET-Analyzer release notes which versions the published
       scale conversion applies to, and record it
-- [ ] write the example with two distinct score values, where the fit has a
+      ⚠️ confirmed in the release notes of v2.0.0 ("Change how sensitivity
+      works", under "Breaking"), in the documentation page on sensitivity
+      and in the code at four tags. The published conversion describes the
+      releases before 2.0.0, where sensitivity scales the curve; in v1.5.1
+      the value in the formula is 2 minus the `--sensitivity` given. From
+      2.0.0 on sensitivity shifts the curve. The analysis of v3.0.0 runs on
+      the birdnet library, whose code was not read
+- [x] write the example with two distinct score values, where the fit has a
       closed form (for instance one correct of four at one score and three of
       four at the other), and derive intercept, slope and threshold by hand
-- [ ] write a property test for a fit on more than two score values: the
+      ⚠️ the example has one correct of four at the score 0 and nine of ten
+      at the score 3, with the target 0.75, so that the two scores carry
+      unequal weights and the threshold is a whole number. The instance the
+      plan names is a test of its own
+- [x] write a property test for a fit on more than two score values: the
       residuals, and the residuals times the score, each sum to zero
-- [ ] write tests: `pass` with a threshold inside the range; the target already
+- [x] write tests: `pass` with a threshold inside the range; the target already
       met at the lowest score; the model version and settings are echoed
-- [ ] write tests: `finding` for a negative slope, for reversed separation and
+- [x] write tests: `finding` for a negative slope, for reversed separation and
       for a target not reached, asserting that no threshold is returned;
       `undetermined` for one class, for identical scores, and for complete and
       quasi-complete separation in the expected direction
-- [ ] write tests for malformed input: an outcome that is not 0 or 1, a target
+- [x] write tests for malformed input: an outcome that is not 0 or 1, a target
       outside the open interval from 0 to 1, a missing model version, an empty
       `validated`
-- [ ] implement `scripts/analyze.py`
-- [ ] write `SKILL.md`; Related skills: `detector-performance-evaluation`,
+- [x] implement `scripts/analyze.py`
+      ⚠️ the scope block above was made precise: the types of the model keys;
+      a confidence score outside 0 to 1 is malformed; the fitted numbers are
+      rounded to nine decimals; the sign of the slope is decided exactly; an
+      iteration that does not converge is `undetermined`; the key that says
+      the target is met at the lowest score. The helper is 150 lines, the
+      limit
+- [x] write `SKILL.md`; Related skills: `detector-performance-evaluation`,
       `birdnet-analysis`, `perch-embeddings`; Gotchas: a threshold belongs to
       one species, one model version and one set of settings; no published
       minimum validation sample exists, so read the slope's standard error;
       verified detections drawn only from high scores bias the fit; scores
       supplied on another scale give another model
-- [ ] add `score-threshold-calibration` to the Related skills of
+      ⚠️ the gotcha on high scores is worded otherwise. No source read says
+      that such a sample biases the fit. The paper says to sample the full
+      range of scores, and the skill says that a sample of high scores
+      leaves the fit without the scores where incorrect detections turn
+      into correct ones
+- [x] add `score-threshold-calibration` to the Related skills of
       `detector-performance-evaluation`
-- [ ] add the `tests/cases.json` entry, run `python3 tools/catalog.py`
-- [ ] run tests - must pass before task 9
+- [x] add the `tests/cases.json` entry, run `python3 tools/catalog.py`
+- [x] run tests - must pass before task 9
 
 ### Task 9: Add `model-input-contract-check`
 

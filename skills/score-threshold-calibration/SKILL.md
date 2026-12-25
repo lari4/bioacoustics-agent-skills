@@ -1,0 +1,245 @@
+---
+name: score-threshold-calibration
+description: "Fit a per-species score threshold for a target probability that a detection is correct. Use when turning BirdNET or other detector scores into probabilities from hand-checked detections, or choosing the score above which a species is kept. Not for precision and recall against annotations (use detector-performance-evaluation) or for filtering at a chosen threshold (use birdnet-analysis)."
+license: MIT
+metadata:
+  category: data-readiness
+  status: sources-pending
+  template: "2"
+---
+
+# Score threshold calibration
+
+Fit a per-species score threshold for a target probability that a detection is
+correct.
+
+## Input contract
+
+Supply five keys. Each is required and may not be `null`:
+
+- `model`: an object with `name`, `version` and `settings`. `name` and
+  `version` are non-empty text. Give the version of the software and of the
+  model, such as `2.4.0 with the BirdNET 2.4 model`. `settings` is an object
+  with every setting that changes the scores, such as the sensitivity, the
+  overlap and the minimum confidence of the export. Give `{}` only for a
+  detector that has no settings. The helper echoes these three keys and does
+  not interpret them. Other keys of `model` are ignored.
+- `species`: the one species or class that all the detections belong to, as
+  non-empty text.
+- `scale`: `logit` or `confidence`, the scale of the scores you supply. The
+  helper fits the scores as they are and does not convert between the scales.
+  With `confidence` every score lies from 0 to 1.
+- `validated`: a list of `[score, outcome]` pairs, one for each detection that
+  a person checked. `score` is a finite number. `outcome` is the integer 1 for
+  a correct detection and 0 for an incorrect one.
+- `target_probability`: the lowest probability of being correct that a kept
+  detection may have, above 0 and below 1, such as 0.9.
+
+No key is optional. `target_probability` is the limit you declare, and the
+helper has no limit of its own.
+
+An empty `validated` is malformed. There is no minimum number of pairs: no
+published minimum exists, so the helper refuses nothing on the size of the
+sample alone.
+
+These are malformed too: a `model` that is not an object or lacks one of its
+three keys; a `version` given as a number; `settings` that is not an object; a
+blank `species`; any other `scale`; a pair that is not a list of two; a score
+that is not a finite number, or a confidence score outside 0 to 1; an outcome
+other than the integers 0 and 1, including `true`, `1.0` and `"1"`; a
+`target_probability` of 0, of 1 or outside them.
+
+Follow `examples/input.json`.
+
+## Procedure
+
+1. Fix the species, the model version and the settings, and record them. A
+   threshold fitted here belongs to these three and to the recording
+   conditions of the validated detections.
+2. Choose `target_probability` before you look at any result, and write down
+   why.
+3. Run the detector with the lowest minimum confidence it allows, so that
+   low scores are present.
+4. Draw a random sample of the detections of this species that spans the full
+   range of scores. If correct detections are rare in it, add a second random
+   sample from a higher range of scores and keep both.
+5. Have a person check each sampled detection without sight of its score, and
+   note 1 for correct and 0 for incorrect.
+6. Decide which scale to supply. If you convert confidence scores to logit
+   scores, use the conversion that belongs to the release that produced them
+   (see Gotchas), and name the result `logit`.
+7. Run the local check.
+8. Read `slope` and `slope_standard_error` before `threshold_score`.
+9. With a `pass`, keep the detections of this species whose score is at or
+   above `threshold_score`, for this model version and these settings only.
+   Validate again for another season, site or recorder.
+
+The formulas and their sources are in `references/sources.md`.
+
+## Local check
+
+From this skill directory, run the standard-library Python 3.11+ helper:
+
+```sh
+python3 scripts/analyze.py examples/input.json
+```
+
+The result in `examples/output.json` has `outcome` equal to `pass`. In that
+invented example 14 detections have logit scores of 0 or 3. One of the 4 at
+the score 0 is correct, and 9 of the 10 at the score 3. With only two score
+values the fit passes through the share correct at each: 1/4 at the score 0
+and 9/10 at the score 3. On the logit scale that is the line from -ln 3 to
+2 ln 3, with the intercept -ln 3 and the slope ln 3. It reaches the target
+0.75 at the score 2.
+
+The helper fits ln(p / (1 - p)) = `intercept` + `slope` * score by maximum
+likelihood, where p is the probability that a detection with that score is
+correct. It uses Newton's method from a start at zero, with the scores centred
+on their mean. A step that lowers the log-likelihood is halved, up to 30 times.
+The fit is accepted after a step that changes each coefficient c by no more
+than 1e-10 * (1 + the absolute value of c), and given up after 100 steps.
+
+The output holds:
+
+- `model`, `species`, `scale` and `target_probability`: echoed from the input,
+  the numbers as floats.
+- `counts`: the numbers of `correct` and `incorrect` validated detections.
+- `score_range`: the lowest and the highest validated score.
+- `intercept` and `slope`: the fitted coefficients. The slope is the change of
+  the log odds of a correct detection per unit of the score, on the scale you
+  supplied. Positive means that a higher score is more often correct.
+- `slope_standard_error`: the standard error of the slope, in the same unit.
+  It is reported and decides nothing.
+- `threshold_score`: the score at which the fitted probability equals
+  `target_probability`, in the unit of the scores. It lies within
+  `score_range`.
+- `target_met_at_lowest_score`: `true` when the fitted probability is at or
+  above the target already at the lowest validated score. `threshold_score` is
+  then that score, and the fit says nothing about lower scores. Otherwise
+  `false`.
+
+`intercept`, `slope`, `slope_standard_error` and `threshold_score` are rounded
+to nine decimals. The first three are `null` when there is no fit.
+`threshold_score` and `target_met_at_lowest_score` are `null` unless the
+outcome is `pass`.
+
+The outcomes are:
+
+- `finding`: the score does not predict correctness, or the target is out of
+  reach. That is one of:
+  - the slope is at or below zero, or is 0 at the nine decimals reported.
+    The fit is returned, and no threshold;
+  - every correct detection scores at or below every incorrect one, and the
+    scores are not all the same. No fit exists;
+  - the target is above the fitted probability at the highest validated
+    score: "not reached within the validated range". The fit is returned, and
+    no threshold. The helper never extrapolates and never clamps to the
+    highest score.
+- `undetermined`: no fit exists, for one of these reasons:
+  - only one outcome was validated, all correct or all incorrect;
+  - all scores are identical;
+  - every incorrect detection scores at or below every correct one. The
+    outcomes are separated, and the slope would grow without bound;
+  - the iteration did not converge.
+- `pass`: a fit with a positive slope, and a threshold inside the validated
+  range.
+
+No input leads to both a finding and an undetermined check, so `reasons` holds
+one entry, or two when one outcome and one score are all there is.
+
+## Interpretation and handoff
+
+A `pass` shows that, on the validated detections, the fitted probability of a
+correct detection reaches the target at `threshold_score`. It does not show
+that the logistic curve fits the data, that the threshold is precisely known,
+or that it holds for other recordings. The probability is that of a single
+detection at exactly that score. Under the fit, a detection with a higher
+score has a higher probability.
+
+Read the slope against its standard error. A slope that is small against its
+standard error comes with a threshold that another validation sample could
+move far. The helper reports the standard error and does not gate on it.
+
+A `finding` for a slope at or below zero, or for reversed separation, says
+that a higher score does not go with a correct detection in this sample. Check
+the labels and the species before you blame the detector: a swapped outcome
+column gives the same picture.
+
+A `finding` for a target that is not reached says that no validated score is
+high enough. Validate detections with higher scores, or accept a lower target
+and say so. Do not read a threshold off the line beyond the highest validated
+score.
+
+An `undetermined` outcome for separated outcomes is not bad news about the
+detector. Every validated detection above some score is correct and every one
+below it is incorrect, so the sample cannot say how fast the probability
+rises. Validate more detections near the score where the outcomes meet.
+
+Return the model, its version and settings, the species, the scale, the target
+and why you chose it, how the validated detections were sampled and who
+checked them, and the whole output.
+
+## Related skills
+
+- `detector-performance-evaluation`: when the question is precision and recall
+  against reference annotations, which also counts the events that the
+  detector missed.
+- `birdnet-analysis`: when planning the BirdNET run, or filtering exported
+  detections at a threshold that is already chosen.
+- `perch-embeddings`: when the candidates come from ranking clips by embedding
+  similarity and no classifier score exists yet.
+
+## Gotchas
+
+- Six rows of `references/sources.md` are marked `no`. No source read gives
+  the closed form for two score values that the worked example is derived
+  from, or the rule that decides the sign of the slope; both follow from the
+  score equations. Three rules are the helper's own: reversed separation is a
+  finding, no threshold is given outside the validated scores, and the
+  settings of the iteration. That grouped detections make the standard error
+  too small was not read in a source either.
+- A threshold belongs to one species, one model version and one set of
+  settings. Scores are not transferable among species or recording settings.
+  Fit each species by itself, and fit again after a change of model version,
+  sensitivity, recorder or sample rate.
+- No published minimum validation sample exists. The guidelines this skill
+  follows name no number of detections. A fit on a handful of detections
+  returns a threshold all the same, so read `slope_standard_error`.
+- Validated detections drawn only from high scores leave the fit without the
+  scores where incorrect detections turn into correct ones. The helper then
+  returns the lowest validated score at best and says nothing about lower
+  ones. Sample across the full range. Note that an export cut at a minimum
+  confidence has no detections below the cut: BirdNET drops confidences below
+  0.01 by default.
+- Scores supplied on another scale give another model. A line in the logit
+  score is a different curve from a line in the confidence score, and the two
+  thresholds do not convert into each other exactly. The guidelines prefer the
+  logit scale, because high confidence scores are compressed near 1. Report
+  the scale with the threshold.
+- The published conversion, logit = ln(confidence / (1 - confidence)) /
+  sensitivity, describes BirdNET-Analyzer before version 2.0.0. In release
+  1.5.1 the value in that formula is 2 minus the `--sensitivity` given on the
+  command line. From 2.0.0 on, sensitivity shifts the curve and no longer
+  scales it, so the formula is wrong for any sensitivity other than 1. The
+  helper leaves the conversion to you, and `references/sources.md` gives both
+  forms.
+- A confidence of exactly 1 or 0 has no finite logit. Scores are also clipped
+  inside BirdNET-Analyzer, so the highest confidences stand for a range of
+  logit scores.
+- The version of BirdNET-Analyzer and the version of the BirdNET model are two
+  numbers. Analyzer 2.4.0 and model 2.4 are not the same thing. Record both in
+  `model.version`.
+- Scores of the BirdNET app cannot be converted back to logit scores, because
+  the app averages several scores.
+- Other software does not stop at separated outcomes. R's `glm` returns a very
+  large slope with a warning, and a threshold computed from it looks precise.
+  The helper returns `undetermined` instead.
+- A target that equals the fitted probability at the highest validated score
+  sits on the limit, and rounding decides between `pass` and `finding`. Choose
+  the target before the fit and do not tune it to the edge.
+- The validated detections of one recording or one night are not independent.
+  The standard error treats them as if they were, so it is too small when a
+  few recordings supply most of the sample.
+- The fit is a straight line on the logit scale. If the share of correct
+  detections does not rise steadily with the score, the threshold is wrong
+  where the line bends away from the data. The helper does not test the shape.
