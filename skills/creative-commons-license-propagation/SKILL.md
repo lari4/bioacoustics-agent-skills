@@ -44,7 +44,9 @@ One key of `intended_use` is optional:
 
 - `outbound_license`: the licence you release the derived dataset under, as
   text. `null` and leaving the key out both mean that none is declared. It is
-  looked up only when `redistribute` is `true`.
+  looked up only when `redistribute` is `true`. Without it the helper cannot
+  check a record whose licence limits the outbound licence, and the outcome
+  is then `undetermined` at best.
 
 A licence is recognized in two forms, in any letter case:
 
@@ -52,8 +54,10 @@ A licence is recognized in two forms, in any letter case:
   also with hyphens for the spaces, as in `CC-BY-NC-SA-4.0`;
 - the address of the licence, such as
   `https://creativecommons.org/licenses/by-nc-sa/4.0/` or
-  `https://creativecommons.org/publicdomain/zero/1.0/`, also without `https:`,
-  and also ending in `deed` or `legalcode` with a language.
+  `https://creativecommons.org/publicdomain/zero/1.0/`, also with `http:`,
+  with `www.`, or starting at the two slashes, as in
+  `//creativecommons.org/licenses/by-nc-sa/4.0/`, and also ending in `deed` or
+  `legalcode` with a language. The two slashes must be there.
 
 The helper recognizes 25 values: the six licences BY, BY-SA, BY-NC, BY-NC-SA,
 BY-ND and BY-NC-ND, each in the versions 2.0, 2.5, 3.0 and 4.0, and CC0 1.0.
@@ -167,12 +171,20 @@ applies it to every version.
 The outcomes are:
 
 - `finding`: at least one conflict.
-- `undetermined`: no conflict, and at least one of these: a `null` licence; a
-  licence that is not recognized or has no version; `redistribute` is `true`
-  and the outbound licence is not recognized or has no version; changed copies
-  of share-alike records are shared and no outbound licence is declared;
-  unchanged copies are shared in a collection under CC0 1.0, which the
-  collection table of the FAQ does not hold.
+- `undetermined`: no conflict, and at least one of these:
+  - a `null` licence, or a licence that is not recognized or has no version;
+  - `redistribute` is `true` and the outbound licence is not recognized or has
+    no version;
+  - `redistribute` is `true`, no outbound licence is declared, and a record
+    has a licence that limits it. For changed copies that is every licence but
+    CC0: the chart has a cell that is not allowed or not recommended in each
+    of the other rows. For unchanged copies it is every licence with NC, which
+    may not go into a collection under BY, BY-SA or BY-ND. The reason gives
+    the number of such records. Records with ND that are changed and shared,
+    and records under two share-alike licences, are conflicts already and are
+    not counted;
+  - unchanged copies are shared in a collection under CC0 1.0, which the
+    collection table of the FAQ does not hold.
 - `pass`: every record has a recognized licence and no rule is broken.
 
 `reasons` names each conflict first, with the number of records, and then
@@ -191,6 +203,11 @@ attribution is complete: the helper looks only for a recordist.
 
 `undetermined` for a missing licence is a fact about the manifest, not about
 the recording. No licence is never read as permission.
+
+`undetermined` for an outbound licence that is not declared says that the
+answer depends on the licence you choose. Declare it and run the check again.
+If unchanged recordings are passed on and the collection gets no licence of
+its own, say so in the report: the helper has no way to state it.
 
 A licence does not bind a use that copyright does not restrict, such as a use
 under an exception or limitation. The helper does not know whether your use is
@@ -216,12 +233,13 @@ advice.
 
 ## Gotchas
 
-- Seven rows of `references/sources.md` are marked `no`. Four are choices of
+- Eight rows of `references/sources.md` are marked `no`. Five are choices of
   the helper that no source read states: a pair that the chart marks as not
   recommended is a finding; a shared record under a BY licence without a
   recordist is a finding, although the licence asks for the name only if it
-  was supplied; a missing or unrecognized licence is `undetermined`; and the
-  spellings of a licence that are accepted. Three concern the terms of
+  was supplied; a missing or unrecognized licence is `undetermined`; so is a
+  record whose licence limits an outbound licence that is not declared; and
+  the spellings of a licence that are accepted. Three concern the terms of
   Xeno-canto. The page refused automated requests, so it was read only in a
   copy of 2026-03-03, and that copy does not say whether a recordist can
   change the licence of a recording that is already published.
@@ -261,6 +279,10 @@ advice.
   reports `undetermined` for them.
 - A ported licence is not read as the international licence of the same
   name. Its terms can differ slightly, and its legal code was not read.
+- An address with a query string and an abbreviation followed by more text
+  are not recognized. The licence chooser of Creative Commons gives
+  `https://creativecommons.org/licenses/by/4.0/?ref=chooser-v1`, and some
+  manifests write `CC BY-NC-SA 4.0 International`. Remove the extra text.
 - The helper has no rule for a model trained on the recordings. The FAQ says
   only that a licence applies wherever copyright requires permission.
 - The helper compares the strings you typed. A licence copied from the wrong

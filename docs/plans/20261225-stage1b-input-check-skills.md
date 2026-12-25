@@ -20,7 +20,7 @@ sperm whale and bird communication studies.
 | `inter-annotator-agreement` | reliability of labels before they become ground truth |
 | `detector-performance-evaluation` | event-level precision and recall of a detector against reference annotations |
 | `score-threshold-calibration` | conversion of classifier scores to a probability and a per-species threshold |
-| `model-input-contract-check` | sample rate, window, channels, embedding size and licence against the chosen model version |
+| `model-input-contract-check` | sample rate, window, channels, embedding size and label scheme against the chosen model version, with its licences echoed |
 | `pretraining-contamination-audit` | evaluation recordings a pretrained model may already have seen |
 | `creative-commons-license-propagation` | what a derived dataset may do given per-recording licences |
 
@@ -151,7 +151,7 @@ Design decisions:
 ```json
 {
   "outcome": "finding",
-  "reasons": ["worst residual 0.012000 s exceeds max_residual_s 0.005000"],
+  "reasons": ["worst residual 0.012000000 s exceeds max_residual_s 0.005000000"],
   "...": "skill-specific numbers with units in the key names"
 }
 ```
@@ -212,7 +212,9 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   `arrivals_s` (name to arrival time of the same call; it names every sensor and
   no other), `sound_speed_m_s`, `sound_speed_uncertainty_m_s`,
   `timing_uncertainty_s`, optional `max_residual_s` and `max_position_shift_m`.
-  The first sensor listed is the reference. An empty `sensors` is malformed.
+  The first sensor listed is the reference. An empty `sensors` is malformed,
+  and so is an input whose result is not a finite number, such as a sound
+  speed next to zero.
 - Verified: with unknown emission time, the linear solution needs four sensors
   in 2-D and five in 3-D. The equation, the minimum and the pair bound were
   read in Inamdar (2025, arXiv:2501.01076v2) and in the OpenSoundscape source.
@@ -257,7 +259,10 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   the exposure reference in air, are taken from the verified source.
 - `finding`: a sensitivity in decibels whose sign is implausible for its unit;
   `clipped_samples` above zero; combined uncertainty above `max_uncertainty_db`.
-  With an implausible sign no level is returned.
+  With an implausible sign no level is returned. The sign is read in the unit
+  given: 0 dB passes, and a value in `mV/Pa` has no sign and is never flagged,
+  so 2000 mV/Pa passes while the same sensitivity in dB re 1 V/Pa is a
+  finding.
 - `undetermined`: any calibration constant, the window or the band is not
   available, in which case no level is returned and the missing items are listed;
   `clipped_samples` is not available (the clipping check was skipped);
@@ -277,10 +282,12 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
 **`annotation-format-conversion`**
 - Input: `format` (`raven`, `audacity` or `birdnet`), `table` (the file content
   as a string), `source_files` (how many recordings the table covers, declared
-  by the caller), `recording` (`name`, `duration_s`, `sample_rate_hz`; each
+  by the caller and compared with the file names that the table holds),
+  `recording` (`name`, `duration_s`, `sample_rate_hz`; each
   optional), `label_column` (optional, Raven only: the header of the annotation
   column that holds the class; the Raven manual shows that such a column has
-  the name its user gave it, so no fixed header can be read).
+  the name its user gave it, so no fixed header can be read; it must be text
+  in every format).
 - Computes: events in the shared event format; a list of source columns that
   were not carried over; the number of Raven rows collapsed. All three are
   `null` when the table could not be converted.
@@ -293,18 +300,34 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   to the first row and counted. This is normal export behaviour and is not a
   finding. Where the table names a file, the rows must share the file too.
 - Where a Raven table has `File Offset (s)`, the start of an event is that
-  offset and its end the offset plus end less begin. The file is read from
+  offset and its end the offset plus end less begin, computed in `fractions`
+  from the decimal values of the cells, so that an event that ends with its
+  file is not put past the end by a float remainder. The file is read from
   `Begin File`, or from `Begin Path`, which is the column BirdNET-Analyzer
   writes.
-- `finding`: collapsed Raven rows that disagree in time or frequency;
-  `start >= end`; an event beyond `duration_s`; a frequency above half the
-  sample rate.
+- `finding`: collapsed Raven rows that disagree in a time, the file offset,
+  a frequency or, when `label_column` is given, the label; a row of a Raven
+  table or of a BirdNET csv result with a cell that is not blank after the
+  last column of the header; a start before 0 s; `start >= end`; an event
+  beyond `duration_s`; a frequency below 0 Hz; a low frequency above the high
+  one; a frequency above half the sample rate; more recordings named in the
+  table than `source_files`. The four that the first version lacked (start
+  before 0, frequency below 0, low above high, more recordings than declared)
+  were added after the review, each with a row in `references/sources.md`.
+  The second review round added the label to the comparison of collapsed
+  rows, in the row that the comparison already had, and the finding for a
+  row that is longer than the header, with a row of its own: the first row
+  of a selection used to give the label without a word when the views
+  differed, and cells after the last column were dropped without notice.
 - `undetermined`: a required column is missing (in a BirdNET csv result all of
   `Start (s)`, `End (s)`, `Scientific name`, `Confidence` and `File`; in a
   Raven table the two time columns and the column `label_column` names);
+  a header that holds a column the helper reads more than once;
   `source_files` is above one and the Raven table lacks `Begin File` and
   `File Offset (s)` (those columns are optional in Raven and must not be
-  assumed), or the table is an Audacity label file, which names no file;
+  assumed), or the table is an Audacity label file, which names no file; a
+  Raven table that names more than one file and has no `File Offset (s)`,
+  whatever `source_files` is, because its times count from the first file;
   `duration_s` is not available, so
   the duration check was skipped; `sample_rate_hz` is not available and at least
   one event has a frequency, so the frequency check was skipped; the table has a
@@ -316,7 +339,12 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
 - Malformed: unknown format, a `table` that is an empty or blank string (in every
   format), a time or frequency that is not a number (the error names the row).
   The same holds for a channel, a file offset and a score. A number with a
-  decimal comma is not a number.
+  decimal comma is not a number, and a channel is a whole number. A Raven row
+  whose file offset plus end less begin is beyond a float is malformed too
+  (the error names the row), since each cell can be a float while the exact
+  sum is not. Lines end at
+  a line feed or a carriage return only, so a form feed or a line separator
+  inside a label does not start a new row.
 
 **`inter-annotator-agreement`**
 - Input: `labels` as a map of rater to a list aligned by item, `null` for a
@@ -384,23 +412,26 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   between scales. An empty `validated` is malformed, and so is a score outside
   0 to 1 when the scale is `confidence`.
 - Computes: one-predictor logistic regression of the verified outcome on the
-  score, by Newton iterations with a cap and step halving; intercept, slope and
-  the slope's standard error; counts per class; the validated score range; the
-  score at which the fitted probability equals `target_probability`. The four
-  fitted numbers are rounded to nine decimals. The model, the species, the
-  scale and the target are echoed.
+  score, by Newton iterations with a cap and step halving, where a step that
+  halving has reduced to the convergence limit is taken in full; intercept,
+  slope and the slope's standard error; counts per class; the validated score
+  range; the score at which the fitted probability equals
+  `target_probability`. The four fitted numbers are rounded to nine decimals.
+  The model, the species, the scale and the target are echoed.
 - `finding`: a slope at or below zero, or reversed separation (both classes are
   present, the scores are not all identical, and every correct detection scores
   at or below every incorrect one): the score does not predict correctness; a
   target above the fitted probability at the highest validated score: "not
   reached within the validated range", with no threshold returned.
-  The helper never clamps and never extrapolates. The sign of the slope is
-  decided exactly, from the mean scores of the two outcomes read as decimal
-  fractions, and a slope that is 0 at nine decimals counts as zero.
+  The helper never clamps and never extrapolates. The slope is read at the
+  nine decimals reported, so a slope that is reported as 0 counts as zero. The
+  score at which the line reaches the target is compared with the lowest and
+  the highest validated score at nine decimals too.
 - `undetermined`: only one outcome class; all scores identical; separation in
   the expected direction (every incorrect detection scores at or below every
   correct one), where no finite fit exists; an iteration that does not
-  converge within its cap.
+  converge within its cap, or that ends on a number that is not finite, as for
+  scores whose squares are beyond a float.
 - `pass`: a finite fit with a positive slope and a threshold inside the
   validated range. When the target is already met at the lowest validated
   score, the threshold is that score and the output says so, in
@@ -442,7 +473,8 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   entry states a rate.
 - Comparison: numbers must be equal, with no tolerance. Names, versions and
   label schemes are compared without regard to case and to the amount of
-  spacing. `checkpoint_versions` is not compared with `model.version`.
+  spacing, and the registry words `not stated` and `variable` are recognized
+  in the same way. `checkpoint_versions` is not compared with `model.version`.
 - `finding`: any mismatch; more than one checkpoint version.
 - `undetermined`: the model or the exact version is not in the registry;
   `version` is not available, so only a family name is given; a contract field is
@@ -453,8 +485,9 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
 - Registry rule: an entry is added only after its fields are read from the
   primary model page during implementation. A model whose page cannot be read
   is left out, not filled in from the research notes.
-- The helper validates only the entry it looks up. A test validates the whole
-  shipped registry.
+- The helper validates only the entry it looks up, beyond the name and the
+  version of every entry: each is text, and no pair of them is listed twice,
+  whichever model is looked up. A test validates the whole shipped registry.
 
 **`pretraining-contamination-audit`**
 - Input: `model`, `evaluation` (a non-empty list of `archive`, `catalog_id`,
@@ -513,7 +546,8 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   malformed. `outbound_license` is looked up only when `redistribute` is true.
 - A licence is recognized as the abbreviation with its version (`CC BY-NC-SA
   4.0`, also with hyphens for the spaces) or as its address on
-  creativecommons.org, with or without a scheme, in any letter case. The helper
+  creativecommons.org, with or without a scheme and starting at the two
+  slashes at the latest, in any letter case. The helper
   recognizes 25 values, the ones whose deeds were read: the six licences in the
   versions 2.0, 2.5, 3.0 and 4.0, and CC0 1.0. A version 1.0 licence, a ported
   licence, the Public Domain Mark and a licence outside Creative Commons are
@@ -551,15 +585,20 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   recommended; attribution required and `recordist` is `null`.
 - `undetermined`: a `null` licence; an unrecognized licence string or one
   without a version; a combination not in a table (an outbound licence that is
-  not recognized or has no version, and a collection under CC0); share-alike
-  input with modified redistribution and no `outbound_license`.
+  not recognized or has no version, and a collection under CC0);
+  redistribution with no `outbound_license` and a record whose licence limits
+  the outbound licence: for modified copies every licence but CC0, because
+  each other row of the chart has a cell that is not green, and for unmodified
+  copies every licence with NC. The first version of the helper counted only
+  the share-alike records and passed a BY-NC record that a declared CC BY
+  would have turned into a finding.
 - `pass`: every record is recognized and every condition is compatible with the
   intended use.
 - Absence of a licence is never treated as permission.
 - The skill text states that the helper reports conditions and conflicts and is
   not legal advice, and that whether clipping or resampling counts as an
   adaptation is a legal question it flags but does not decide.
-- Four rules are the helper's own and three statements on Xeno-canto rest on an
+- Five rules are the helper's own and three statements on Xeno-canto rest on an
   archived copy of its terms, so the skill ships as `sources-pending`.
 
 ## What Goes Where
@@ -788,7 +827,12 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
       v3.0.0 and v2.4.0. Not confirmed: which decimal separator Raven writes
       under a locale with a decimal comma. That row is `no`, and so are two
       rules of the helper that no source states (rows of one selection that
-      disagree; a point without extent). The skill is `sources-pending`
+      disagree; a point without extent). The skill is `sources-pending`.
+      After the review eight rows are `no`: five more rules of the helper (a
+      start before 0; a frequency below 0; a low frequency above the high
+      one; `source_files` against the files the table names; a header that
+      holds a column twice). After the second review round nine are: the
+      finding for a row that is longer than the header has a row of its own
       ⚠️ the sources changed the scope block above: Raven has no fixed label
       column, so `label_column` was added; BirdNET-Analyzer writes `Begin Path`
       and not `Begin File` in its Raven table, so both are read
@@ -809,7 +853,8 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
 - [x] write tests for malformed input: unknown format, an empty and a blank
       `table`, a non-numeric time
 - [x] implement `scripts/analyze.py` with one small reader per format
-      ⚠️ the helper is 150 lines, at the limit. To stay there, the score of a
+      ⚠️ the helper was 150 lines, at the limit (after the review it is 228
+      lines; see the size criterion under Task 13). To stay there, the score of a
       Raven table written by BirdNET-Analyzer is not carried over and one
       duration serves every recording of a table; both are under
       Post-Completion
@@ -955,7 +1000,9 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
       IoU at or above the threshold; the overlap that ranks candidates under
       both methods; numbers read as decimal fractions; F1 and the edge cases
       of average precision; one step per distinct score; the pooled ranking;
-      limits rounded to six decimals. The helper is 150 lines, the limit
+      limits rounded to six decimals. The helper was 150 lines, the limit
+      (after the review it is 211 lines; see the size criterion under Task
+      13)
 - [x] write `SKILL.md`; Related skills: `annotation-format-conversion`,
       `inter-annotator-agreement`, `birdnet-analysis`, `data-leakage-audit`;
       Gotchas: precision measured on a curated test set does not transfer to
@@ -1006,7 +1053,9 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
       form for two score values; the rule for the sign of the slope;
       reversed separation as a finding; no threshold outside the validated
       scores; the settings of the iteration; a standard error that is too
-      small for grouped detections
+      small for grouped detections. After the review seven rows are `no`:
+      the slope is read at the nine decimals reported, which has a row of
+      its own
 - [x] confirm in the BirdNET-Analyzer release notes which versions the published
       scale conversion applies to, and record it
       ⚠️ confirmed in the release notes of v2.0.0 ("Change how sensitivity
@@ -1039,8 +1088,11 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
       a confidence score outside 0 to 1 is malformed; the fitted numbers are
       rounded to nine decimals; the sign of the slope is decided exactly; an
       iteration that does not converge is `undetermined`; the key that says
-      the target is met at the lowest score. The helper is 150 lines, the
-      limit
+      the target is met at the lowest score. The helper was 150 lines, the
+      limit (after the review it is 170 lines; see the size criterion under
+      Task 13;
+      the review also replaced the exact rule for the sign of the slope by the
+      slope rounded to nine decimals, as the scope block says)
 - [x] write `SKILL.md`; Related skills: `detector-performance-evaluation`,
       `birdnet-analysis`, `perch-embeddings`; Gotchas: a threshold belongs to
       one species, one model version and one set of settings; no published
@@ -1116,7 +1168,9 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
       looked-up registry entry that lacks a field
 - [x] implement `scripts/analyze.py`; it reads the registry next to the skill
       unless the input supplies one
-      ⚠️ the helper is 148 lines. It finds the registry from its own location,
+      ⚠️ the helper was 148 lines (after the review it is 167 lines; see the
+      size criterion under Task 13).
+      It finds the registry from its own location,
       so it runs from any directory. The scope block above was made precise:
       the comparison rules, the rate the resampling note uses, the list of
       skipped fields, and licences echoed whole with their source
@@ -1256,7 +1310,9 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
       Xeno-canto, and four rules that no source states (a pair that is not
       recommended is a finding; a shared record without a recordist is a
       finding; a missing or unrecognized licence is `undetermined`; the
-      spellings that are accepted)
+      spellings that are accepted). After the review eight rows are `no`:
+      the rule for records that were not checked because no outbound licence
+      is declared has a row of its own
 - [x] write the example as an invented manifest with four recognized licences
       and no unlicensed record, so its outcome is a single finding
       ⚠️ six records under four licences, clipped and released under
@@ -1277,7 +1333,9 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
 - [x] write tests for malformed input: an empty `records`, duplicate record
       identifiers, a record without the `license` key, a missing `intended_use`
 - [x] implement `scripts/analyze.py`
-      ⚠️ the helper is 149 lines. To stay within the limit the reasons are
+      ⚠️ the helper was 149 lines (after the review it is 169 lines; see the
+      size criterion under Task 13).
+      To stay within the limit the reasons are
       short and the chart of material that can be remixed is left out; it is
       under Post-Completion
 - [x] write `SKILL.md` with the not-legal-advice statement; Related skills:
@@ -1335,6 +1393,10 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
 - [x] change frontmatter only in those seven skills
 - [x] in the README whale example, link "synchronizing" and "assigning callers"
       to the two skills that now do those steps
+      (changed after the review: `tdoa-localization` needs four sensors in
+      2-D and gives a position, not a caller, so "assigning callers" is no
+      longer its link. A sentence of its own says that a larger array can
+      locate the source of a click)
 - [x] run `python3 tools/catalog.py`
 - [x] run tests - must pass before task 13
 
@@ -1363,7 +1425,53 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
       the number of reasons where the test names each reason, exit codes, and
       the form checks of the helper methods)
 - [x] no helper exceeds 150 lines, or the excess and the reason are recorded in
-      this plan (118 to 150 lines; four helpers are at 150)
+      this plan (before the review: 118 to 150 lines, four helpers at 150.
+      After the review seven helpers are above 150. The review found that the
+      limit had been met by compressing code and by leaving checks out, and
+      its fixes take the lines they need. Every helper also gained up to
+      eight lines for the command block, which now catches the seven
+      exceptions that the 28 older helpers catch, so that a file that cannot
+      be read or decoded gives `Input error` and not a traceback.
+      - `recorder-clock-alignment`: 118.
+      - `inter-annotator-agreement`: 135.
+      - `pretraining-contamination-audit`: 139.
+      - `acoustic-units-and-calibration`: 159, 9 over. The command block, and
+        a docstring that says a sensitivity in mV/Pa is not screened for its
+        sign.
+      - `model-input-contract-check`: 167, 17 over. The command block; a
+        repeated name and version is found over all entries of the registry,
+        whichever model is looked up; a registry value that stands for no
+        value is recognized without regard to case and spacing; plain `if`
+        statements where a check had an empty message.
+      - `creative-commons-license-propagation`: 169, 19 over. The command
+        block; the reason for records that were not checked against an
+        outbound licence, with their count; plain `if` statements where a
+        list was multiplied by a condition.
+      - `score-threshold-calibration`: 170, 20 over. The command block; the
+        test of convergence on the full Newton step, in a function of its
+        own; the guard against a fit that is not finite; the threshold
+        compared with the lowest and the highest validated score at nine
+        decimals.
+      - `tdoa-localization`: 173, 23 over. The command block; seconds in a
+        reason with nine decimals and metres with six, which gives each limit
+        its number of decimals; a residual that is not finite, from a sound
+        speed close to zero, is malformed input.
+      - `detector-performance-evaluation`: 211, 61 over. Matching compared
+        every detection with every reference event of its recording and
+        label, which took 27 s for 4000 events in one recording. The
+        reference events are now indexed by recording and label and found by
+        bisection, which takes 0.12 s for the same input and 2 s for 100000
+        events. The counts are selected by name.
+      - `annotation-format-conversion`: 228, 78 over. Events are built with
+        their keys where they were nine-item lists read by index; the end of
+        an event in its file is computed exactly; four findings and two
+        refusals were added (start before 0, frequency below 0, low above
+        high, more recordings than declared, two files without a file
+        offset, a header that holds a column twice); a channel must be a
+        whole number. Eleven of the lines are from the second review round,
+        when the helper was 217 lines: an end in the file that is beyond a
+        float is malformed input and no longer an `OverflowError`, and a row
+        with a cell after the last column of its header is a finding.)
 - [x] copy one new skill directory to a temporary location outside the
       repository and run its helper there, to confirm it is self-contained
       (done for all ten, outside any git repository; `model-input-contract-check`
@@ -1392,13 +1500,17 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
       ("Recorder arrays": `recorder-clock-alignment` and `tdoa-localization`
       into `turn-taking-analysis`. Each command runs the example of its own
       skill, and no fixture was added. Tests run every command of the guide
-      and check the numbers the scenario states)
+      and check the numbers the scenario states, against the helpers and,
+      since the review, against the text of the guide. The contract states
+      that a `sh` block of the guide holds only helper commands)
 - [x] list in the pull request description every skill that ships as
       `sources-pending` and which source is missing
       (written to
       `/private/tmp/claude-501/s/470998097942/scratchpad/pr-body-stage1b.md`
       for the orchestrator, from the `status` of each skill and the `no` rows
-      of each `references/sources.md`: nine skills, 39 rows)
+      of each `references/sources.md`: nine skills, 39 rows; 46 rows after
+      the review and 47 after its second round, and the file was brought up
+      to date with the review fixes each time)
 - [x] move this plan to `docs/plans/completed/`
       (done by the orchestrator after the review phases)
 - [x] run the full suite once more after the documentation edits
@@ -1428,11 +1540,13 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   needs its own design); Xeno-canto (it supplies recording metadata, not event
   annotations); a score column for Raven tables, so the `Confidence` of the
   selection table that BirdNET-Analyzer writes by default is listed as not
-  carried over (the helper is at 150 lines, and the csv result carries the
-  score); a duration and a sample rate for each recording of a table that
-  covers several (one of each is declared, so an event can pass although it
-  ends after its own, shorter recording); checks that a start is not negative
-  and that a low frequency is not above the high one (not in the scope block).
+  carried over (the csv result carries the score); a duration and a sample
+  rate for each recording of a table that covers several (one of each is
+  declared, so an event can pass although it ends after its own, shorter
+  recording); a reason for a blank file cell (the event has a `null`
+  recording, which the skill text states). The checks that a start is not
+  negative and that a low frequency is not above the high one were on this
+  list and were added after the review.
 - `score-threshold-calibration`: a threshold for the precision of the retained
   set (it needs the scores of all detections, not only the verified ones, and
   its source was read only as a thesis chapter); conversion between score
@@ -1466,7 +1580,7 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   largest recordists and the check of received against expected count (neither
   is a licence question); the chart of material that can be remixed, for
   recordings that are mixed into one new recording (it pairs two inputs, not
-  an input and an outbound licence, and the helper is at 149 lines); the
+  an input and an outbound licence); the
   version 1.0 licences, the ported licences and the Public Domain Mark (their
   texts were not read); the Free Art License 1.3 and the GPLv3 as outbound
   licences for BY-SA 4.0 material (they need names for licences outside

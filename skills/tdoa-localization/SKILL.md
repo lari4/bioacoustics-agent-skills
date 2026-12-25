@@ -38,7 +38,9 @@ Leave a limit out or give `null` if you have not chosen it. The outcome is then
 malformed.
 
 An empty `sensors` is malformed, and so are sensors that mix `[x, y]` with
-`[x, y, z]`. Fewer sensors than the solution needs are well formed and give
+`[x, y, z]` or have another number of coordinates. Numbers so extreme that a
+result is not a finite number are malformed too, such as a sound speed next
+to zero. Fewer sensors than the solution needs are well formed and give
 `undetermined`. The first sensor listed is the reference: time differences are
 taken against it.
 

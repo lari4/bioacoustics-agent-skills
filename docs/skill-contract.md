@@ -25,6 +25,10 @@ and offline rules, but not the section, sources and outcome rules.
 4. Run `python3 tools/catalog.py`. It rewrites `skills/catalog.json`, and the
    skill count and catalog section of the README. Do not edit those by hand.
 5. Run `python3 -m unittest discover -s tests -v`.
+6. For a `data-readiness` skill, link it once in the README section "Before you
+   analyse" and name it in at least one other skill, in the description as
+   `(use <name>)` or under `## Related skills`. The README section is written
+   by hand and `tools/catalog.py` does not rewrite it. The suite checks both.
 
 A skill is installed by copying its directory, so it must work alone. A skill
 never imports from `tools/` or from another skill. If two helpers need the same
@@ -53,6 +57,11 @@ Save Markdown files and `examples/output.json` as UTF-8.
 Links in Markdown files must start with `https://` or lead to an existing file.
 The check takes any `]` followed directly by a parenthesis for a link, even in
 code, so write a formula as `X[k] (t)`, with a space.
+
+In `docs/field-guide.md` a `sh` code block holds only helper commands of the
+form `python3 skills/<name>/scripts/analyze.py <input>`, one on each line. The
+suite runs each of them from the repository root. Any other line in such a
+block, such as a `cd`, a comment or a flag, fails the suite.
 
 ## Frontmatter
 
@@ -149,6 +158,13 @@ Find gaps between consecutive recording files. Use when checking whether a recor
 | `data-readiness` | Data readiness |
 
 A `data-readiness` skill checks an input before the analysis and can stop it.
+The suite requires that the README section "Before you analyse" links each of
+them once and no other skill, and that another skill names each of them.
+
+Seven skills written before this category point to a `data-readiness` skill in
+their description, with `(use <name>)`. `INPUT_CHECKS` in
+[tests/test_checks.py](../tests/test_checks.py) lists the seven pairs, and a
+test keeps each pointer in place. Change the list when you move a pointer.
 
 A new category needs a line in `CATEGORIES` in `tools/catalog.py` and a row here.
 A test compares the two.
@@ -486,3 +502,6 @@ these keys:
   [required and optional keys](#malformed-input) apply to each event.
 - Both times count from the start of the recording, never from the start of a
   deployment or of a table that covers several files.
+- A test compares the table above with `EVENT_KEYS` and `REQUIRED_EVENT_KEYS`
+  in [tests/test_input_checks.py](../tests/test_input_checks.py). Change both
+  together.

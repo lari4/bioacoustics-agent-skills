@@ -15,15 +15,13 @@ SEEN, UNKNOWN, AFTER, UNDECLARED = CLASSES = (
 )
 DATE = re.compile("[0-9]{4}-[0-9]{2}-[0-9]{2}")
 show = partial(json.dumps, ensure_ascii=False)  # A name as it is written in JSON.
+BEFORE = "uploaded on or before a cutoff of the archive"
 NOT_LISTED = "the archive is not in training_sources and sources_complete is not true"
+NO_DATE = "uploaded is null, so there is no date to compare"
 OPEN = "a cutoff of the archive is null and none is on or after the upload date"
-# Why an item is not cleared, in the order the reasons are listed: the finding first.
-CAUSES = (
-    (SEEN, "uploaded on or before a cutoff of the archive"),
-    (UNKNOWN, NOT_LISTED),
-    (UNKNOWN, "uploaded is null, so there is no date to compare"),
-    (UNKNOWN, OPEN),
-)
+# Why an item is not cleared, with the class it then has. The reasons are listed
+# in this order: the finding first.
+CAUSES = {BEFORE: SEEN, NOT_LISTED: UNKNOWN, NO_DATE: UNKNOWN, OPEN: UNKNOWN}
 
 
 def check(ok, message):
@@ -65,14 +63,14 @@ def rows(d, key):
 
 
 def classify(uploaded, cutoffs, complete):
-    """Return the class of one item and the index of its cause, None when cleared."""
+    """Return the class of one item and why it is not cleared, None when it is."""
     if cutoffs is None:  # No training source names the archive.
-        return (UNDECLARED, None) if complete else (UNKNOWN, 1)
+        return (UNDECLARED, None) if complete else (UNKNOWN, NOT_LISTED)
     if uploaded and any(cutoff and cutoff >= uploaded for cutoff in cutoffs):
-        return SEEN, 0
+        return SEEN, BEFORE
     if uploaded is None:
-        return UNKNOWN, 2
-    return (UNKNOWN, 3) if None in cutoffs else (AFTER, None)
+        return UNKNOWN, NO_DATE
+    return (UNKNOWN, OPEN) if None in cutoffs else (AFTER, None)
 
 
 def analyze(d):
@@ -80,7 +78,8 @@ def analyze(d):
     model = d["model"]
     check(isinstance(model, dict), "model must be an object")
     name, version = text(model["name"], "model.name"), model.get("version")
-    check(version is None or text(version, "model.version"), "")
+    if version is not None:
+        text(version, "model.version")
     complete = d.get("sources_complete")
     ok = complete is None or isinstance(complete, bool)
     check(ok, "sources_complete must be true, false or null")
@@ -90,8 +89,9 @@ def analyze(d):
         archive = fold(row["archive"], f"{where}: archive")
         cutoffs.setdefault(archive, []).append(day(row["cutoff"], f"{where}: cutoff"))
     evaluation = rows(d, "evaluation")
-    items, named = [], [{} for _ in CAUSES]
-    tally = [0] * len(CAUSES)  # The number of items each cause accounts for.
+    items = []
+    # For each cause, its archives as first written and the number of its items.
+    named, tally = {why: {} for why in CAUSES}, dict.fromkeys(CAUSES, 0)
     for number, row in enumerate(evaluation, 1):
         where = f"evaluation {number}"
         archive = fold(row["archive"], f"{where}: archive")
@@ -99,20 +99,21 @@ def analyze(d):
         if type(catalog_id) is not int:
             text(catalog_id, f"{where}: catalog_id")
         uploaded = day(row["uploaded"], f"{where}: uploaded")
-        found, cause = classify(uploaded, cutoffs.get(archive), complete)
-        if cause is not None:
-            tally[cause] += 1
-            named[cause].setdefault(archive, show(row["archive"]))  # As first written.
+        found, why = classify(uploaded, cutoffs.get(archive), complete)
+        if why is not None:
+            tally[why] += 1
+            named[why].setdefault(archive, show(row["archive"]))
         given = {key: row[key] for key in ("archive", "catalog_id", "uploaded")}
         items.append({**given, "class": found})
     reasons = []
-    for (found, why), count, spelled in zip(CAUSES, tally, named):
-        if count:
-            share = f"{count} of {len(evaluation)} items"
-            reasons.append(f"{found}, {share}: {why}: {', '.join(spelled.values())}")
+    for why, found in CAUSES.items():
+        if tally[why]:
+            share = f"{tally[why]} of {len(evaluation)} items"
+            archives = ", ".join(named[why].values())
+            reasons.append(f"{found}, {share}: {why}: {archives}")
     counts = {key: sum(item["class"] == key for item in items) for key in CLASSES}
     return {
-        "outcome": "finding" if tally[0] else "undetermined" if reasons else "pass",
+        "outcome": "finding" if counts[SEEN] else "undetermined" if reasons else "pass",
         "reasons": reasons,
         "model": {"name": name, "version": version},
         "counts": counts,
@@ -126,5 +127,13 @@ if __name__ == "__main__":
     try:
         payload = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
         print(json.dumps(analyze(payload), indent=2, allow_nan=False))
-    except (OSError, ValueError, TypeError, LookupError, AttributeError) as error:
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        AttributeError,
+        ArithmeticError,
+        IndexError,
+    ) as error:
         sys.exit(f"Input error: {error}")

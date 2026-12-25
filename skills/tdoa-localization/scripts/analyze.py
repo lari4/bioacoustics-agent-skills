@@ -13,10 +13,20 @@ from pathlib import Path
 PIVOT_TOLERANCE = Fraction(1, 10**12)
 ILL = "the linear system is ill-conditioned"
 SETTINGS = ("sound_speed_m_s", "sound_speed_uncertainty_m_s", "timing_uncertainty_s")
-LIMITS = (  # Each limit, then the key, name and unit of the output it judges.
-    ("max_residual_s", "worst_residual_s", "worst residual", "s"),
-    ("max_position_shift_m", "largest_position_shift_m", "largest position shift", "m"),
+# Each limit, then the key, name and unit of the output it judges, and the
+# decimals of both in a reason: nine for seconds, so that a residual of less
+# than a microsecond is still told apart from its limit.
+LIMITS = (
+    ("max_residual_s", "worst_residual_s", "worst residual", "s", 9),
+    (
+        "max_position_shift_m",
+        "largest_position_shift_m",
+        "largest position shift",
+        "m",
+        6,
+    ),
 )
+TOO_LARGE = "the numbers are too large to report"
 
 
 def check(ok, message):
@@ -26,7 +36,8 @@ def check(ok, message):
 
 def exact(x, name):
     """Return a JSON number as a fraction; a boolean is not a number."""
-    ok = type(x) in (float, int) and -math.inf < x < math.inf
+    # The largest float is the bound, so an integer beyond a float fails too.
+    ok = type(x) in (float, int) and abs(x) <= sys.float_info.max
     check(ok, f"{name} must be a finite number")
     return Fraction(x)
 
@@ -89,17 +100,16 @@ def locate(d):
             largest = float(distance(p, q) / slow + 2 * time_error)
             impossible.append([a, b])
             reasons.append(
-                f"arrivals at {a} and {b} differ by {float(abs(t - u)):.6f} s, "
-                f"above the largest possible {largest:.6f} s"
+                f"arrivals at {a} and {b} differ by {float(abs(t - u)):.9f} s, "
+                f"above the largest possible {largest:.9f} s"
             )
 
     out = dict.fromkeys(["position_m", "residuals_s", *(n for _, n, *_ in LIMITS)])
-    solved = None if impossible or count < size + 2 else solve(points, times, speed)
     if count < size + 2:
         reasons.append(f"too few sensors: {count} given, {size + 2} needed in {size}-D")
     elif impossible:
         reasons.append("no position is solved while an arrival-time pair is impossible")
-    elif solved is None:
+    elif (solved := solve(points, times, speed)) is None:
         reasons.append(f"{ILL}: the position is not fixed")
     else:
         out["position_m"] = [float(v) for v in solved]
@@ -121,13 +131,13 @@ def locate(d):
         else:
             out["largest_position_shift_m"] = max(distance(solved, t) for t in trials)
     finding = bool(impossible)
-    for key, name, label, unit in LIMITS:
+    for key, name, label, unit, places in LIMITS:
         if limits[key] is None:
             reasons.append(f"{key} is not declared, so the {label} was not judged")
         elif out[name] is not None and out[name] > limits[key]:
             finding = True
-            text = f"{label} {out[name]:.6f} {unit} exceeds {key} {limits[key]:.6f}"
-            reasons.append(text)
+            value, limit = (f"{x:.{places}f}" for x in (out[name], limits[key]))
+            reasons.append(f"{label} {value} {unit} exceeds {key} {limit}")
     outcome = "finding" if finding else "undetermined" if reasons else "pass"
     head = dict(outcome=outcome, reasons=reasons, reference_sensor=names[0])
     return dict(head, impossible_pairs=impossible, **out)
@@ -135,9 +145,14 @@ def locate(d):
 
 def analyze(d):
     try:
-        return locate(d)
+        out = locate(d)
+        # A residual is a time less a distance over the sound speed, which a
+        # sound speed close to zero turns into infinity without an error.
+        finite = all(map(math.isfinite, (out["residuals_s"] or {}).values()))
     except OverflowError:  # A number too large for a float.
-        raise ValueError("the numbers are too large to report") from None
+        finite = False
+    check(finite, TOO_LARGE)
+    return out
 
 
 if __name__ == "__main__":
@@ -146,5 +161,13 @@ if __name__ == "__main__":
     try:
         payload = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
         print(json.dumps(analyze(payload), indent=2, allow_nan=False))
-    except (OSError, ValueError, TypeError, LookupError, AttributeError) as error:
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        AttributeError,
+        ArithmeticError,
+        IndexError,
+    ) as error:
         sys.exit(f"Input error: {error}")

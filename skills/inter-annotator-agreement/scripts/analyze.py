@@ -1,7 +1,6 @@
 """Measure how well annotators agree on the labels of the same items."""
 
 import json
-import math
 import sys
 from collections import Counter
 from fractions import Fraction
@@ -33,10 +32,9 @@ def read_items(labels):
 
 def read_minimum(minimum):
     if minimum is not None:
-        check(
-            type(minimum) in (float, int) and math.isfinite(minimum),
-            "minimum_alpha must be a number",
-        )
+        check(type(minimum) in (float, int), "minimum_alpha must be a number")
+        # The range also fails a value that is not a number or not finite, and
+        # a whole number of any size.
         check(0 < minimum <= 1, "minimum_alpha must be above 0 and at most 1")
     return minimum
 
@@ -125,5 +123,13 @@ if __name__ == "__main__":
     try:
         payload = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
         print(json.dumps(analyze(payload), indent=2, allow_nan=False))
-    except (OSError, ValueError, TypeError, LookupError, AttributeError) as error:
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        AttributeError,
+        ArithmeticError,
+        IndexError,
+    ) as error:
         sys.exit(f"Input error: {error}")

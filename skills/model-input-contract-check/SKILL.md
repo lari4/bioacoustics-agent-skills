@@ -53,8 +53,9 @@ entry has `name` and `version` as non-empty text, `contract` with the five
 contract fields and `licenses` with `code`, `weights` and `training_data`.
 Each of these eight is an object with `value`, `source` and `checked`, and may
 have a `note`. A contract value is a number or text of the kind described
-above, or `not stated`, or `variable` for a model that fixes no value. The
-shipped registry uses `variable` only for the window of a model that takes
+above, or `not stated`, or `variable` for a model that fixes no value. These
+two words are recognized in any letter case and with any amount of spacing.
+The shipped registry uses `variable` only for the window of a model that takes
 input of any length. A licence value is any non-empty text.
 
 These are malformed: a `model` or `declared` that is not an object; a `model`
@@ -62,10 +63,10 @@ without `name`; a blank name or version, or one that is not text; a declared
 value of the wrong type, such as a sample rate given as text or as `true`, or
 `channels` given as `1.0`; a value that is 0, negative or not finite; a
 registry that is not an object, has no list `models`, or holds an entry
-without `name` and `version`, or the same name and version twice; a looked-up
-entry that lacks `contract`, `licenses`, one of the eight fields or one of
-their three keys, or whose value has the wrong type. Only the entry that is
-looked up is checked beyond its name and version.
+without `name` and `version`, or the same name and version twice, whichever
+model is looked up; a looked-up entry that lacks `contract`, `licenses`, one
+of the eight fields or one of their three keys, or whose value has the wrong
+type. Only the entry that is looked up is checked beyond its name and version.
 
 Follow `examples/input.json`.
 

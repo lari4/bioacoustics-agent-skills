@@ -12,9 +12,11 @@ chorus need different observation models even when the code accepts the same dat
 ## Try a whale example
 
 A pair of hydrophones picks up the same clicks. After
-[synchronizing](skills/recorder-clock-alignment/SKILL.md), deduplicating and
-[assigning callers](skills/tdoa-localization/SKILL.md), how long are the gaps
-between consecutive animals?
+[synchronizing](skills/recorder-clock-alignment/SKILL.md) the two clocks,
+deduplicating and assigning callers, how long are the gaps between consecutive
+animals? A larger array can also
+[locate the source](skills/tdoa-localization/SKILL.md) of a click, which gives
+a position and not yet a caller.
 You need Python 3.11+ and no other packages.
 
 ```sh
@@ -161,6 +163,9 @@ The suite checks that:
   tested on invalid values and edge cases;
 - the tables above and `skills/catalog.json` match the skill files;
 - every description says when to use the skill and names an existing alternative;
+- every data-readiness skill is linked under "Before you analyse" and named by
+  another skill;
+- every command in the [cross-taxon examples](docs/field-guide.md) runs;
 - helper scripts import only an approved list of offline standard-library modules;
 - the Python version stated here and in the skills is the lowest one tested in CI.
 

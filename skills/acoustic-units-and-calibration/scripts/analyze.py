@@ -27,10 +27,8 @@ def check(ok, message):
 
 def number(x, name, rule=None):
     """Return a JSON number as a float; a boolean is not a number."""
-    try:
-        ok = type(x) in (float, int) and math.isfinite(x)
-    except OverflowError:  # An integer beyond the range of a float.
-        ok = False
+    # The largest float is the bound, so an integer beyond a float fails too.
+    ok = type(x) in (float, int) and abs(x) <= sys.float_info.max
     check(ok, f"{name} must be a finite number")
     check(rule != "positive" or x > 0, f"{name} must be above zero")
     check(rule != "not negative" or x >= 0, f"{name} must not be negative")
@@ -42,7 +40,11 @@ def optional(d, key, rule=None):
 
 
 def read_sensitivity(s):
-    """Return the sensitivity in dB re 1 V/µPa, and a text if its sign is wrong."""
+    """Return the sensitivity in dB re 1 V/µPa, and a text if its sign is wrong.
+
+    The sign is that of a value in decibels. A value in mV/Pa has none and is
+    not screened, whatever its size.
+    """
     ok = isinstance(s, dict) and "value" in s and isinstance(s.get("unit"), str)
     check(ok, "sensitivity must be an object with a value and a unit")
     unit = s["unit"].replace("\u03bc", "\u00b5")  # Greek mu to the micro sign.
@@ -143,7 +145,15 @@ if __name__ == "__main__":
     try:
         payload = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
         result = analyze(payload)
-    except (OSError, ValueError, TypeError, LookupError, ArithmeticError) as error:
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        AttributeError,
+        ArithmeticError,
+        IndexError,
+    ) as error:
         sys.exit(f"Input error: {error}")
     sys.stdout.reconfigure(encoding="utf-8")  # The references hold µ and ².
     print(json.dumps(result, indent=2, ensure_ascii=False, allow_nan=False))

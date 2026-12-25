@@ -43,13 +43,23 @@ def example_input(name):
     return json.loads(read_utf8(SKILLS / name / "examples/input.json"))
 
 
-def guide_commands():
+def guide_section(title):
+    """Return the one section of docs/field-guide.md whose heading starts with title."""
+    guide = read_utf8(ROOT / "docs/field-guide.md")
+    sections = re.split(r"^## ", guide, flags=re.MULTILINE)[1:]
+    (section,) = [part for part in sections if part.startswith(title)]
+    return section
+
+
+def guide_commands(text=None):
     """Return the commands of docs/field-guide.md, one list per code block.
 
     A command is the skill it runs and the input file, as the guide writes them.
-    Any other line in a code block raises ValueError.
+    Any other line in a code block raises ValueError: a line that is not read
+    here would not be run by the tests either. docs/skill-contract.md states the
+    rule. Given a text, such as one section of the guide, its blocks are read.
     """
-    guide = read_utf8(ROOT / "docs/field-guide.md")
+    guide = read_utf8(ROOT / "docs/field-guide.md") if text is None else text
     command = re.compile(r"python3 skills/([a-z0-9-]+)/scripts/analyze\.py (\S+)")
     blocks = []
     for block in re.findall(r"^```sh\n(.*?)^```$", guide, re.DOTALL | re.MULTILINE):
@@ -203,19 +213,37 @@ class SkillTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIsInstance(json.loads(result.stdout), dict)
 
-    def test_field_guide_chains_input_checks_into_an_analysis(self):
-        # One scenario runs at least two data-readiness skills and ends with a
-        # skill of another category.
-        category = {skill["name"]: skill["category"] for skill in build_catalog(ROOT)}
-        chains = []
-        for block in guide_commands():
-            checks = [category[name] == "data-readiness" for name, _ in block]
-            if sum(checks) >= 2 and not checks[-1]:
-                chains.append([name for name, _ in block])
-        self.assertTrue(chains)
-
     def test_field_guide_array_scenario(self):
-        # The numbers that the array scenario of docs/field-guide.md states.
+        # The scenario runs two data-readiness skills and then an analysis: its
+        # one code block holds these three commands, on the examples that the
+        # numbers below are taken from.
+        section = guide_section("Recorder arrays")
+        self.assertEqual(
+            guide_commands(section),
+            [
+                [
+                    (name, f"skills/{name}/examples/input.json")
+                    for name in ("recorder-clock-alignment", "tdoa-localization")
+                ]
+                + [("turn-taking-analysis", "examples/whales.json")]
+            ],
+        )
+        # The numbers that the scenario states. Each is derived below, and the
+        # text of the guide has to state the same number.
+        stated = " ".join(section.split())
+        for number in (
+            "the second clock is 3 s ahead at the first sync event",
+            "gains 50 parts per million",
+            "reaches 0.25 s after 5000 s",
+            "place the source at (500, 200) m",
+            "move it by about 5 m",
+            "Leave the 3 s of step 1 in the arrival",
+            "gaps of −0.25 s and +0.50 s",
+            "The source is 480 m from the first hydrophone",
+            "the call left 0.3125 s before it arrived there",
+        ):
+            with self.subTest(stated=number):
+                self.assertIn(number, stated)
         clock = run(
             "recorder-clock-alignment", **example_input("recorder-clock-alignment")
         )
@@ -229,6 +257,7 @@ class SkillTests(unittest.TestCase):
         drift_s = clock["drift_ppm"] * 5000 / 1e6
         self.assertEqual(drift_s, 0.25)
         whales = json.loads(read_utf8(ROOT / "examples/whales.json"))
+        # The second gap, +0.50 s, is the value of FIELD_EXAMPLES above.
         self.assertEqual(run("turn-taking-analysis", **whales)["gaps_s"][0], -drift_s)
 
         array = example_input("tdoa-localization")

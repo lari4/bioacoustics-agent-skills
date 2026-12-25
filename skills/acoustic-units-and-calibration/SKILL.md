@@ -122,6 +122,8 @@ out. The outcomes are:
 - `finding`: a sensitivity in decibels is above zero, which is implausible for
   its unit; `clipped_samples` is above zero; or the combined uncertainty
   exceeds `max_uncertainty_db`. With an implausible sign no level is returned.
+  A sensitivity of exactly 0 dB passes the sign check, and a value in `mV/Pa`
+  is not checked for its size at all.
 - `undetermined`: the full-scale voltage, its convention, the gain, the
   sensitivity, the window or the band is not available, and then no level is
   returned; `clipped_samples` is not available; or the uncertainties or their
@@ -188,5 +190,9 @@ level.
 - The sign check does not prove a positive sensitivity wrong. It means more
   than one volt per pascal or per micropascal, which no example in the sources
   shows. Confirm against the certificate.
+- The sign check reads the sign of a decibel value and nothing else, so its
+  result depends on the unit. A value in `mV/Pa` is never flagged: 2000 mV/Pa
+  passes, although the same sensitivity written as 6.02 dB re 1 V/Pa is a
+  finding. And -100 dB re 1 V/µPa passes, although it is 20 dB re 1 V/Pa.
 - Only the zero-to-peak level is computed. A peak-to-peak level needs both the
   highest and the lowest sample, which one peak fraction does not give.

@@ -3,11 +3,14 @@
 import json
 import math
 import sys
+from bisect import bisect_left, bisect_right
 from fractions import Fraction
+from itertools import groupby
 from pathlib import Path
 from statistics import NormalDist
 
-KEYS = "true_positives false_positives false_negatives precision recall f1".split()
+COUNTS = ["true_positives", "false_positives", "false_negatives"]
+KEYS = COUNTS + "precision recall f1".split()
 KEYS += "precision_interval recall_interval average_precision".split()
 UNIT = ("above 0 and at most 1", lambda x: 0 < x <= 1)
 INSIDE = ("above 0 and below 1", lambda x: 0 < x < 1)
@@ -47,26 +50,50 @@ def iou(a, b):
 
 
 def read_match(match):
-    """Return the test that says whether two events match in time."""
+    """Return the test for a match in time, and the onset tolerance if it has one."""
     check(isinstance(match, dict), "match must be an object")
     if match["method"] == "iou":
         least = number(match["threshold"], "match.threshold", *UNIT)
-        return lambda d, r: iou(d, r) >= least
+        return (lambda d, r: iou(d, r) >= least), None
     check(match["method"] == "onset_offset", "match.method must be iou or onset_offset")
     keys = ("onset_tolerance_s", "offset_tolerance_s")
     onset, offset = (number(match[k], f"match.{k}", *NOT_NEGATIVE) for k in keys)
-    return lambda d, r: abs(d[2] - r[2]) <= onset and abs(d[3] - r[3]) <= offset
+
+    def within(d, r):
+        return abs(d[2] - r[2]) <= onset and abs(d[3] - r[3]) <= offset
+
+    return within, onset
 
 
-def match_events(reference, detections, matches):
+def match_events(reference, detections, matches, onset):
     """Return (score, hit) for each detection: a hit took a reference event."""
+    # Only an event of the same recording and label can be taken. Each such
+    # group lists its events as (start, index) in order of start, so that the
+    # few events near a detection are found without trying every pair.
+    groups, longest = {}, {}
+    for j, r in enumerate(reference):
+        groups.setdefault(r[:2], []).append((r[2], j))
+        longest[r[:2]] = max(longest.get(r[:2], 0), r[3] - r[2])
+    for group in groups.values():
+        group.sort()
     taken, hits = set(), [False] * len(detections)
     # Highest score first; sorted() keeps the input order of equal scores.
     for i in sorted(range(len(detections)), key=lambda i: -detections[i][4]):
         d = detections[i]
-        # Only a free event of the same recording and label can be taken.
-        same = [j for j, r in enumerate(reference) if r[:2] == d[:2] and j not in taken]
-        free = [j for j in same if matches(d, reference[j])]
+        group = groups.get(d[:2], [])
+        # How much earlier and later than the detection a matching event can
+        # start: by the onset tolerance, where there is one. Under the IoU rule
+        # the two share time, so each starts before the other ends: no earlier
+        # than the longest event of the group allows, and before the detection
+        # ends.
+        early = late = onset
+        if onset is None:
+            early, late = longest.get(d[:2], 0), d[3] - d[2]
+        first = bisect_left(group, (d[2] - early,))
+        last = bisect_right(group, (d[2] + late, len(reference)))
+        # The free events in reach that match, in input order.
+        free = sorted(j for _, j in group[first:last] if j not in taken)
+        free = [j for j in free if matches(d, reference[j])]
         if free:
             # Of those the one with the largest overlap; of equal ones the first.
             taken.add(max(free, key=lambda j: iou(d, reference[j])))
@@ -82,40 +109,63 @@ def wilson(hits, n, z):
     return [round((centre + sign * half) / scale, 6) + 0.0 for sign in (-1, 1)]
 
 
+def counts(scored, total, threshold):
+    """Return the true positives, false positives and false negatives."""
+    kept = [hit for score, hit in scored if score >= threshold]
+    return sum(kept), len(kept) - sum(kept), total - sum(kept)
+
+
+def average_precision(scored, total):
+    """Return the step sum over the distinct scores, from the highest down."""
+    average, hits, ranked = Fraction(0), 0, 0
+    ordered = sorted(scored, key=lambda pair: -pair[0])
+    for _, step in groupby(ordered, key=lambda pair: pair[0]):
+        gained = [hit for _, hit in step]
+        hits, ranked = hits + sum(gained), ranked + len(gained)
+        # Recall gains the share of the reference events that the step adds,
+        # at the precision of everything ranked so far.
+        average += Fraction(sum(gained), total) * Fraction(hits, ranked)
+    return float(average)
+
+
 def metrics(scored, total, threshold, z):
     """Return the results for (score, hit) pairs and a number of reference events."""
-    kept = [hit for score, hit in scored if score >= threshold]
-    tp, fp, fn = sum(kept), len(kept) - sum(kept), total - sum(kept)
-    precision = tp / (tp + fp) if kept else None
-    average, before = Fraction(0), 0
-    # One step for each distinct score, from the highest down; recall gains
-    # the share of the reference events that the step adds.
-    for step in sorted({score for score, _ in scored} if total else (), reverse=True):
-        top = [hit for score, hit in scored if score >= step]
-        average += Fraction(sum(top) - before, total) * sum(top) / len(top)
-        before = sum(top)
-    recall, average = (tp / total, float(average)) if total else (None, None)
+    tp, fp, fn = counts(scored, total, threshold)
+    precision = tp / (tp + fp) if tp + fp else None
+    recall, average = None, None
+    if total:
+        recall, average = tp / total, average_precision(scored, total)
     f1 = None if None in (precision, recall) else 2 * tp / (2 * tp + fp + fn)
     spans = [wilson(tp, n, z) if n else None for n in (tp + fp, total)]
     return dict(zip(KEYS, (tp, fp, fn, precision, recall, f1, *spans, average)))
+
+
+def by_name(index, reference, detections, scored):
+    """Return (name, [pairs, events]) for each recording (index 0) or label (1).
+
+    The pairs are the (score, hit) of its detections, and events is the number
+    of its reference events. The names are in sorted order.
+    """
+    groups = {}
+    for event in reference:
+        groups.setdefault(event[index], [[], 0])[1] += 1
+    for event, pair in zip(detections, scored):
+        groups.setdefault(event[index], [[], 0])[0].append(pair)
+    return sorted(groups.items())
 
 
 def analyze(d):
     check(isinstance(d, dict), "the input must be a JSON object")
     reference = list(read_events(d["reference"], "reference", False))
     detections = list(read_events(d["detections"], "detections", True))
-    scored = match_events(reference, detections, read_match(d["match"]))
+    scored = match_events(reference, detections, *read_match(d["match"]))
     threshold = number(d["score_threshold"], "score_threshold")
     level = number(d["confidence_level"], "confidence_level", *INSIDE)
     z = NormalDist().inv_cdf((1 + float(level)) / 2)
-
-    def group(index, name):
-        """Return the results for one recording (index 0) or one label (index 1)."""
-        own = [s for s, event in zip(scored, detections) if event[index] == name]
-        return metrics(own, sum(e[index] == name for e in reference), threshold, z)
-
-    names = [sorted({e[index] for e in reference + detections}) for index in (0, 1)]
-    labels = {name: group(1, name) for name in names[1]}
+    labels = {
+        name: metrics(own, total, threshold, z)
+        for name, (own, total) in by_name(1, reference, detections, scored)
+    }
     findings, unknown = [], []
     for metric in ("precision", "recall"):
         key, limit = f"minimum_{metric}", d.get(f"minimum_{metric}")
@@ -136,7 +186,10 @@ def analyze(d):
         "reasons": findings + unknown,
         "labels": labels,
         "pooled": metrics(scored, len(reference), threshold, z),
-        "recordings": {n: dict(list(group(0, n).items())[:3]) for n in names[0]},
+        "recordings": {
+            name: dict(zip(COUNTS, counts(own, total, threshold)))
+            for name, (own, total) in by_name(0, reference, detections, scored)
+        },
     }
 
 
@@ -146,5 +199,13 @@ if __name__ == "__main__":
     try:
         payload = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
         print(json.dumps(analyze(payload), indent=2, allow_nan=False))
-    except (OSError, ValueError, TypeError, LookupError, AttributeError) as error:
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        AttributeError,
+        ArithmeticError,
+        IndexError,
+    ) as error:
         sys.exit(f"Input error: {error}")

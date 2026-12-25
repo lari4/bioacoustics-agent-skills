@@ -4,6 +4,7 @@ Each skill has its own class below. Every expected number carries a comment that
 names its route: by hand, a published example, or an independent calculation.
 """
 
+import decimal
 import json
 import math
 import random
@@ -15,16 +16,16 @@ import tempfile
 import unittest
 from collections import Counter
 from datetime import date, timedelta
+from decimal import Decimal
 from fractions import Fraction
 from itertools import permutations, product
 from pathlib import Path
-from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILLS = ROOT / "skills"
 sys.path.insert(0, str(ROOT / "tools"))
 
-from catalog import read_utf8  # noqa: E402
+from catalog import build_catalog, read_utf8  # noqa: E402
 from checks import check_outcome  # noqa: E402
 
 # The shared event format, in the order docs/skill-contract.md lists the keys.
@@ -43,12 +44,45 @@ EVENT_KEYS = (
 REQUIRED_EVENT_KEYS = ("recording", "start_s", "end_s", "label")
 
 
+def load(name):
+    """Return the analyze function of the helper of a skill."""
+    return runpy.run_path(str(SKILLS / name / "scripts/analyze.py"))["analyze"]
+
+
 def run(name, **data):
     """Return what the helper of a skill gives for the keyword arguments as input."""
-    return runpy.run_path(str(SKILLS / name / "scripts/analyze.py"))["analyze"](data)
+    return load(name)(data)
+
+
+def command(name, *arguments):
+    """Run the helper of a skill as a command, from the skill directory."""
+    return subprocess.run(
+        [sys.executable, "-I", "scripts/analyze.py", *arguments],
+        cwd=SKILLS / name,
+        capture_output=True,
+        encoding="utf-8",
+    )
 
 
 class InputCheckTests(unittest.TestCase):
+    NAME = None  # The skill a class tests.
+
+    def assert_command_rejects(self, data, *texts):
+        """Check that the command of the skill reports an input as unusable.
+
+        It exits non-zero and prints no result. Its message starts with
+        "Input error: " and holds each of the texts given.
+        """
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / "input.json"
+            file.write_text(json.dumps(data), encoding="utf-8")
+            result = command(self.NAME, str(file))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
+        self.assertTrue(result.stderr.startswith("Input error: "), result.stderr)
+        for text in texts:
+            self.assertIn(text, result.stderr)
+
     def assert_outcome(self, output, outcome, *reasons):
         """Check the form of the output, its outcome and its reasons.
 
@@ -64,24 +98,7 @@ class InputCheckTests(unittest.TestCase):
 
 
 class ScaffoldTests(InputCheckTests):
-    """The loader and the outcome assertion do what the skill tests rely on."""
-
-    def test_loader_passes_the_input_to_analyze(self):
-        with tempfile.TemporaryDirectory() as folder:
-            script = Path(folder) / "demo/scripts/analyze.py"
-            script.parent.mkdir(parents=True)
-            script.write_text(
-                "def analyze(d):\n"
-                "    return {'keys': sorted(d), 'limit': d['limit']}\n",
-                encoding="utf-8",
-            )
-            with mock.patch(f"{__name__}.SKILLS", Path(folder)):
-                self.assertEqual(
-                    run("demo", pairs=[], limit=None),
-                    {"keys": ["limit", "pairs"], "limit": None},
-                )
-                with self.assertRaises(KeyError):
-                    run("demo")
+    """The outcome assertion does what the skill tests rely on."""
 
     def test_outcome_assertion_accepts(self):
         self.assert_outcome({"outcome": "pass", "reasons": []}, "pass")
@@ -107,6 +124,54 @@ class ScaffoldTests(InputCheckTests):
             with self.subTest(label):
                 with self.assertRaises(AssertionError):
                     self.assert_outcome(output, outcome, *reasons)
+
+
+class EveryInputCheckTests(unittest.TestCase):
+    """What holds for the helper of every skill in the data-readiness category."""
+
+    NAMES = sorted(
+        skill["name"]
+        for skill in build_catalog(ROOT)
+        if skill["category"] == "data-readiness"
+    )
+
+    def test_there_are_input_checks(self):
+        # The loops below must not pass because they ran over nothing.
+        self.assertGreaterEqual(len(self.NAMES), 10)
+
+    def test_input_that_is_not_an_object(self):
+        for name in self.NAMES:
+            analyze = load(name)
+            for value in ([], None, "text", 1, 1.5, True):
+                with self.subTest(skill=name, value=value):
+                    with self.assertRaises(ValueError):
+                        analyze(value)
+
+    def test_command_without_a_readable_input(self):
+        # The branches of the command block that analyze() is not part of: the
+        # number of arguments, a file that cannot be read and a file that is
+        # not JSON. None may print a result or end in a traceback.
+        with tempfile.TemporaryDirectory() as folder:
+            broken = Path(folder) / "broken.json"
+            broken.write_text("{", encoding="utf-8")
+            not_text = Path(folder) / "not-text.json"
+            not_text.write_bytes(b"\xff\xfe\xff")
+            missing = str(Path(folder) / "missing.json")
+            cases = [
+                ("no argument", [], "Usage: "),
+                ("two arguments", [str(broken), str(broken)], "Usage: "),
+                ("a missing file", [missing], "Input error: "),
+                ("a file that is not JSON", [str(broken)], "Input error: "),
+                ("a file that is not UTF-8", [str(not_text)], "Input error: "),
+            ]
+            for name in self.NAMES:
+                for label, arguments, start in cases:
+                    with self.subTest(skill=name, case=label):
+                        result = command(name, *arguments)
+                        self.assertNotEqual(result.returncode, 0)
+                        self.assertEqual(result.stdout, "")
+                        self.assertTrue(result.stderr.startswith(start), result.stderr)
+                        self.assertNotIn("Traceback", result.stderr)
 
 
 class EventFormatTests(unittest.TestCase):
@@ -229,7 +294,7 @@ class RecorderClockAlignmentTests(InputCheckTests):
         self.assert_outcome(
             output,
             "finding",
-            "worst residual 0.400000 s exceeds max_residual_s 0.250000",
+            "worst residual 0.400000000 s exceeds max_residual_s 0.250000000",
         )
         self.assertEqual(len(output["reasons"]), 1)
         # By hand, from the derivation in displaced(): the fitted difference at
@@ -272,7 +337,38 @@ class RecorderClockAlignmentTests(InputCheckTests):
         self.assert_outcome(
             output,
             "finding",
-            "worst residual 1.000000 s exceeds max_residual_s 0.750000",
+            "worst residual 1.000000000 s exceeds max_residual_s 0.750000000",
+        )
+
+    def test_residuals_below_a_microsecond_are_told_apart_in_the_reason(self):
+        # By hand, as in the test above: with three evenly spaced pairs and the
+        # last one moved by d, the residuals are d / 6, -d / 3 and d / 6. Here
+        # d is 0.75 microseconds, so the worst residual is 0.25 microseconds,
+        # above the limit of 0.1 microseconds. The reason gives both to nine
+        # decimals, where six would print each as 0.000000.
+        pairs = [[0, 0], [10, 10], [20, 20.00000075]]
+        output = run(self.NAME, pairs=pairs, max_residual_s=1e-7)
+        self.assert_outcome(
+            output,
+            "finding",
+            "worst residual 0.000000250 s exceeds max_residual_s 0.000000100",
+        )
+        self.assertAlmostEqual(output["worst_residual_s"], 2.5e-7, places=12)
+
+    def test_a_limit_of_zero_passes_pairs_that_fit_exactly(self):
+        # By construction: the three pairs lie on the line of the worked
+        # example, so every residual is exactly 0, which does not exceed a
+        # limit of 0. Zero is a limit; only a negative one is malformed.
+        pairs = [[20000 * k, 20000 * k + 3 + k] for k in range(3)]
+        output = run(self.NAME, pairs=pairs, max_residual_s=0)
+        self.assert_outcome(output, "pass")
+        self.assertEqual(output["worst_residual_s"], 0.0)
+        # By hand, from displaced(): a worst residual of 0.4 s exceeds 0.
+        output = run(self.NAME, pairs=self.displaced(), max_residual_s=0)
+        self.assert_outcome(
+            output,
+            "finding",
+            "worst residual 0.400000000 s exceeds max_residual_s 0.000000000",
         )
 
     def test_agrees_with_exact_least_squares(self):
@@ -384,18 +480,25 @@ class RecorderClockAlignmentTests(InputCheckTests):
             ("a boolean time", [good, [True, 20004], [40000, 40005]]),
             ("a time that is not finite", [good, [20000, float("nan")]]),
             ("an infinite time", [good, [float("inf"), 20004]]),
-            ("a pair of one", [good, [20000]]),
-            ("a pair of three", [good, [20000, 20004, 1]]),
-            ("an empty pair", [good, []]),
-            ("a pair that is a string", [good, "ab"]),
-            ("a pair that is an object", [good, {"a": 1, "b": 2}]),
-            ("a pair that is a number", [good, 20000]),
             ("an integer beyond a float", [good, [10**400, 20004]]),
             ("times too large to report", [[0, 0], [1e308, 1e308], [-1e308, 1e308]]),
         ]:
             with self.subTest(label):
                 with self.assertRaises(ValueError):
                     run(self.NAME, pairs=pairs, max_residual_s=0.005)
+        # The message names the pair, so the error is the helper's own check
+        # and not one that Python raises when it unpacks the pair.
+        for label, pair in [
+            ("a pair of one", [20000]),
+            ("a pair of three", [20000, 20004, 1]),
+            ("an empty pair", []),
+            ("a pair that is a string", "ab"),
+            ("a pair that is an object", {"a": 1, "b": 2}),
+            ("a pair that is a number", 20000),
+        ]:
+            with self.subTest(label):
+                with self.assertRaisesRegex(ValueError, "^pair 2 must be"):
+                    run(self.NAME, pairs=[good, pair], max_residual_s=0.005)
         with self.assertRaises(KeyError):
             run(self.NAME, max_residual_s=0.005)
 
@@ -405,25 +508,16 @@ class RecorderClockAlignmentTests(InputCheckTests):
             ("text", "0.005"),
             ("a boolean", True),
             ("not finite", float("nan")),
+            ("infinite", float("inf")),
+            ("an integer beyond a float", 10**400),
             ("a list", [0.005]),
         ]:
             with self.subTest(label):
-                with self.assertRaises(ValueError):
+                with self.assertRaisesRegex(ValueError, "^max_residual_s must"):
                     run(self.NAME, pairs=self.displaced(), max_residual_s=limit)
 
     def test_command_reports_malformed_input(self):
-        with tempfile.TemporaryDirectory() as folder:
-            file = Path(folder) / "input.json"
-            file.write_text('{"pairs": []}', encoding="utf-8")
-            result = subprocess.run(
-                [sys.executable, "-I", "scripts/analyze.py", str(file)],
-                cwd=SKILLS / self.NAME,
-                capture_output=True,
-                text=True,
-            )
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(result.stdout, "")
-        self.assertTrue(result.stderr.startswith("Input error: "), result.stderr)
+        self.assert_command_rejects({"pairs": []})
 
 
 def determinant(matrix):
@@ -780,8 +874,8 @@ class TdoaLocalizationTests(InputCheckTests):
         self.assert_outcome(
             output,
             "finding",
-            f"arrivals at h1 and h2 differ by 0.900000 s, "
-            f"above the largest possible {largest:.6f} s",
+            f"arrivals at h1 and h2 differ by 0.900000000 s, "
+            f"above the largest possible {largest:.9f} s",
             "no position is solved",
         )
         self.assertEqual(f"{largest:.6f}", "0.712809")
@@ -818,12 +912,26 @@ class TdoaLocalizationTests(InputCheckTests):
         self.assertEqual(check_outcome(output), [])
         self.assertEqual(output["impossible_pairs"], [])
         self.assertIsNotNone(output["position_m"])
-        # Without any slack the limit is 1086.116 / 1536 = 0.707107 s.
+        # Without any slack the limit is 768 * sqrt(2) / 1536 = sqrt(2) / 2,
+        # which is 0.707106781 s to nine decimals.
         data = self.moved(
             "h2", 0.4, timing_uncertainty_s=0, sound_speed_uncertainty_m_s=0
         )
         output = run(self.NAME, **data)
-        self.assert_outcome(output, "finding", "above the largest possible 0.707107 s")
+        self.assert_outcome(
+            output, "finding", "above the largest possible 0.707106781 s"
+        )
+
+    def test_slack_larger_than_the_difference_flags_nothing(self):
+        # By construction: the arrivals of the worked example differ by at most
+        # 13.5625 - 12.3125 = 1.25 s, and two timing errors of 2 s allow 4 s
+        # before any travel time. No pair is impossible, however short the
+        # distance, and the position is still the source at (500, 200) m.
+        output = run(self.NAME, **self.case(timing_uncertainty_s=2))
+        self.assertEqual(check_outcome(output), [])
+        self.assertEqual(output["impossible_pairs"], [])
+        self.assertEqual(output["position_m"], [500.0, 200.0])
+        self.assertFalse(any("differ by" in reason for reason in output["reasons"]))
 
     def in_line(self, **changes):
         """Return a source at (3072, 0) m, in line with the sensors a and b.
@@ -869,11 +977,14 @@ class TdoaLocalizationTests(InputCheckTests):
         data = self.in_line()
         data["arrivals_s"]["a"] += 1 / 1024
         output = run(self.NAME, **data)
+        # By hand: 1 + 1/1024 = 1.0009765625 s. The reason gives nine decimals,
+        # and the first eight are compared, which do not depend on how the
+        # last one is rounded.
         self.assert_outcome(
             output,
             "finding",
-            "arrivals at a and b differ by 1.000977 s, "
-            "above the largest possible 1.000000 s",
+            "arrivals at a and b differ by 1.00097656",
+            "above the largest possible 1.000000000 s",
         )
         self.assertEqual(output["impossible_pairs"], [["a", "b"]])
         # Every pair is checked, not only the pairs with the reference sensor.
@@ -881,6 +992,28 @@ class TdoaLocalizationTests(InputCheckTests):
         output = run(self.NAME, **data)
         self.assert_outcome(output, "finding", "arrivals at a and b differ")
         self.assertEqual(output["reference_sensor"], "c")
+        self.assertEqual(output["impossible_pairs"], [["a", "b"]])
+
+    def test_timing_slack_is_twice_the_uncertainty_of_one_arrival(self):
+        # By construction, from in_line(): sound needs exactly 1 s from b to a.
+        # With a timing uncertainty of 0.25 s for each arrival the two arrivals
+        # may differ by 1 + 2 * 0.25 = 1.5 s. The arrival at a moved 0.5 s later
+        # differs from that at b by exactly 1.5 s, which is not above the
+        # largest possible. One 1024th of a second more is above it. All the
+        # numbers are exact in a float.
+        # The other pairs with a stay possible: a is 3728.0 m from c and
+        # 3734.1 m from d, which sound covers in 2.43 s, and its arrival trails
+        # theirs by at most 2.501 - 0.625 = 1.876 s.
+        data = self.in_line(timing_uncertainty_s=0.25, max_position_shift_m=None)
+        data["arrivals_s"]["a"] += 0.5
+        output = run(self.NAME, **data)
+        self.assertEqual(output["impossible_pairs"], [])
+        self.assertIsNotNone(output["position_m"])
+        data["arrivals_s"]["a"] += 1 / 1024
+        output = run(self.NAME, **data)
+        self.assert_outcome(
+            output, "finding", "above the largest possible 1.500000000 s"
+        )
         self.assertEqual(output["impossible_pairs"], [["a", "b"]])
 
     def test_finding_above_the_residual_limit(self):
@@ -897,7 +1030,7 @@ class TdoaLocalizationTests(InputCheckTests):
         self.assert_outcome(
             output,
             "finding",
-            f"worst residual {worst:.6f} s exceeds max_residual_s 0.010000",
+            f"worst residual {worst:.9f} s exceeds max_residual_s 0.010000000",
         )
         self.assertEqual(len(output["reasons"]), 1)
         self.assertEqual(output["impossible_pairs"], [])
@@ -910,6 +1043,66 @@ class TdoaLocalizationTests(InputCheckTests):
         # The same arrivals pass a limit above the worst residual.
         output = run(self.NAME, **dict(data, max_residual_s=0.05))
         self.assert_outcome(output, "pass")
+
+    def test_worst_residual_is_the_largest_in_size_when_all_are_negative(self):
+        # Independent calculation, as in the test above, with the arrival at h3
+        # moved 0.05 s earlier instead of later. No pair is impossible: h3 then
+        # trails h1 by 0.7 s over 1886.1 m. Every residual is then below zero,
+        # so the worst one is the most negative, taken without its sign.
+        data = self.moved("h3", -0.05, max_residual_s=0.01, max_position_shift_m=1000)
+        position = [float(v) for v in self.solved(data)]
+        residuals = self.residuals(data, position)
+        self.assertTrue(all(r < -0.001 for r in residuals.values()), residuals)
+        worst = -min(residuals.values())
+        self.assertGreater(worst, 0.04)
+        output = run(self.NAME, **data)
+        self.assert_outcome(
+            output,
+            "finding",
+            f"worst residual {worst:.9f} s exceeds max_residual_s 0.010000000",
+        )
+        self.assertEqual(len(output["reasons"]), 1)
+        self.assertEqual(output["impossible_pairs"], [])
+        for name, wanted in residuals.items():
+            self.assertAlmostEqual(output["residuals_s"][name], wanted, places=12)
+        self.assertAlmostEqual(output["worst_residual_s"], worst, places=12)
+
+    def test_raised_sound_speed_moves_the_position_farther_than_lowered(self):
+        # By hand: with the unknown R replaced by speed * R, the left side of
+        # every equation is free of the sound speed and the right side is
+        # |p|^2 / 2 - speed^2 * dt^2 / 2. The solved position is therefore
+        # s0 - speed^2 * v for two fixed vectors s0 and v. Raising the speed c
+        # by e moves it by |v| * (2 c e + e^2), and lowering it moves it by
+        # |v| * (2 c e - e^2), so the two shifts are in the ratio
+        # (2 c + e) / (2 c - e) and the raised speed always gives the larger.
+        # No layout can make the lowered speed decide the result, which is why
+        # no test has one. Checked here by the independent exact calculation.
+        for label, data in [
+            ("the worked example", self.case(timing_uncertainty_s=0)),
+            ("a wide uncertainty", self.case(sound_speed_uncertainty_m_s=384)),
+            ("inconsistent arrivals", self.moved("h3", 0.05)),
+            ("three dimensions", self.case(self.SPACE, (100, -200, 300))),
+        ]:
+            with self.subTest(label):
+                data["timing_uncertainty_s"] = 0
+                speed = Fraction(data["sound_speed_m_s"])
+                error = Fraction(data["sound_speed_uncertainty_m_s"])
+                base = self.solved(data)
+                up, down = (
+                    sum(
+                        (a - b) ** 2
+                        for a, b in zip(base, self.solved(data, speed=speed + sign))
+                    )
+                    for sign in (error, -error)
+                )
+                # The squares of the two shifts, compared exactly in fractions.
+                ratio = (2 * speed + error) / (2 * speed - error)
+                self.assertGreater(down, 0)
+                self.assertEqual(up, down * ratio**2)
+                output = run(self.NAME, **data)
+                self.assertAlmostEqual(
+                    output["largest_position_shift_m"], math.sqrt(up), places=9
+                )
 
     def test_finding_above_the_shift_limit(self):
         # Independent calculation: shift() gives 4.993683 m for the worked
@@ -1083,8 +1276,8 @@ class TdoaLocalizationTests(InputCheckTests):
         self.assert_outcome(
             output,
             "finding",
-            "arrivals at a and b differ by 2.000000 s, "
-            "above the largest possible 1.000000 s",
+            "arrivals at a and b differ by 2.000000000 s, "
+            "above the largest possible 1.000000000 s",
             "too few sensors: 2 given, 4 needed in 2-D",
         )
         self.assertEqual(len(output["reasons"]), 2)
@@ -1109,7 +1302,7 @@ class TdoaLocalizationTests(InputCheckTests):
         self.assert_outcome(
             output,
             "finding",
-            "exceeds max_residual_s 0.010000",
+            "exceeds max_residual_s 0.010000000",
             "max_position_shift_m is not declared",
         )
         self.assertEqual(len(output["reasons"]), 2)
@@ -1117,6 +1310,7 @@ class TdoaLocalizationTests(InputCheckTests):
     def test_malformed_sensors_and_arrivals(self):
         good = self.case()
         sensors, arrivals = good["sensors"], good["arrivals_s"]
+        places = sensors.items()
         for label, changes in [
             ("mixed 2-D and 3-D", {"sensors": dict(sensors, h4=[1, 2, 3])}),
             ("a coordinate too few", {"sensors": dict(sensors, h4=[1])}),
@@ -1129,6 +1323,9 @@ class TdoaLocalizationTests(InputCheckTests):
             ("a sensor that is an object", {"sensors": dict(sensors, h4={"x": 1})}),
             ("a sensor that is a string", {"sensors": dict(sensors, h4="12")}),
             ("a null sensor", {"sensors": dict(sensors, h4=None)}),
+            ("every sensor in 1-D", {"sensors": {n: p[:1] for n, p in places}}),
+            ("every sensor in 4-D", {"sensors": {n: p + p for n, p in places}}),
+            ("no coordinates at all", {"sensors": dict.fromkeys(sensors, [])}),
             ("no sensor", {"sensors": {}, "arrivals_s": {}}),
             ("sensors as a list", {"sensors": list(sensors.values())}),
             ("null sensors", {"sensors": None}),
@@ -1169,10 +1366,26 @@ class TdoaLocalizationTests(InputCheckTests):
             ("negative shift limit", {"max_position_shift_m": -10}),
             ("shift limit as a list", {"max_position_shift_m": [10]}),
             ("shift limit not finite", {"max_position_shift_m": math.inf}),
+            ("residual limit past a float", {"max_residual_s": 10**400}),
+            ("sound speed past a float", {"sound_speed_m_s": 10**400}),
         ]:
             with self.subTest(label):
                 with self.assertRaises(ValueError):
                     run(self.NAME, **self.case(**changes))
+
+    def test_numbers_too_extreme_to_report(self):
+        # By construction: the numbers are finite, so each passes the check of
+        # its own type and range, but a result is not a finite number. The
+        # smallest float above zero as the sound speed makes a residual, which
+        # is a distance divided by the speed, infinite. Coordinates of 1e200 m
+        # have squares beyond a float.
+        tiny = self.case(sound_speed_m_s=5e-324, sound_speed_uncertainty_m_s=0)
+        far = self.case()
+        far["sensors"] = {n: [v * 1e200 for v in p] for n, p in far["sensors"].items()}
+        for label, data in [("a sound speed near zero", tiny), ("far sensors", far)]:
+            with self.subTest(label):
+                with self.assertRaisesRegex(ValueError, "too large to report"):
+                    run(self.NAME, **data)
 
     def test_missing_required_keys(self):
         for key in (
@@ -1190,18 +1403,7 @@ class TdoaLocalizationTests(InputCheckTests):
 
     def test_command_reports_malformed_input(self):
         data = self.case(sound_speed_m_s=0)
-        with tempfile.TemporaryDirectory() as folder:
-            file = Path(folder) / "input.json"
-            file.write_text(json.dumps(data), encoding="utf-8")
-            result = subprocess.run(
-                [sys.executable, "-I", "scripts/analyze.py", str(file)],
-                cwd=SKILLS / self.NAME,
-                capture_output=True,
-                text=True,
-            )
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(result.stdout, "")
-        self.assertTrue(result.stderr.startswith("Input error: "), result.stderr)
+        self.assert_command_rejects(data)
 
 
 class AcousticUnitsAndCalibrationTests(InputCheckTests):
@@ -1435,6 +1637,47 @@ class AcousticUnitsAndCalibrationTests(InputCheckTests):
                 self.assertEqual(output["spl_rms_reference"], "dB re 1 µPa")
                 # By hand, as in the worked example: sqrt(0.09 + 0.16) = 0.5 dB.
                 self.assertEqual(output["combined_uncertainty_db"], 0.5)
+
+    def test_sign_check_at_and_just_above_zero(self):
+        # By hand: with a sensitivity of 0 dB re 1 V/µPa the levels of the
+        # worked example are -40 - 0 - 20 = -60 and -20 - 0 - 20 = -40 dB, and
+        # the exposure level is -60 + 10 = -50 dB. 0 dB re 1 V/Pa is
+        # -120 dB re 1 V/µPa, which makes every level 120 dB higher.
+        for unit, levels in [
+            ("dB re 1 V/µPa", [-60.0, -40.0, -50.0]),
+            ("dB re 1 V/Pa", [60.0, 80.0, 70.0]),
+        ]:
+            with self.subTest(unit):
+                # Zero is not above zero: no finding, and the levels are given.
+                data = self.case(sensitivity={"value": 0, "unit": unit})
+                output = run(self.NAME, **data)
+                self.assert_outcome(output, "pass")
+                self.assertEqual(self.levels(output), levels)
+                # Half a decibel above zero is a finding, and no level is given.
+                data = self.case(sensitivity={"value": 0.5, "unit": unit})
+                output = run(self.NAME, **data)
+                self.assert_outcome(
+                    output, "finding", f"sensitivity 0.500000 {unit} is positive"
+                )
+                self.assertEqual(self.levels(output), [None, None, None])
+
+    def test_a_value_in_millivolts_per_pascal_is_never_flagged(self):
+        # The sign check reads the sign of a decibel value, and mV/Pa has none.
+        # By hand: 2000 mV/Pa is 2 V/Pa. Independent calculation:
+        # 20 * log10(2) = 6.0206 dB re 1 V/Pa, so every level is that much
+        # below the levels for 0 dB re 1 V/Pa, which are 60, 80 and 70 dB.
+        step = 20 * math.log10(2)
+        self.assertAlmostEqual(step, 6.0206, places=4)
+        data = self.case(sensitivity={"value": 2000, "unit": "mV/Pa"})
+        output = run(self.NAME, **data)
+        self.assert_outcome(output, "pass")
+        for level, at_zero in zip(self.levels(output), (60, 80, 70)):
+            self.assertAlmostEqual(level, at_zero - step, places=6)
+        # The same sensitivity in decibels is above zero, which is a finding.
+        data = self.case(sensitivity={"value": step, "unit": "dB re 1 V/Pa"})
+        output = run(self.NAME, **data)
+        self.assert_outcome(output, "finding", "is positive")
+        self.assertEqual(self.levels(output), [None, None, None])
 
     def test_finding_for_clipped_samples(self):
         output = run(self.NAME, **self.case(clipped_samples=3))
@@ -1721,10 +1964,44 @@ class AcousticUnitsAndCalibrationTests(InputCheckTests):
             ("a boolean limit", {"max_uncertainty_db": True}),
             ("a limit as a list", {"max_uncertainty_db": [1]}),
             ("a limit not finite", {"max_uncertainty_db": math.inf}),
+            ("a limit past a float", {"max_uncertainty_db": 10**400}),
         ]:
             with self.subTest(label):
                 with self.assertRaises(ValueError):
                     run(self.NAME, **self.case(**changes))
+
+    def test_values_that_must_be_above_zero(self):
+        # Each message names the rule, so the error is the helper's own check
+        # and not the one Python raises for the logarithm of such a number.
+        # The gain is left out as well, so that no level is computed at all.
+        in_mv = {"unit": "mV/Pa"}
+        for label, changes, name in [
+            ("a zero RMS", {"rms_fraction_fs": 0}, "rms_fraction_fs"),
+            ("a negative RMS", {"rms_fraction_fs": -0.01}, "rms_fraction_fs"),
+            ("a zero peak", {"peak_fraction_fs": 0}, "peak_fraction_fs"),
+            ("a negative peak", {"peak_fraction_fs": -0.1}, "peak_fraction_fs"),
+            ("a zero voltage", {"adc_full_scale_v": 0}, "adc_full_scale_v"),
+            ("a negative voltage", {"adc_full_scale_v": -2}, "adc_full_scale_v"),
+            ("a zero window", {"averaging_window_s": 0}, "averaging_window_s"),
+            ("a negative window", {"averaging_window_s": -10}, "averaging_window_s"),
+            (
+                "a zero value in mV/Pa",
+                {"sensitivity": dict(in_mv, value=0)},
+                "a sensitivity in mV/Pa",
+            ),
+            (
+                "a negative value in mV/Pa",
+                {"sensitivity": dict(in_mv, value=-10)},
+                "a sensitivity in mV/Pa",
+            ),
+        ]:
+            for gain in (20, None):
+                with self.subTest(label, gain=gain):
+                    data = self.case(gain_db=gain, **changes)
+                    with self.assertRaisesRegex(
+                        ValueError, f"^{re.escape(name)} must be above zero$"
+                    ):
+                        run(self.NAME, **data)
 
     def test_optional_values_are_validated_when_a_constant_is_missing(self):
         # A wrong value is malformed even where no level could be computed.
@@ -1747,40 +2024,15 @@ class AcousticUnitsAndCalibrationTests(InputCheckTests):
         with self.assertRaises(KeyError):
             run(self.NAME)
 
-    def test_input_that_is_not_an_object(self):
-        analyze = runpy.run_path(str(SKILLS / self.NAME / "scripts/analyze.py"))[
-            "analyze"
-        ]
-        for value in ([], None, "water", 1):
-            with self.subTest(value=value):
-                with self.assertRaises(ValueError):
-                    analyze(value)
-
     def test_command_prints_the_references(self):
-        result = subprocess.run(
-            [sys.executable, "-I", "scripts/analyze.py", "examples/input.json"],
-            cwd=SKILLS / self.NAME,
-            capture_output=True,
-            encoding="utf-8",
-        )
+        result = command(self.NAME, "examples/input.json")
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('"spl_rms_reference": "dB re 1 µPa"', result.stdout)
         self.assertIn('"sel_reference": "dB re 1 µPa² s"', result.stdout)
 
     def test_command_reports_malformed_input(self):
         data = self.case(medium="seawater")
-        with tempfile.TemporaryDirectory() as folder:
-            file = Path(folder) / "input.json"
-            file.write_text(json.dumps(data), encoding="utf-8")
-            result = subprocess.run(
-                [sys.executable, "-I", "scripts/analyze.py", str(file)],
-                cwd=SKILLS / self.NAME,
-                capture_output=True,
-                text=True,
-            )
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(result.stdout, "")
-        self.assertTrue(result.stderr.startswith("Input error: "), result.stderr)
+        self.assert_command_rejects(data)
 
 
 class AnnotationFormatConversionTests(InputCheckTests):
@@ -1879,6 +2131,8 @@ class AnnotationFormatConversionTests(InputCheckTests):
         self.assertEqual(output["events"], events)
         for event in output["events"]:
             self.assertEqual(list(event), list(EVENT_KEYS))
+            # A channel is a whole number, written as 1 and not as 1.0.
+            self.assertIn(type(event["channel"]), (int, type(None)))
         self.assertEqual(output["columns_not_carried"], list(not_carried))
         self.assertEqual(output["rows_collapsed"], collapsed)
 
@@ -2198,6 +2452,99 @@ class AnnotationFormatConversionTests(InputCheckTests):
                     output, self.example_events(), ["View", "Delta Time (s)"], 3
                 )
 
+    def test_finding_when_collapsed_rows_disagree_in_the_file_offset(self):
+        # By hand: lines 2 and 3 are two views of selection 1 with the same
+        # times, and with file offsets of 1 and 7. The start of the event is
+        # the offset, so the rows disagree. The first row is kept: it starts
+        # at 1 and lasts 11 - 10 = 1 s.
+        header = ("Selection", "View", *self.TIMES, "File Offset (s)")
+        first = ("1", "Waveform 1", "10", "11", "1")
+        second = ("1", "Spectrogram 1", "10", "11")
+        output = self.convert("raven", self.tsv(header, first, (*second, "7")))
+        self.assert_outcome(output, "finding")
+        self.assertEqual(output["reasons"], ["rows 2 and 3 of one selection disagree"])
+        self.assert_events(output, [self.event(2, 1.0, 2.0)], ["View"], collapsed=1)
+        # With the same offset the two rows are one selection and nothing more.
+        output = self.convert("raven", self.tsv(header, first, (*second, "1.0")))
+        self.assert_outcome(output, "pass")
+        self.assert_events(output, [self.event(2, 1.0, 2.0)], ["View"], collapsed=1)
+
+    def test_finding_when_collapsed_rows_disagree_in_the_label(self):
+        # By hand: line 5 is the spectrogram row of selection 2. Its waveform
+        # row, on line 4, holds the label "call" in the last column. The first
+        # row is the one that is kept, so the events do not change.
+        not_carried = ["View", "Delta Time (s)"]
+        rows = [line.split("\t") for line in self.table().splitlines()]
+        cells = [rows[line - 1][8] for line in (1, 4, 5)]
+        self.assertEqual(cells, ["Call type", "call", "call"])
+        for label, cell in [("another label", "song"), ("a blank label", "")]:
+            with self.subTest(label):
+                rows[4][8] = cell
+                output = run(self.NAME, **self.case(table=self.tsv(*rows)))
+                self.assert_outcome(output, "finding")
+                reasons = ["rows 4 and 5 of one selection disagree"]
+                self.assertEqual(output["reasons"], reasons)
+                self.assert_events(output, self.example_events(), not_carried, 3)
+        # Spaces around a label are not part of it.
+        rows[4][8] = " call "
+        output = run(self.NAME, **self.case(table=self.tsv(*rows)))
+        self.assert_outcome(output, "pass")
+        self.assert_events(output, self.example_events(), not_carried, 3)
+        # Without label_column the column is not read, so it is not compared.
+        rows[4][8] = "song"
+        output = self.convert("raven", self.tsv(*rows))
+        self.assert_outcome(output, "pass")
+        self.assertEqual(output["rows_collapsed"], 3)
+        self.assertEqual({e["label"] for e in output["events"]}, {None})
+
+    def test_finding_for_a_row_longer_than_the_header(self):
+        # By hand: the header on line 1 has two columns, and line 3 has a third
+        # cell that stands under no column. Each row still gives an event, read
+        # from the cells under the header.
+        after = "a cell stands after the last column of the header"
+        events = [self.event(2, 1.0, 2.0), self.event(3, 3.0, 4.0)]
+        table = self.tsv(self.TIMES, ("1", "2"), ("3", "4", "x"))
+        output = self.convert("raven", table)
+        self.assert_outcome(output, "finding")
+        self.assertEqual(output["reasons"], [f"row 3: {after}"])
+        self.assert_events(output, events)
+        # Every such row is named, also one that is collapsed: here lines 2 and
+        # 3, two views of selection 1 that agree in the columns of the header.
+        header = ("Selection", *self.TIMES)
+        table = self.tsv(header, ("1", "1", "2", "x"), ("1", "1", "2", "", "y"))
+        output = self.convert("raven", table)
+        self.assert_outcome(output, "finding")
+        self.assertEqual(output["reasons"], [f"row 2: {after}", f"row 3: {after}"])
+        self.assert_events(output, [self.event(2, 1.0, 2.0)], collapsed=1)
+        # Blank cells after the last column, as a tab at the end of a line
+        # leaves them, are not a finding.
+        table = self.tsv(self.TIMES, ("1", "2", ""), ("3", "4", " ", ""))
+        output = self.convert("raven", table)
+        self.assert_outcome(output, "pass")
+        self.assert_events(output, events)
+        # A csv result: the file name on line 3 holds a comma. Without quotes
+        # the row has seven cells under a header of six, and the file is read
+        # as "b". In quotes the name is one cell.
+        for label, file, recording, reasons in [
+            ("without quotes", "b,1.wav", "b", [f"row 3: {after}"]),
+            ("in quotes", '"b,1.wav"', "b,1.wav", []),
+        ]:
+            with self.subTest(label):
+                late = f"3.0,6.0,Parus major,Great Tit,0.25,{file}\n"
+                table = self.BIRDNET_HEADER + self.DETECTION + late
+                output = self.convert("birdnet", table, source_files=2)
+                self.assert_outcome(output, "finding" if reasons else "pass")
+                self.assertEqual(output["reasons"], reasons)
+                expected = [
+                    self.event(2, 0.0, 3.0, None, None, "Parus major", 0.5, "a.wav"),
+                    self.event(3, 3.0, 6.0, None, None, "Parus major", 0.25, recording),
+                ]
+                self.assert_events(output, expected, ["Common name"])
+        # A table that is not converted has no rows to report.
+        output = self.convert("raven", "Begin Time (s)\n1\t2\n")
+        self.assert_not_read(output, "missing column 'End Time (s)'")
+        self.assertEqual(len(output["reasons"]), 1)
+
     def test_finding_for_a_start_at_or_after_the_end(self):
         # By hand: the label file has two lines. The second label is a point or
         # ends before it starts, and both lines still give an event.
@@ -2213,8 +2560,11 @@ class AnnotationFormatConversionTests(InputCheckTests):
         # The recording lasts 60 s and the detection on line 3 ends at 60.5 s.
         late = "57.5,60.5,Parus major,Great Tit,0.5,a.wav\n"
         output = self.convert("birdnet", self.BIRDNET_HEADER + self.DETECTION + late)
-        self.assert_outcome(output, "finding", "row 3: end 60.5 s is past the duration")
-        self.assertEqual(len(output["reasons"]), 1)
+        self.assert_outcome(output, "finding")
+        self.assertEqual(
+            output["reasons"],
+            ["row 3: end 60.500000000 s is past the duration 60.000000000 s"],
+        )
 
     def test_finding_for_a_frequency_above_half_the_sample_rate(self):
         # Half of 48000 Hz is 24000 Hz. By hand: under the header on line 1 the
@@ -2222,33 +2572,326 @@ class AnnotationFormatConversionTests(InputCheckTests):
         # file the frequency line belongs to the label on line 1.
         header = (*self.TIMES, "Low Freq (Hz)", "High Freq (Hz)")
         for label, low, high, named in [
-            ("the high frequency", "1000", "24000.5", "24000.5 Hz"),
-            ("the low frequency alone", "30000", "", "30000.0 Hz"),
+            ("the high frequency", "1000", "24000.5", "24000.500000"),
+            ("the low frequency alone", "30000", "", "30000.000000"),
         ]:
             with self.subTest(label):
                 rows = [("1", "2", "1000", "2000"), ("3", "4", low, high)]
                 output = self.convert("raven", self.tsv(header, *rows))
-                self.assert_outcome(output, "finding", f"row 3: {named} is above half")
-                self.assertEqual(len(output["reasons"]), 1)
+                self.assert_outcome(output, "finding")
+                above = "Hz is above half the sample rate 48000.000000 Hz"
+                self.assertEqual(output["reasons"], [f"row 3: {named} {above}"])
         output = self.convert("audacity", "1\t2\tsong\n\\\t1000\t24000.5\n")
-        self.assert_outcome(output, "finding", "row 1: 24000.5 Hz is above half")
+        self.assert_outcome(output, "finding", "row 1: 24000.500000 Hz is above half")
+        self.assertEqual(len(output["reasons"]), 1)
+
+    def test_raven_file_relative_end_is_exact(self):
+        # By hand: the end in its file is the file offset plus the end time
+        # less the begin time, 59.7 + 3660.0 - 3659.7 = 60.0 and
+        # 1.3 + 61.9 - 61.3 = 1.9. Each event ends with a recording of that
+        # length, so it is inside the duration. In binary floating point both
+        # sums come out a little above, which would be a finding.
+        self.assertGreater(59.7 + (3660.0 - 3659.7), 60.0)
+        self.assertGreater(1.3 + (61.9 - 61.3), 1.9)
+        header = (*self.TIMES, "Begin File", "File Offset (s)")
+        for begin, end, offset, duration, want in [
+            ("3659.7", "3660.0", "59.7", 60.0, 60.0),
+            ("61.3", "61.9", "1.3", 1.9, 1.9),
+        ]:
+            with self.subTest(begin=begin):
+                table = self.tsv(header, (begin, end, "b.wav", offset))
+                output = self.convert(
+                    "raven", table, source_files=2, recording={"duration_s": duration}
+                )
+                self.assert_outcome(output, "pass")
+                self.assertEqual(output["reasons"], [])
+                expected = [self.event(2, float(offset), want, recording="b.wav")]
+                self.assert_events(output, expected)
+        # By hand: 0.1 + 0.3 - 0.2 = 0.2, where the floats give a little less.
+        self.assertLess(0.1 + (0.3 - 0.2), 0.2)
+        table = self.tsv(header, ("0.2", "0.3", "a.wav", "0.1"))
+        output = self.convert("raven", table)
+        self.assertEqual(output["events"][0]["end_s"], 0.2)
+
+    def test_finding_for_a_start_before_the_recording(self):
+        # By hand: a time counts from the start of the recording, so no event
+        # starts before 0. The label on line 2 starts 5 s before it.
+        output = self.convert("audacity", "0\t2\tsong\n-5.0\t1\tcall\n")
+        self.assert_outcome(output, "finding")
+        self.assertEqual(
+            output["reasons"],
+            ["row 2: start -5.000000000 s is before the start of the recording"],
+        )
+        self.assertEqual(len(output["events"]), 2)
+        # A Raven row with a negative file offset, and a detection that starts
+        # before 0. By hand: the Raven event lasts 4 - 3 = 1 s from -0.5.
+        table = self.tsv((*self.TIMES, "File Offset (s)"), ("3", "4", "-0.5"))
+        output = self.convert("raven", table)
+        self.assert_outcome(output, "finding", "row 2: start -0.500000000 s is before")
+        self.assert_events(output, [self.event(2, -0.5, 0.5)])
+        early = self.BIRDNET_HEADER + "\n-1.5,1.5,Parus major,Great Tit,0.5,a.wav\n"
+        output = self.convert("birdnet", early)
+        self.assert_outcome(output, "finding", "row 2: start -1.500000000 s is before")
+        self.assertEqual(len(output["reasons"]), 1)
+
+    def test_finding_for_a_frequency_that_cannot_be(self):
+        # By hand: the row on line 3 has a high frequency below zero, which is
+        # also below its low frequency. Both are named.
+        header = (*self.TIMES, "Low Freq (Hz)", "High Freq (Hz)")
+        good = ("1", "2", "0", "2000")
+        table = self.tsv(header, good, ("3", "4", "900", "-100"))
+        output = self.convert("raven", table)
+        self.assert_outcome(output, "finding")
+        self.assertEqual(
+            output["reasons"],
+            [
+                "row 3: frequency -100.000000 Hz is below zero",
+                "row 3: low frequency 900.000000 Hz is above the high one, "
+                "-100.000000 Hz",
+            ],
+        )
+        self.assertEqual(len(output["events"]), 2)
+        for label, low, high, reasons in [
+            ("low above high", "500", "100", ["row 3: low frequency 500.000000 Hz"]),
+            ("a low frequency below zero", "-0.5", "100", ["row 3: frequency -0.5"]),
+            ("a negative low frequency alone", "-20", "", ["row 3: frequency -20.0"]),
+            ("a negative high frequency alone", "", "-20", ["row 3: frequency -20.0"]),
+            # A band without width and a band from 0 Hz are possible.
+            ("low equal to high", "500", "500", []),
+            ("from zero", "0", "0", []),
+            ("a low frequency alone", "500", "", []),
+        ]:
+            with self.subTest(label):
+                table = self.tsv(header, good, ("3", "4", low, high))
+                output = self.convert("raven", table)
+                self.assertEqual(len(output["reasons"]), len(reasons))
+                self.assert_outcome(output, "finding" if reasons else "pass", *reasons)
+        # In a label file -1 stands for a frequency that is undefined. Any
+        # other negative number is a frequency below zero.
+        output = self.convert("audacity", "1\t2\tsong\n\\\t-1\t-1.000000\n")
+        self.assert_outcome(output, "pass")
+        self.assert_events(output, [self.event(1, 1.0, 2.0, label="song")])
+        output = self.convert("audacity", "1\t2\tsong\n\\\t-2\t3000\n")
+        self.assert_outcome(output, "finding")
+        self.assertEqual(
+            output["reasons"], ["row 1: frequency -2.000000 Hz is below zero"]
+        )
+
+    def test_source_files_against_the_files_that_the_table_names(self):
+        # By hand: each table has one row for a.wav on line 2 and one for b.wav
+        # on line 3, so it names two recordings. Declared to cover one, that
+        # is a finding. Two or more files may be declared: a file without an
+        # annotation is in no row.
+        raven = self.tsv(
+            (*self.TIMES, "Begin File", "File Offset (s)"),
+            ("10.25", "11", "a.wav", "10.25"),
+            ("3601.5", "3603", "b.wav", "1.5"),
+        )
+        birdnet = (
+            self.BIRDNET_HEADER
+            + self.DETECTION
+            + "3.0,6.0,Parus major,Great Tit,0.5,b.wav\n"
+        )
+        named = "the table names 2 recordings, more than source_files, which is 1"
+        long = {"duration_s": 3600}
+        for fmt, table in [("raven", raven), ("birdnet", birdnet)]:
+            with self.subTest(fmt):
+                output = self.convert(fmt, table, recording=long)
+                self.assert_outcome(output, "finding")
+                self.assertEqual(output["reasons"], [named])
+                files = [event["recording"] for event in output["events"]]
+                self.assertEqual(files, ["a.wav", "b.wav"])
+                for count in (2, 3):
+                    output = self.convert(
+                        fmt, table, source_files=count, recording=long
+                    )
+                    self.assert_outcome(output, "pass")
+        # One file named in several rows, with and without spaces around the
+        # name, is one recording, and a blank file cell names none.
+        table = self.BIRDNET_HEADER + self.DETECTION
+        table += "3.0,6.0,Parus major,Great Tit,0.5, a.wav \n"
+        table += "6.0,9.0,Parus major,Great Tit,0.5,\n"
+        output = self.convert("birdnet", table)
+        self.assert_outcome(output, "pass")
+        files = [event["recording"] for event in output["events"]]
+        self.assertEqual(files, ["a.wav", "a.wav", None])
+
+    def test_undetermined_for_a_raven_table_of_two_files_without_an_offset(self):
+        # By hand: the table names a.wav on line 2 and b.wav on line 3 and has
+        # no File Offset. Its times then count from the start of the first
+        # file: the selection in b.wav would start at 3700 s of a file that is
+        # read as its own. The table is not converted, whatever is declared.
+        header = (*self.TIMES, "Begin File")
+        first, second = ("10.25", "11"), ("3700", "3701")
+        table = self.tsv(header, (*first, "a.wav"), (*second, "b.wav"))
+        long = {"duration_s": 7200}
+        output = self.convert("raven", table, recording=long)
+        self.assert_not_read(output)
+        self.assertEqual(
+            output["reasons"],
+            ["Begin File names 2 files and the table has no File Offset (s)"],
+        )
+        output = self.convert("raven", table, source_files=2)
+        self.assert_not_read(output)
+        self.assertEqual(
+            output["reasons"],
+            ["source_files is above 1 without Begin File and File Offset (s)"],
+        )
+        # The same with the file in Begin Path, which is then the column named.
+        output = self.convert("raven", table.replace("Begin File", "Begin Path"))
+        self.assert_not_read(output, "Begin Path names 2 files")
+        # One file named in every row, or blank file cells beside one name, is
+        # a table of one file: its times are the times in that file.
+        one_file = [("a.wav", "a.wav"), ("a.wav", " a.wav "), ("a.wav", ""), ("", "")]
+        for cells in one_file:
+            with self.subTest(cells=cells):
+                table = self.tsv(header, (*first, cells[0]), (*second, cells[1]))
+                output = self.convert("raven", table, recording=long)
+                self.assert_outcome(output, "pass")
+                self.assertEqual(output["events"][1]["start_s"], 3700.0)
+
+    def test_undetermined_for_a_header_that_names_a_column_twice(self):
+        # By hand: of two columns with one name only one could be read, and the
+        # table does not say which is meant. A table is not converted when
+        # that holds for a column the helper reads.
+        row = ("1", "2", "3", "4")
+        for named, more in [
+            ("Begin Time (s)", {}),
+            ("End Time (s)", {}),
+            ("Low Freq (Hz)", {}),
+            ("High Freq (Hz)", {}),
+            ("File Offset (s)", {}),
+            ("Selection", {}),
+            ("Channel", {}),
+            ("Begin File", {}),
+            ("Begin Path", {}),
+            ("Call", {"label_column": "Call"}),
+        ]:
+            with self.subTest(named):
+                # The two time columns, and the named column until it is there
+                # twice.
+                header = [*self.TIMES, named, named][-4:]
+                output = self.convert("raven", self.tsv(header, row), **more)
+                self.assert_not_read(output)
+                twice = f"column {named!r} is in the header more than once"
+                self.assertEqual(output["reasons"], [twice])
+        header = self.BIRDNET_HEADER + ",File"
+        output = self.convert("birdnet", header + self.DETECTION.rstrip() + ",b.wav\n")
+        self.assert_not_read(output, "column 'File' is in the header more than once")
+        # A column that is not read may be there twice. Both are listed.
+        table = self.tsv((*self.TIMES, "Note", "Note"), row)
+        output = self.convert("raven", table)
+        self.assert_outcome(output, "pass")
+        self.assert_events(output, [self.event(2, 1.0, 2.0)], ["Note", "Note"])
+        # So may an annotation column that label_column does not name.
+        table = self.tsv((*self.TIMES, "Call", "Call"), row)
+        self.assert_outcome(self.convert("raven", table), "pass")
+
+    def test_raven_file_column_is_begin_file_before_begin_path(self):
+        # By hand: with both columns the name is read from Begin File, and
+        # Begin Path is a column that is not carried over, in either order.
+        cells = {"Begin File": "a.wav", "Begin Path": "/data/a.wav"}
+        for header in [("Begin File", "Begin Path"), ("Begin Path", "Begin File")]:
+            with self.subTest(header=header):
+                row = ("1", "2", *(cells[column] for column in header))
+                output = self.convert("raven", self.tsv((*self.TIMES, *header), row))
+                self.assert_outcome(output, "pass")
+                expected = [self.event(2, 1.0, 2.0, recording="a.wav")]
+                self.assert_events(output, expected, ["Begin Path"])
+
+    def test_cells_are_read_without_the_spaces_around_them(self):
+        # By hand, a Raven table with spaces around its header cells and its
+        # cells. Lines 2 and 3 are two views of selection 1 in a.wav: one
+        # event, one row collapsed. Line 4 has a label and a file cell of
+        # spaces only, which are null like blank ones, and so is its low
+        # frequency.
+        header = ("Selection ", " Begin Time (s)", "End Time (s) ", " Begin File ")
+        header += (" Low Freq (Hz)", " Call type ")
+        table = self.tsv(
+            header,
+            ("1", "1", "2", "a.wav", "100", "song"),
+            (" 1 ", " 1 ", "2 ", " a.wav ", " 100 ", " song "),
+            ("2", "3", "4", "   ", "  ", "   "),
+        )
+        output = self.convert("raven", table, label_column="Call type")
+        self.assert_outcome(output, "pass")
+        expected = [
+            self.event(2, 1.0, 2.0, 100.0, None, "song", recording="a.wav"),
+            self.event(4, 3.0, 4.0, recording=None),
+        ]
+        self.assert_events(output, expected, collapsed=1)
+        # A label file: spaces around the backslash and the label, and a label
+        # of spaces only.
+        table = "1\t2\t song \n \\ \t1000\t2000\n3\t4\t   \n"
+        output = self.convert("audacity", table)
+        self.assert_outcome(output, "pass")
+        expected = [
+            self.event(1, 1.0, 2.0, 1000.0, 2000.0, "song"),
+            self.event(3, 3.0, 4.0),
+        ]
+        self.assert_events(output, expected)
+        # A csv result: spaces and a tab around header cells, a file and a name
+        # with spaces around them, and a row where both are spaces only.
+        table = (
+            "Start (s), End (s) ,\tScientific name,Common name, Confidence , File \n"
+            "0.0,3.0, Parus major ,Great Tit,0.5, a.wav \n"
+            "3.0,6.0,  ,Great Tit,0.25,   \n"
+        )
+        output = self.convert("birdnet", table)
+        self.assert_outcome(output, "pass")
+        expected = [
+            self.event(2, 0.0, 3.0, None, None, "Parus major", 0.5, "a.wav"),
+            self.event(3, 3.0, 6.0, None, None, None, 0.25, None),
+        ]
+        self.assert_events(output, expected, ["Common name"])
+
+    def test_lines_end_at_line_ends_only(self):
+        # By hand: a label may hold a character that only some programs treat
+        # as a line end, such as a form feed or a line separator. The label
+        # file below has two lines, and the label of the first keeps the
+        # character.
+        for character in "\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029":
+            with self.subTest(character=repr(character)):
+                table = f"1\t2\tso{character}ng\n3\t4\tcall\n"
+                output = self.convert("audacity", table)
+                self.assert_outcome(output, "pass")
+                expected = [
+                    self.event(1, 1.0, 2.0, label=f"so{character}ng"),
+                    self.event(2, 3.0, 4.0, label="call"),
+                ]
+                self.assert_events(output, expected)
+        # The three line ends: a line feed, a carriage return with a line
+        # feed, and a carriage return alone. By hand: the labels are on lines
+        # 1 and 3, with a blank line between them.
+        expected = [
+            self.event(1, 1.0, 2.0, label="a"),
+            self.event(3, 3.0, 4.0, label="b"),
+        ]
+        for end in ("\n", "\r\n", "\r"):
+            with self.subTest(end=repr(end)):
+                table = end.join(["1\t2\ta", "", "3\t4\tb", ""])
+                output = self.convert("audacity", table)
+                self.assert_events(output, expected)
 
     def test_every_finding_is_named(self):
-        # Line 3 disagrees with line 2, line 4 is a point past the duration,
-        # and line 2 reaches above half the sample rate.
+        # Line 3 disagrees with line 2, line 4 is a point past the duration
+        # with a fifth cell under a header of four, and line 2 reaches above
+        # half the sample rate.
         first, second = ("1", "1", "2", "30000"), ("1", "1", "3", "30000")
         header = ("Selection", *self.TIMES, "High Freq (Hz)")
-        table = self.tsv(header, first, second, ("2", "61", "61", ""))
+        table = self.tsv(header, first, second, ("2", "61", "61", "", "x"))
         output = self.convert("raven", table)
-        self.assert_outcome(
-            output,
-            "finding",
-            "rows 2 and 3",
-            "row 2: 30000.0 Hz is above half",
-            "row 4: start 61.0 s is not before end 61.0 s",
-            "row 4: end 61.0 s is past the duration 60 s",
+        self.assert_outcome(output, "finding")
+        self.assertEqual(
+            output["reasons"],
+            [
+                "row 4: a cell stands after the last column of the header",
+                "rows 2 and 3 of one selection disagree",
+                "row 2: 30000.000000 Hz is above half the sample rate 48000.000000 Hz",
+                "row 4: start 61.000000000 s is not before end 61.000000000 s",
+                "row 4: end 61.000000000 s is past the duration 60.000000000 s",
+            ],
         )
-        self.assertEqual(len(output["reasons"]), 4)
 
     def test_undetermined_for_a_missing_required_column(self):
         for label, table, named in [
@@ -2358,6 +3001,43 @@ class AnnotationFormatConversionTests(InputCheckTests):
         )
         self.assertEqual(len(output["reasons"]), 2)
 
+    def test_a_check_without_an_event_is_not_named(self):
+        # By construction: nothing is declared about the recording. A table
+        # without a data row, or one that is not converted, has no end and no
+        # frequency that could have been checked, so its one reason is its own.
+        no_rows = "the table has a header row and no data rows"
+        for label, fmt, table, reason in [
+            ("raven, header only", "raven", "\t".join(self.HEADER) + "\n", no_rows),
+            ("birdnet, header only", "birdnet", self.BIRDNET_HEADER + "\n", no_rows),
+            (
+                "raven, a column missing",
+                "raven",
+                "Begin Time (s)\tLow Freq (Hz)\n1\t100\n",
+                "missing column 'End Time (s)'",
+            ),
+        ]:
+            for recording in (None, {}):
+                with self.subTest(label, recording=recording):
+                    output = self.convert(fmt, table, recording=recording)
+                    self.assert_outcome(output, "undetermined")
+                    self.assertEqual(output["reasons"], [reason])
+        # By hand: the label on line 1 has a low frequency and no high one,
+        # and the label on line 3 has neither. One frequency is enough for the
+        # sample rate to be needed, whichever of the two it is.
+        no_rate = "recording.sample_rate_hz is not given: no frequency checked"
+        for label, pair in [("low alone", "1000\t-1"), ("high alone", "-1\t1000")]:
+            with self.subTest(label):
+                table = f"1\t2\tsong\n\\\t{pair}\n3\t4\tcall\n"
+                output = self.convert("audacity", table, recording={"duration_s": 60})
+                self.assert_outcome(output, "undetermined")
+                self.assertEqual(output["reasons"], [no_rate])
+                self.assertEqual(len(output["events"]), 2)
+        # Without a frequency in any event the sample rate is not needed.
+        output = self.convert(
+            "audacity", "1\t2\tsong\n3\t4\tcall\n", recording={"duration_s": 60}
+        )
+        self.assert_outcome(output, "pass")
+
     def test_finding_takes_precedence_over_a_null_duration(self):
         # The event on line 2 ends before it starts, and no duration is given.
         table = self.tsv(self.TIMES, ("5", "4.5"))
@@ -2388,48 +3068,136 @@ class AnnotationFormatConversionTests(InputCheckTests):
         # By hand: each Raven and BirdNET table has the header on line 1, a good
         # row on line 2 and the bad one on line 3. A label file has no header,
         # and the error names the line with the fault, counted from 1.
+        # Each bad row differs from the good one in the cell that the error
+        # names, so that nothing else in it can be at fault.
         header = (*self.TIMES, "Low Freq (Hz)", "Channel", "File Offset (s)")
         good = ("1", "2", "100", "1", "1")
-        for label, bad in [
-            ("a word as a time", ("soon", "4")),
-            ("a decimal comma", ("3,5", "4")),
-            ("a blank time", ("", "4")),
-            ("a short row", ("3",)),
-            ("a time that is not finite", ("3", "inf")),
-            ("a time that is not a number", ("nan", "4")),
-            ("a time with an underscore", ("3", "4_0")),
-            ("a word as a frequency", ("3", "4", "low")),
-            ("a decimal comma in a frequency", ("3", "4", "100,5")),
-            ("a word as a channel", ("3", "4", "100", "left")),
-            ("a word as a file offset", ("3", "4", "100", "1", "x")),
+        begin, end, low, channel, offset = range(5)
+        for label, place, cell in [
+            ("a word as a time", begin, "soon"),
+            ("a decimal comma", begin, "3,5"),
+            ("a blank time", begin, ""),
+            ("a begin time of spaces", begin, "  "),
+            ("a blank end time", end, ""),
+            ("a time that is not finite", end, "inf"),
+            ("a time that is minus infinity", begin, "-inf"),
+            ("a time that is not a number", begin, "nan"),
+            ("a time with an underscore", end, "4_0"),
+            ("a time as a fraction", end, "5/2"),
+            ("a word as a frequency", low, "low"),
+            ("a decimal comma in a frequency", low, "100,5"),
+            ("a frequency that is not finite", low, "inf"),
+            ("a word as a channel", channel, "left"),
+            ("a word as a file offset", offset, "x"),
+            ("a blank file offset", offset, ""),
         ]:
             with self.subTest(label):
-                with self.assertRaises(ValueError) as caught:
+                bad = (*good[:place], cell, *good[place + 1 :])
+                wrong = f"^row 3: {re.escape(header[place])} is not a number: "
+                with self.assertRaisesRegex(ValueError, wrong + re.escape(repr(cell))):
                     self.convert("raven", self.tsv(header, good, bad))
-                self.assertIn("row 3:", str(caught.exception))
-        for label, table, row in [
-            ("a header row", "start\tend\tlabel\n1\t2\tsong\n", 1),
-            ("a decimal comma", "1\t2\tsong\n3,4\t5,6\tcall\n", 2),
-            ("a label line with one cell", "1\t2\tsong\n3\n", 2),
-            ("a word as a frequency", "1\t2\tsong\n\\\tlow\t2000\n", 2),
-            ("one frequency", "1\t2\tsong\n\\\t1000\n", 2),
-            ("frequencies before any label", "\\\t1000\t2000\n1\t2\tsong\n", 1),
-            ("two frequency lines", "1\t2\tsong\n\\\t1\t2\n\\\t1\t2\n", 3),
+        # A row that ends early has blank cells from there on: here the end.
+        with self.assertRaisesRegex(ValueError, "^row 3: End Time .s. is not a number"):
+            self.convert("raven", self.tsv(header, good, ("3",)))
+        # A channel is a whole number. It may be written as 2.0.
+        for cell in ("1.5", "0.9", "-1.5"):
+            with self.subTest(channel=cell):
+                bad = (*good[:channel], cell, *good[channel + 1 :])
+                wrong = f"^row 3: Channel is not a whole number: '{cell}'$"
+                with self.assertRaisesRegex(ValueError, wrong):
+                    self.convert("raven", self.tsv(header, good, bad))
+        table = self.tsv(header, (*good[:channel], "2.0", *good[channel + 1 :]))
+        output = self.convert("raven", table)
+        self.assert_events(output, [self.event(2, 1.0, 2.0, 100.0, channel=2)])
+        # The end in the file is the file offset plus the end less the begin.
+        # By hand: each cell below is a number that a float holds, and the
+        # three ends are 0 + 1e308 + 1e308 = 2e308, 1e308 + 1e308 - 0 = 2e308
+        # and -1e308 - 1e308 - 1e308 = -3e308, all beyond the largest float.
+        self.assertLess(sys.float_info.max, 2e308)
+        for label, times, file_offset in [
+            ("an end far after the begin", ("-1e308", "1e308"), "0"),
+            ("a large end and a large offset", ("0", "1e308"), "1e308"),
+            ("an end and an offset far below zero", ("1e308", "-1e308"), "-1e308"),
+        ]:
+            with self.subTest(label):
+                bad = (*times, "100", "1", file_offset)
+                wrong = "^row 3: the end is too large to report$"
+                with self.assertRaisesRegex(ValueError, wrong):
+                    self.convert("raven", self.tsv(header, good, bad))
+        # By hand: 0 + 8e307 + 8e307 = 1.6e308, which a float still holds, so
+        # the row is converted. It ends long after the recording.
+        table = self.tsv(header, ("-8e307", "8e307", "100", "1", "0"))
+        output = self.convert("raven", table)
+        self.assert_outcome(output, "finding", "row 2: end ")
+        self.assert_events(output, [self.event(2, 0.0, 1.6e308, 100.0, channel=1)])
+        for label, table, wrong in [
+            ("a header row", "start\tend\tlabel\n1\t2\tsong\n", "row 1: a time is"),
+            ("a decimal comma", "1\t2\tsong\n3,4\t5,6\tcall\n", "row 2: a time is"),
+            ("a label line with one cell", "1\t2\tsong\n3\n", "row 2: a time is"),
+            ("a blank start", "1\t2\tsong\n\t3\tcall\n", "row 2: a time is"),
+            ("an end that is not finite", "1\tinf\tsong\n", "row 1: a time is"),
+            (
+                "a word as a frequency",
+                "1\t2\tsong\n\\\tlow\t2000\n",
+                "row 2: a frequency is not a number: 'low'",
+            ),
+            ("one frequency", "1\t2\tsong\n\\\t1000\n", "row 2: a frequency is"),
+            # A blank frequency is not an undefined one, which is written -1.
+            (
+                "a blank low frequency",
+                "1\t2\tsong\n\\\t\t6000.0\n",
+                "row 2: a frequency is not a number: ''",
+            ),
+            (
+                "frequencies before any label",
+                "\\\t1000\t2000\n1\t2\tsong\n",
+                "row 1: frequencies without a label line before them",
+            ),
+            (
+                "two frequency lines",
+                "1\t2\tsong\n\\\t1\t2\n\\\t1\t2\n",
+                "row 3: frequencies without a label line before them",
+            ),
+            (
+                "two frequency lines with spaces",
+                "1\t2\tsong\n \\ \t1\t2\n \\ \t1\t2\n",
+                "row 3: frequencies without a label line before them",
+            ),
         ]:
             with self.subTest(label, format="audacity"):
-                with self.assertRaises(ValueError) as caught:
+                with self.assertRaisesRegex(ValueError, "^" + re.escape(wrong)):
                     self.convert("audacity", table)
-                self.assertIn(f"row {row}:", str(caught.exception))
-        for label, bad in [
-            ("a word as a time", "3.0,soon,Parus major,Great Tit,0.5,a.wav"),
-            ("a word as a score", "3.0,6.0,Parus major,Great Tit,high,a.wav"),
-            ("a blank score", "3.0,6.0,Parus major,Great Tit,,a.wav"),
+        for label, bad, wrong in [
+            (
+                "a word as a time",
+                "3.0,soon,Parus major,Great Tit,0.5,a.wav",
+                "row 3: End (s) is not a number: 'soon'",
+            ),
+            (
+                "a blank start",
+                ",6.0,Parus major,Great Tit,0.5,a.wav",
+                "row 3: Start (s) is not a number: ''",
+            ),
+            (
+                "a word as a score",
+                "3.0,6.0,Parus major,Great Tit,high,a.wav",
+                "row 3: Confidence is not a number: 'high'",
+            ),
+            (
+                "a blank score",
+                "3.0,6.0,Parus major,Great Tit,,a.wav",
+                "row 3: Confidence is not a number: ''",
+            ),
+            (
+                "a score that is not a number",
+                "3.0,6.0,Parus major,Great Tit,nan,a.wav",
+                "row 3: Confidence is not a number: 'nan'",
+            ),
         ]:
             with self.subTest(label, format="birdnet"):
                 table = self.BIRDNET_HEADER + self.DETECTION + bad + "\n"
-                with self.assertRaises(ValueError) as caught:
+                with self.assertRaisesRegex(ValueError, "^" + re.escape(wrong) + "$"):
                     self.convert("birdnet", table)
-                self.assertIn("row 3:", str(caught.exception))
 
     def test_malformed_declarations(self):
         for label, changes in [
@@ -2446,14 +3214,29 @@ class AnnotationFormatConversionTests(InputCheckTests):
             ("a duration as text", {"recording": {"duration_s": "60"}}),
             ("a boolean duration", {"recording": {"duration_s": True}}),
             ("an infinite duration", {"recording": {"duration_s": math.inf}}),
+            ("a duration past a float", {"recording": {"duration_s": 10**400}}),
             ("a zero sample rate", {"recording": {"sample_rate_hz": 0}}),
             ("a sample rate of nan", {"recording": {"sample_rate_hz": math.nan}}),
             ("a sample rate as text", {"recording": {"sample_rate_hz": "48000"}}),
+            ("a sample rate past a float", {"recording": {"sample_rate_hz": 10**400}}),
             ("a label column that is a number", {"label_column": 9}),
+            ("a label column that is a list", {"label_column": ["Call type"]}),
         ]:
             with self.subTest(label):
                 with self.assertRaises(ValueError):
                     run(self.NAME, **self.case(**changes))
+        # label_column is read for a Raven table only. Present, it must be a
+        # string in every format.
+        tables = {"audacity": "1\t2\tsong\n"}
+        tables["birdnet"] = self.BIRDNET_HEADER + self.DETECTION
+        for fmt, table in tables.items():
+            with self.subTest(format=fmt):
+                wrong = "^label_column must be a string$"
+                with self.assertRaisesRegex(ValueError, wrong):
+                    self.convert(fmt, table, label_column=5)
+                for value in (None, "Call type"):
+                    output = self.convert(fmt, table, label_column=value)
+                    self.assert_outcome(output, "pass")
 
     def test_a_row_too_long_for_the_csv_reader(self):
         table = self.BIRDNET_HEADER + "\n0.0,3.0," + "a" * 200000 + ",b,0.5,a.wav\n"
@@ -2470,31 +3253,11 @@ class AnnotationFormatConversionTests(InputCheckTests):
         with self.assertRaises(KeyError):
             run(self.NAME)
 
-    def test_input_that_is_not_an_object(self):
-        analyze = runpy.run_path(str(SKILLS / self.NAME / "scripts/analyze.py"))[
-            "analyze"
-        ]
-        for value in ([], None, "raven", 1):
-            with self.subTest(value=value):
-                with self.assertRaises(ValueError):
-                    analyze(value)
-
     def test_command_reports_malformed_input(self):
         # By hand: 4.5 is the begin time of selection 2, whose first row is line
         # 4 of the table, and with a decimal comma it is not a number.
         data = self.case(table=self.table().replace("4.5", "4,5"))
-        with tempfile.TemporaryDirectory() as folder:
-            file = Path(folder) / "input.json"
-            file.write_text(json.dumps(data), encoding="utf-8")
-            result = subprocess.run(
-                [sys.executable, "-I", "scripts/analyze.py", str(file)],
-                cwd=SKILLS / self.NAME,
-                capture_output=True,
-                text=True,
-            )
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(result.stdout, "")
-        self.assertTrue(result.stderr.startswith("Input error: row 4:"), result.stderr)
+        self.assert_command_rejects(data, "Input error: row 4:")
 
 
 def exact_alpha(labels):
@@ -3104,10 +3867,18 @@ class InterAnnotatorAgreementTests(InputCheckTests):
             ("a percentage", 80),
             ("not a number", math.nan),
             ("infinite", math.inf),
+            ("negative and infinite", -math.inf),
+            ("an integer beyond a float", 10**400),
+            ("a negative integer beyond a float", -(10**400)),
         ]:
             with self.subTest(label):
                 with self.assertRaises(ValueError):
                     run(self.NAME, **self.case(minimum_alpha=minimum))
+        # The command reports it as an input error too, without a traceback.
+        # JSON holds a whole number of any length.
+        self.assert_command_rejects(
+            self.case(minimum_alpha=10**400), "minimum_alpha must be above 0"
+        )
 
     def test_missing_labels(self):
         with self.assertRaises(KeyError):
@@ -3115,30 +3886,9 @@ class InterAnnotatorAgreementTests(InputCheckTests):
         with self.assertRaises(KeyError):
             run(self.NAME)
 
-    def test_input_that_is_not_an_object(self):
-        analyze = runpy.run_path(str(SKILLS / self.NAME / "scripts/analyze.py"))[
-            "analyze"
-        ]
-        for value in ([], None, "labels", 1):
-            with self.subTest(value=value):
-                with self.assertRaises(ValueError):
-                    analyze(value)
-
     def test_command_reports_malformed_input(self):
         data = {"labels": {"x": ["song"], "y": ["song", "call"]}}
-        with tempfile.TemporaryDirectory() as folder:
-            file = Path(folder) / "input.json"
-            file.write_text(json.dumps(data), encoding="utf-8")
-            result = subprocess.run(
-                [sys.executable, "-I", "scripts/analyze.py", str(file)],
-                cwd=SKILLS / self.NAME,
-                capture_output=True,
-                text=True,
-            )
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(result.stdout, "")
-        self.assertTrue(result.stderr.startswith("Input error: "), result.stderr)
-        self.assertIn("differ in length", result.stderr)
+        self.assert_command_rejects(data, "differ in length")
 
 
 def normal_quantile(p):
@@ -3424,6 +4174,16 @@ class DetectorPerformanceEvaluationTests(InputCheckTests):
             ("nearly the same bounds", (0.5, 1.5), (0.5, 1.4), 1, [0, 1, 1]),
             # Events that only touch share no time.
             ("touching", (0.5, 1.5), (1.5, 2.5), 0.01, [0, 1, 1]),
+            ("touching, detection first", (1.5, 2.5), (0.5, 1.5), 0.01, [0, 1, 1]),
+            # The reference event starts 0.5 s before the detection, and they
+            # share 1.5 s of the 2 s they cover, IoU 3/4.
+            ("reference starts first", (0.5, 2.5), (1.0, 2.5), 0.75, [1, 0, 0]),
+            ("reference starts first, below", (0.5, 2.5), (1.0, 2.5), 0.76, [0, 1, 1]),
+            # A long reference event that starts 90 s before a short detection
+            # at its end: they share 10 s of 100 s, IoU 1/10.
+            ("reference starts long before", (0, 100), (90, 100), 0.1, [1, 0, 0]),
+            # A long detection around a short reference event: 1 s of 100 s.
+            ("detection starts long before", (99, 100), (0, 100), 0.01, [1, 0, 0]),
         ]:
             with self.subTest(label):
                 output = self.evaluate(
@@ -3444,18 +4204,33 @@ class DetectorPerformanceEvaluationTests(InputCheckTests):
                 "offset_tolerance_s": offset,
             }
 
-        # By hand, against the reference event 1.0-2.0. In the order of the
-        # rows the onsets differ by 0.1, 0.3, 0, 0.2, 0.21, 0, 0 and 0 s and the
-        # offsets by 0.4, 0, 0.6, 0, 0, 0.5, 0 and 0.001 s. A detection matches,
-        # 1 true, when both are within the tolerances. Otherwise it is 1 false
-        # and the event 1 missed.
+        # By hand, against the reference event 1.0-2.0. Each row says by how
+        # much the onset and the offset of the detection differ from it. A
+        # detection matches, 1 true, when both are within the tolerances,
+        # whether it is early or late. Otherwise it is 1 false and the event
+        # 1 missed.
         for label, detection, match, want in [
+            # Onset 0.1 s late, offset 0.4 s late.
             ("inside both tolerances", (1.1, 2.4), rule(0.2, 0.5), [1, 0, 0]),
+            # Onset 0.3 s early, then 0.3 s late; the offset is the same.
             ("onset too early", (0.7, 2.0), rule(0.2, 0.5), [0, 1, 1]),
+            ("onset too late", (1.3, 2.0), rule(0.2, 0.5), [0, 1, 1]),
+            # Offset 0.6 s late, then 0.6 s early; the onset is the same.
             ("offset too late", (1.0, 2.6), rule(0.2, 0.5), [0, 1, 1]),
-            ("onset at the tolerance", (0.8, 2.0), rule(0.2, 0), [1, 0, 0]),
-            ("onset past the tolerance", (0.79, 2.0), rule(0.2, 0), [0, 1, 1]),
-            ("offset at the tolerance", (1.0, 1.5), rule(0, 0.5), [1, 0, 0]),
+            ("offset too early", (1.0, 1.4), rule(0.2, 0.5), [0, 1, 1]),
+            # Onset 0.2 s early and 0.2 s late, which is the tolerance, then
+            # 0.21 s early and late.
+            ("onset early by the tolerance", (0.8, 2.0), rule(0.2, 0), [1, 0, 0]),
+            ("onset late by the tolerance", (1.2, 2.0), rule(0.2, 0), [1, 0, 0]),
+            ("onset early past the tolerance", (0.79, 2.0), rule(0.2, 0), [0, 1, 1]),
+            ("onset late past the tolerance", (1.21, 2.0), rule(0.2, 0), [0, 1, 1]),
+            # Offset 0.5 s early and 0.5 s late, which is the tolerance, then
+            # 0.51 s early and late.
+            ("offset early by the tolerance", (1.0, 1.5), rule(0, 0.5), [1, 0, 0]),
+            ("offset late by the tolerance", (1.0, 2.5), rule(0, 0.5), [1, 0, 0]),
+            ("offset early past the tolerance", (1.0, 1.49), rule(0, 0.5), [0, 1, 1]),
+            ("offset late past the tolerance", (1.0, 2.51), rule(0, 0.5), [0, 1, 1]),
+            # Both the same, then the offset 0.001 s late.
             ("no tolerance, same bounds", (1.0, 2.0), rule(0, 0), [1, 0, 0]),
             ("no tolerance, other end", (1.0, 2.001), rule(0, 0), [0, 1, 1]),
         ]:
@@ -3501,6 +4276,49 @@ class DetectorPerformanceEvaluationTests(InputCheckTests):
             self.assertEqual(self.counts(output["pooled"]), [1, 0, 0])
             output = self.evaluate([event(1.0, 2.0)], detections, score_threshold=0.3)
             self.assertEqual(self.counts(output["pooled"]), [1, 1, 0])
+
+    def test_events_of_any_length_and_order_are_found(self):
+        event = self.event
+        match = {"method": "iou", "threshold": 0.1}
+        # By hand: a reference event of 100 s among short ones, listed first,
+        # in the middle and last, and the short ones before and after it in
+        # time. The detection 90-100 shares 10 s of 100 s with the long event,
+        # IoU 1/10, and no time with the short ones at 150-151, 200-201 and
+        # 300-301: 1 true, 3 missed. The helper looks for events near a
+        # detection by their start, and the long event starts 90 s before it.
+        short = [event(150, 151), event(200, 201), event(300, 301)]
+        for place in range(4):
+            with self.subTest(place=place):
+                reference = short[:place] + [event(0, 100)] + short[place:]
+                output = self.evaluate(
+                    reference, [event(90, 100, score=0.9)], match=match
+                )
+                self.assertEqual(self.counts(output["pooled"]), [1, 0, 3])
+        # The long event belongs to another label or another recording: the
+        # detection then shares time with no event of its own. By hand:
+        # 1 false, and the four reference events are missed.
+        for other in ({"label": "call"}, {"recording": "b.wav"}):
+            with self.subTest(other=other):
+                reference = short + [event(0, 100, **other)]
+                output = self.evaluate(
+                    reference, [event(90, 100, score=0.9)], match=match
+                )
+                self.assertEqual(self.counts(output["pooled"]), [0, 1, 4])
+        # By hand, under the onset and offset rule with 1 s for both: reference
+        # events listed out of time order, and a detection for each, half a
+        # second late. Every detection finds its event: 4 true.
+        rule = {
+            "method": "onset_offset",
+            "onset_tolerance_s": 1,
+            "offset_tolerance_s": 1,
+        }
+        starts = [300, 10, 200, 50]
+        reference = [event(start, start + 2) for start in starts]
+        detections = [
+            event(start + 0.5, start + 2.5, score=0.9) for start in sorted(starts)
+        ]
+        output = self.evaluate(reference, detections, match=rule)
+        self.assertEqual(self.counts(output["pooled"]), [4, 0, 0])
 
     def test_the_largest_overlap_is_taken(self):
         event = self.event
@@ -4199,31 +5017,10 @@ class DetectorPerformanceEvaluationTests(InputCheckTests):
         with self.assertRaises(KeyError):
             run(self.NAME)
 
-    def test_input_that_is_not_an_object(self):
-        analyze = runpy.run_path(str(SKILLS / self.NAME / "scripts/analyze.py"))[
-            "analyze"
-        ]
-        for value in ([], None, "reference", 1):
-            with self.subTest(value=value):
-                with self.assertRaises(ValueError):
-                    analyze(value)
-
     def test_command_reports_malformed_input(self):
         # By construction: the first and only detection ends before it starts.
         data = self.case(detections=[self.event(3, 2, score=0.9)])
-        with tempfile.TemporaryDirectory() as folder:
-            file = Path(folder) / "input.json"
-            file.write_text(json.dumps(data), encoding="utf-8")
-            result = subprocess.run(
-                [sys.executable, "-I", "scripts/analyze.py", str(file)],
-                cwd=SKILLS / self.NAME,
-                capture_output=True,
-                text=True,
-            )
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(result.stdout, "")
-        self.assertTrue(result.stderr.startswith("Input error: "), result.stderr)
-        self.assertIn("detections 1: start_s must be below end_s", result.stderr)
+        self.assert_command_rejects(data, "detections 1: start_s must be below end_s")
 
 
 def logistic(t):
@@ -4249,6 +5046,34 @@ def two_score_fit(low, high):
     weights = [r * w / (r + w) for r, w in ((right1, wrong1), (right2, wrong2))]
     error = math.sqrt(1 / weights[0] + 1 / weights[1]) / abs(x2 - x1)
     return logit1 - slope * x1, slope, error
+
+
+def decimal_fit(rows):
+    """Return intercept, slope and its standard error from arithmetic of 50 digits.
+
+    Written here without the helper: plain Newton steps from zero on the
+    scores as supplied, with no centring and no halving, until a step changes
+    neither coefficient by 1e-40. The standard error is the square root of the
+    slope's entry of the inverse of the information matrix.
+    """
+    with decimal.localcontext() as context:
+        context.prec = 50
+        points = [(Decimal(str(x)), y) for x, y in rows]
+        a = b = Decimal(0)
+        for _ in range(60):
+            g0 = g1 = h00 = h01 = h11 = Decimal(0)
+            for x, y in points:
+                p = 1 / (1 + (-(a + b * x)).exp())
+                g0, g1 = g0 + y - p, g1 + x * (y - p)
+                w = p * (1 - p)
+                h00, h01, h11 = h00 + w, h01 + w * x, h11 + w * x * x
+            det = h00 * h11 - h01 * h01
+            da, db = (h11 * g0 - h01 * g1) / det, (h00 * g1 - h01 * g0) / det
+            a, b = a + da, b + db
+            if max(abs(da), abs(db)) < Decimal("1e-40"):
+                # The sums are those of the step before, 1e-40 away.
+                return tuple(float(round(v, 9)) for v in (a, b, (h00 / det).sqrt()))
+    raise AssertionError("the reference fit did not converge")
 
 
 class ScoreThresholdCalibrationTests(InputCheckTests):
@@ -4414,6 +5239,42 @@ class ScoreThresholdCalibrationTests(InputCheckTests):
                 )
                 self.assertEqual(output["score_range"], [low[0], high[0]])
 
+    def test_fit_is_right_at_the_nine_decimals_reported(self):
+        # Independent calculation: decimal_fit, the same Newton steps in
+        # arithmetic of 50 digits. On each of these tables a float step near
+        # the maximum lowers the log-likelihood by rounding alone. A fit that
+        # stops on the halved step is wrong in the ninth decimal of the slope.
+        for wrong, right in [
+            (
+                [-3.9, -4.46, -1.7, -4.98, -1.2, -1.43, -4.0, -4.61, -4.1, -3.3]
+                + [-1.75, -3.4, -0.38, -1.2, -3.7, 1.1],
+                [1.0, 2.47, 2.545, 0.25, 3.7, 4.9, 2.067, 1.09, 1.311, 3.98, 2.4],
+            ),
+            (
+                [-4.37, -3.778, -3.1, 1.764, -4.1],
+                [3.75, -0.7, 4.779, 0.34, 1.362, -1.242, 4.213, -2.5, 3.53, 1.9]
+                + [-4.03, 0.8, -0.501, 0.493, 1.5, 0.7, 2.228, -1.4, 3.0, 3.929, 1.085],
+            ),
+            (
+                [0.617, 0.27, 0.293, 0.0447, 0.2625],
+                [0.77, 0.73, 0.5845, 0.78, 0.34, 0.66, 0.41, 0.57, 0.97, 0.7741]
+                + [0.73, 0.414, 0.76],
+            ),
+            # The correct detections have the lower mean score: a negative slope.
+            ([0.848, 0.9115, 0.5765, 0.0395], [0.6463, 0.5238]),
+        ]:
+            with self.subTest(wrong=wrong):
+                rows = self.labelled(wrong, right)
+                output = self.calibrate(rows)
+                want = decimal_fit(rows)
+                self.assertEqual([output[key] for key in self.FIT_KEYS], list(want))
+        # The reference itself, by hand: the worked example has the fit
+        # -ln 3, ln 3 and the square root of 22/81 (see test_worked_example).
+        want = (-math.log(3), math.log(3), math.sqrt(22) / 9)
+        self.assertEqual(
+            decimal_fit(self.case()["validated"]), tuple(round(v, 9) for v in want)
+        )
+
     def test_score_equations_hold_for_more_than_two_scores(self):
         # Property: at the maximum of the likelihood the residuals y - p, and
         # the residuals times the score, each sum to zero. The likelihood is
@@ -4532,19 +5393,76 @@ class ScoreThresholdCalibrationTests(InputCheckTests):
                 self.assertIs(output["target_met_at_lowest_score"], False)
                 self.assertEqual(output["target_probability"], target)
 
+    def test_target_equal_to_the_probability_at_the_highest_score(self):
+        # By hand: with two score values the fitted probability at the higher
+        # score is the share correct there (see two_score_fit). A target equal
+        # to that share is reached at exactly that score, which is validated:
+        # a pass with the highest score as the threshold. In floating point
+        # the line gives that score with a rounding remainder on either side,
+        # and the helper compares at nine decimals.
+        for scale, low, high in [
+            ("logit", (1, 1, 3), (3, 3, 1)),
+            ("logit", (0, 1, 3), (3, 9, 1)),
+            ("confidence", (0.25, 1, 3), (0.75, 3, 1)),
+            ("logit", (-2.5, 2, 7), (4.5, 11, 2)),
+            ("confidence", (0.2, 2, 9), (0.9, 12, 1)),
+            ("logit", (1000.25, 3, 5), (1001.75, 6, 1)),
+        ]:
+            with self.subTest(low=low, high=high):
+                target = high[1] / (high[1] + high[2])
+                output = self.calibrate(self.rows(low, high), target, scale=scale)
+                self.assert_outcome(output, "pass")
+                self.assertEqual(output["threshold_score"], high[0])
+                self.assertIs(output["target_met_at_lowest_score"], False)
+        # By hand, for the first of them, logit(p) = -2 ln 3 + ln 3 * score with
+        # the probability 3/4 at the score 3: the logit of p rises by
+        # 1 / (p * (1 - p)) = 16/3 for each unit of p, so a target of 3/4 + e
+        # is reached (16/3) * e / ln 3 = 4.85 * e above the score 3. With
+        # e = 1e-11 that is 4.9e-11, nothing at nine decimals: a pass at 3.
+        # With e = 1e-7 it is 4.9e-7: not reached.
+        rows = self.rows((1, 1, 3), (3, 3, 1))
+        output = self.calibrate(rows, target=0.75 + 1e-11)
+        self.assert_outcome(output, "pass")
+        self.assertEqual(output["threshold_score"], 3.0)
+        output = self.calibrate(rows, target=0.75 + 1e-7)
+        self.assert_outcome(output, "finding", "not reached within")
+        self.assertIsNone(output["threshold_score"])
+        # A threshold is never above the highest validated score, also not by
+        # rounding. By hand: with the highest score at 3.0000000003 the slope
+        # is ln 3 to nine digits, and a target of 3/4 + 8e-11 is reached
+        # 4.85 * 8e-11 = 3.9e-10 above it, at 3.00000000069. That is nothing at
+        # nine decimals, so the target counts as reached at the highest score,
+        # which is reported as 3.0. The score of the line itself would be
+        # reported as 3.000000001, above every validated score.
+        top = 3.0000000003
+        output = self.calibrate(self.rows((1, 1, 3), (top, 3, 1)), 0.75 + 8e-11)
+        self.assert_outcome(output, "pass")
+        self.assertEqual(output["threshold_score"], 3.0)
+        self.assertLessEqual(output["threshold_score"], output["score_range"][1])
+
     def test_target_already_met_at_the_lowest_score(self):
         # By hand: the same fit gives the probability 1/4 at the lowest
         # validated score, 1. A target of 0.2 or 0.1 is met there already.
         # The line would reach it at 2 + ln(0.2 / 0.8) / ln 3 = 0.738, below
-        # every validated score, and the helper does not extrapolate.
+        # every validated score, and the helper does not extrapolate. A target
+        # of 0.25 is met there too: the fitted probability equals it.
         rows = self.rows((1, 1, 3), (3, 3, 1))
-        for target in (0.2, 0.1, 0.001):
+        for target in (0.25, 0.2, 0.1, 0.001):
             with self.subTest(target=target):
                 output = self.calibrate(rows, target=target)
                 self.assert_outcome(output, "pass")
                 self.assertEqual(output["threshold_score"], 1.0)
                 self.assertIs(output["target_met_at_lowest_score"], True)
                 self.assertEqual(output["score_range"], [1.0, 3.0])
+        # By hand: the logit of p rises by 1 / (p * (1 - p)) = 16/3 for each
+        # unit of p at p = 1/4, so a target of 1/4 + 1e-7 is reached
+        # (16/3) * 1e-7 / ln 3 = 4.85e-7 above the score 1. That is a
+        # threshold of its own, and the target is not met at the lowest score.
+        output = self.calibrate(rows, target=0.25 + 1e-7)
+        self.assert_outcome(output, "pass")
+        want = 1 + 16 / 3 * 1e-7 / math.log(3)
+        self.assertAlmostEqual(output["threshold_score"], want, delta=2e-9)
+        self.assertIs(output["target_met_at_lowest_score"], False)
 
     def test_model_version_and_settings_are_echoed(self):
         model = {
@@ -4633,8 +5551,10 @@ class ScoreThresholdCalibrationTests(InputCheckTests):
         self.assertIsNone(output["threshold_score"])
         # By hand: the correct detections at 0.1 and 0.7 and the incorrect
         # ones at 0.4 and 0.4 have the same mean score, so the slope is zero
-        # and the intercept is the logit of the share correct, 0. The scores
-        # are read as written: in binary floating point the two sums differ.
+        # and the intercept is the logit of the share correct, 0. In binary
+        # floating point the two sums differ, so the fitted slope is a
+        # rounding remainder of either sign. It is 0 at the nine decimals
+        # reported, and is reported and judged as that.
         self.assertNotEqual(0.1 + 0.7, 0.4 + 0.4)
         for scale in ("confidence", "logit"):
             output = self.calibrate(self.labelled([0.4, 0.4], [0.1, 0.7]), scale=scale)
@@ -4779,7 +5699,7 @@ class ScoreThresholdCalibrationTests(InputCheckTests):
         self.assert_outcome(output, "pass")
         self.assertGreater(output["slope"], 0)
 
-    def test_no_input_gives_a_finding_and_an_undetermined_check(self):
+    def test_identical_scores_give_one_reason(self):
         # Precedence does not apply to this skill. Each undetermined case is
         # a table without a fit, and a finding other than reversed separation
         # needs a fit. Reversed separation and separation in the expected
@@ -4788,6 +5708,54 @@ class ScoreThresholdCalibrationTests(InputCheckTests):
         output = self.calibrate([[2, 0], [2, 1]])
         self.assert_outcome(output, "undetermined", "every validated score is 2.000000")
         self.assertEqual(len(output["reasons"]), 1)
+
+    def test_undetermined_when_the_fit_does_not_converge(self):
+        # By construction: each table has both outcomes at more than one score
+        # and is not separated, so it goes to the fit. The fit needs the sum of
+        # the scores and the sum of their squares, and here one of them is
+        # beyond the largest float, about 1.8e308: the squares of 1e200 and of
+        # 2e154 are 1e400 and 4e308, and the four scores of the last table add
+        # up to 5e308. No fit, and no error either: a score may be any finite
+        # number.
+        reason = "the fit did not converge, so no threshold can be given"
+        for label, rows in [
+            (
+                "squares beyond a float",
+                [[1e200, 1], [-1e200, 0], [0, 1], [5, 0], [1e200, 0], [-1e200, 1]],
+            ),
+            ("two scores", [[0, 0], [1e200, 1], [1e200, 0], [0, 1], [1e200, 1]]),
+            ("a square just beyond a float", [[4e154, 1], [0, 0], [4e154, 0], [0, 1]]),
+            ("a sum beyond a float", self.rows((1e308, 1, 1), (1.5e308, 1, 1))),
+        ]:
+            with self.subTest(label):
+                output = self.calibrate(rows)
+                self.assert_outcome(output, "undetermined")
+                self.assertEqual(output["reasons"], [reason])
+                for key in self.FIT_KEYS + ["threshold_score"]:
+                    self.assertIsNone(output[key], key)
+                correct = sum(y for _, y in rows)
+                self.assertEqual(
+                    output["counts"],
+                    {"correct": correct, "incorrect": len(rows) - correct},
+                )
+        # By hand, with two_score_fit: 2 of 3 are correct at the score -3e-162
+        # and 1 of 3 at 2e-161, so each score has the weight 3 * 2/9 = 2/3 and
+        # the variance of the slope is (3/2 + 3/2) / (2.3e-161)^2 = 5.7e321,
+        # beyond a float. The helper has no finite number to report: no fit.
+        rows = self.rows((-3e-162, 2, 1), (2e-161, 1, 2))
+        self.assertGreater(Fraction(3) / Fraction("2.3e-161") ** 2, Fraction(2) ** 1024)
+        output = self.calibrate(rows)
+        self.assert_outcome(output, "undetermined")
+        self.assertEqual(output["reasons"], [reason])
+        self.assertIsNone(output["slope"])
+        # The command prints that outcome and does not fail.
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "input.json"
+            data = self.case(validated=[[1e200, 1], [0, 0], [1e200, 0], [0, 1]])
+            path.write_text(json.dumps(data), encoding="utf-8")
+            done = command(self.NAME, str(path))
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        self.assertEqual(json.loads(done.stdout)["reasons"], [reason])
 
     def test_malformed_validated(self):
         good = self.rows((1, 1, 3), (3, 3, 1))
@@ -4850,14 +5818,17 @@ class ScoreThresholdCalibrationTests(InputCheckTests):
             ("a species that is null", {"species": None}),
             ("a blank species", {"species": " "}),
             ("a species that is a list", {"species": ["Parus major"]}),
-            ("an unknown scale", {"scale": "probability"}),
-            ("a scale in capitals", {"scale": "Logit"}),
-            ("a scale that is null", {"scale": None}),
-            ("a scale that is a list", {"scale": ["logit"]}),
         ]:
             with self.subTest(label):
                 with self.assertRaises(ValueError):
                     run(self.NAME, **self.case(**changes))
+        # The scores here lie from 0 to 1, so that only the name of the scale
+        # is wrong.
+        rows = self.rows((0.25, 1, 3), (0.75, 3, 1))
+        for scale in ("probability", "Logit", "LOGIT", " logit", "", None, ["logit"]):
+            with self.subTest(scale=scale):
+                with self.assertRaisesRegex(ValueError, "^scale must be logit or"):
+                    run(self.NAME, **self.case(validated=rows, scale=scale))
         for key in ("name", "version", "settings"):
             with self.subTest(missing=key):
                 model = dict(full)
@@ -4875,31 +5846,10 @@ class ScoreThresholdCalibrationTests(InputCheckTests):
         with self.assertRaises(KeyError):
             run(self.NAME)
 
-    def test_input_that_is_not_an_object(self):
-        analyze = runpy.run_path(str(SKILLS / self.NAME / "scripts/analyze.py"))[
-            "analyze"
-        ]
-        for value in ([], None, "validated", 1):
-            with self.subTest(value=value):
-                with self.assertRaises(ValueError):
-                    analyze(value)
-
     def test_command_reports_malformed_input(self):
         # By construction: the outcome of the second row is 2.
         data = self.case(validated=[[0.5, 1], [0.7, 2]])
-        with tempfile.TemporaryDirectory() as folder:
-            file = Path(folder) / "input.json"
-            file.write_text(json.dumps(data), encoding="utf-8")
-            result = subprocess.run(
-                [sys.executable, "-I", "scripts/analyze.py", str(file)],
-                cwd=SKILLS / self.NAME,
-                capture_output=True,
-                text=True,
-            )
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(result.stdout, "")
-        self.assertTrue(result.stderr.startswith("Input error: "), result.stderr)
-        self.assertIn("validated 2: outcome must be 0 or 1", result.stderr)
+        self.assert_command_rejects(data, "validated 2: outcome must be 0 or 1")
 
 
 class ModelInputContractCheckTests(InputCheckTests):
@@ -5263,6 +6213,12 @@ class ModelInputContractCheckTests(InputCheckTests):
         # has no tolerance of its own.
         output = self.compare(window_s=3.0000001)
         self.assert_outcome(output, "finding", "window_s: declared 3.0000001")
+        # A whole number too large for a float is still a number. The helper
+        # does no arithmetic on a declared value, so it is compared as it is.
+        # By hand: 10**400 is not 256, and it is written as 1 and 400 zeros.
+        output = self.compare(embedding_size=10**400)
+        shown = "embedding_size: declared 1" + "0" * 400 + ", the registry has 256"
+        self.assertEqual(output["reasons"], [shown])
 
     def test_text_is_compared_without_case_and_spacing(self):
         for scheme in (
@@ -5451,6 +6407,32 @@ class ModelInputContractCheckTests(InputCheckTests):
                 self.assertEqual(
                     output["reasons"], [f"declared.{field} is not given: not compared"]
                 )
+        # The two words are recognized in any letter case and spacing, as names
+        # and label schemes are. Read as a value, "Not Stated" would be a label
+        # scheme that differs from the declared one, which is a finding.
+        for field, word in [
+            ("label_scheme", "Not Stated"),
+            ("label_scheme", "NOT  STATED"),
+            ("label_scheme", " Variable "),
+            ("window_s", "VARIABLE"),
+            (self.RATE, "Not stated"),
+        ]:
+            with self.subTest(field=field, word=word):
+                output = self.compare(registry=self.registry(**{field: word}))
+                self.assert_outcome(output, "undetermined")
+                self.assertEqual(
+                    output["reasons"],
+                    [f"{field} is '{word}' in the registry entry: not compared"],
+                )
+                self.assertEqual(output["skipped"], [field])
+                self.assertEqual(output["mismatches"], [])
+        # A rate that the registry does not state is no rate for the note.
+        output = self.compare(
+            registry=self.registry(**{self.RATE: "Not Stated"}),
+            recording_sample_rate_hz=44100,
+            **{self.RATE: None},
+        )
+        self.assertIsNone(output["resampling_note"])
         # A model that takes input of any length has no window to compare.
         output = self.compare(registry=self.registry(window_s=self.VARIABLE))
         self.assert_outcome(output, "undetermined")
@@ -5641,6 +6623,24 @@ class ModelInputContractCheckTests(InputCheckTests):
             with self.subTest(label):
                 with self.assertRaises(ValueError):
                     self.compare(registry=registry)
+        # A pair that is listed twice is malformed whichever model is looked
+        # up: here the other model, a model that is not in the registry, and
+        # the family name without a version.
+        other = {**self.entry("3.0"), "name": "Invented Toad Net"}
+        registry = {"models": [entry, other, {**other, "version": " 3.0 "}]}
+        for label, model in [
+            ("the other model", self.MODEL),
+            ("a model that is not held", {"name": "Invented Newt Net", "version": "1"}),
+            ("the family name", {"name": "Invented Toad Net"}),
+        ]:
+            with self.subTest(label):
+                with self.assertRaisesRegex(
+                    ValueError, "holds Invented Toad Net  3.0  more than once"
+                ):
+                    self.compare(registry=registry, model=model)
+        # Two versions of one model, and one version of two models, are fine.
+        registry = {"models": [entry, self.entry("1.3"), {**other, "version": "1.2"}]}
+        self.assert_outcome(self.compare(registry=registry), "pass")
         for label, registry in [
             ("no models", {}),
             ("a model without a name", {"models": [{"version": "1.2"}]}),
@@ -5749,15 +6749,6 @@ class ModelInputContractCheckTests(InputCheckTests):
         output = run(self.NAME, **data)
         self.assert_outcome(output, "finding", "window_s: declared 2.0")
 
-    def test_input_that_is_not_an_object(self):
-        analyze = runpy.run_path(str(SKILLS / self.NAME / "scripts/analyze.py"))[
-            "analyze"
-        ]
-        for value in ([], None, "model", 1):
-            with self.subTest(value=value):
-                with self.assertRaises(ValueError):
-                    analyze(value)
-
     def test_command_finds_the_shipped_registry_from_another_directory(self):
         # The helper finds the registry next to the skill, wherever it is
         # started. The model is the first entry of the shipped registry.
@@ -5784,19 +6775,9 @@ class ModelInputContractCheckTests(InputCheckTests):
 
     def test_command_reports_malformed_input(self):
         data = self.case(checkpoint_versions=[])
-        with tempfile.TemporaryDirectory() as folder:
-            file = Path(folder) / "input.json"
-            file.write_text(json.dumps(data), encoding="utf-8")
-            result = subprocess.run(
-                [sys.executable, "-I", "scripts/analyze.py", str(file)],
-                cwd=SKILLS / self.NAME,
-                capture_output=True,
-                text=True,
-            )
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(result.stdout, "")
-        self.assertTrue(result.stderr.startswith("Input error: "), result.stderr)
-        self.assertIn("checkpoint_versions must be a non-empty list", result.stderr)
+        self.assert_command_rejects(
+            data, "checkpoint_versions must be a non-empty list"
+        )
 
 
 def expected_class(uploaded, cutoffs, complete):
@@ -6555,31 +7536,10 @@ class PretrainingContaminationAuditTests(InputCheckTests):
                 with self.assertRaises(ValueError):
                     self.audit([good_item], sources_complete=value)
 
-    def test_input_that_is_not_an_object(self):
-        analyze = runpy.run_path(str(SKILLS / self.NAME / "scripts/analyze.py"))[
-            "analyze"
-        ]
-        for value in ([], None, "evaluation", 1):
-            with self.subTest(value=value):
-                with self.assertRaises(ValueError):
-                    analyze(value)
-
     def test_command_reports_malformed_input(self):
         data = self.case()
         data["evaluation"][2]["uploaded"] = "20210701"
-        with tempfile.TemporaryDirectory() as folder:
-            file = Path(folder) / "input.json"
-            file.write_text(json.dumps(data), encoding="utf-8")
-            result = subprocess.run(
-                [sys.executable, "-I", "scripts/analyze.py", str(file)],
-                cwd=SKILLS / self.NAME,
-                capture_output=True,
-                text=True,
-            )
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(result.stdout, "")
-        self.assertTrue(result.stderr.startswith("Input error: "), result.stderr)
-        self.assertIn("evaluation 3: uploaded must be a date", result.stderr)
+        self.assert_command_rejects(data, "evaluation 3: uploaded must be a date")
 
 
 # The adapter's licence chart of the Creative Commons FAQ ("If I derive or adapt
@@ -6634,7 +7594,8 @@ def expected_rules(kind, version, commercial, modify, share, out):
     elif modify and share:
         green, yellow = (cells.split() for cells in CC_CHART[kind])
         if out is None:
-            open_checks += "SA" in elements
+            # Open when some adapter's licence is not green for this original.
+            open_checks += len(green) < len(CC_CHART)
         elif "SA" in elements and out[0] == kind:
             if CC_VERSIONS.index(out[1]) < CC_VERSIONS.index(version):
                 rules.append("outbound-not-allowed")
@@ -6642,8 +7603,11 @@ def expected_rules(kind, version, commercial, modify, share, out):
             rules.append("outbound-not-recommended")
         elif out[0] not in green:
             rules.append("outbound-not-allowed")
-    if share and not modify and out:
-        if out[0] == "PD":
+    if share and not modify:
+        if out is None:
+            # Open when some licence of a collection is closed to this original.
+            open_checks += "NC" in elements
+        elif out[0] == "PD":
             open_checks += 1
         elif "NC" in elements and out[0] in CC_COMMERCIAL_COLLECTION:
             rules.append("commercial-collection")
@@ -6676,7 +7640,10 @@ class CreativeCommonsLicensePropagationTests(InputCheckTests):
         "missing-recordist": "attribution: {} have no recordist to credit",
     }
     NO_LICENSE = "licence missing: {} of {} records: null"
-    NOT_DECLARED = "outbound licence: not declared for the share-alike records"
+    NOT_DECLARED = (
+        "outbound licence: not declared, so {} of {} records were not checked "
+        "against one"
+    )
     PRIVATE = {"commercial": False, "modify": False, "redistribute": False}
     # A modified copy that is shared, and an unmodified copy that is shared.
     ADAPT = {"commercial": False, "modify": True, "redistribute": True}
@@ -6954,6 +7921,7 @@ class CreativeCommonsLicensePropagationTests(InputCheckTests):
         without_nd = [name for name in every if "-ND" not in name]
         without_nc = [name for name in every if "-NC" not in name]
         without_sa = [name for name in without_nd if "-SA" not in name]
+        without_sa_or_nc = [name for name in without_sa if "-NC" not in name]
         commercial = {"commercial": True, "modify": True, "redistribute": True}
         for label, licenses, use, more in [
             # A use that is not commercial, with nothing changed or passed on,
@@ -6967,10 +7935,16 @@ class CreativeCommonsLicensePropagationTests(InputCheckTests):
                 {**self.PRIVATE, "modify": True},
                 {"recordist": None},
             ),
-            # Unmodified copies passed on are a collection: every licence
-            # allows it, with or without a licence for the collection.
-            ("collection", every, self.COLLECT, {}),
-            ("collection, null", every, self.COLLECT, {"outbound_license": None}),
+            # Unmodified copies passed on are a collection. Without a licence
+            # for the collection, every licence without NC allows it: the
+            # table closes no licence of a collection to those originals.
+            ("collection", without_nc, self.COLLECT, {}),
+            (
+                "collection, null",
+                without_nc,
+                self.COLLECT,
+                {"outbound_license": None},
+            ),
             (
                 "non-commercial collection",
                 every,
@@ -6992,8 +7966,16 @@ class CreativeCommonsLicensePropagationTests(InputCheckTests):
                 self.ADAPT,
                 {"outbound_license": "CC BY-NC-SA 4.0"},
             ),
-            # Without share-alike material the outbound licence may stay open.
-            ("adaptation, no outbound licence", without_sa, self.ADAPT, {}),
+            # The row PD of the chart is green throughout, so for CC0 material
+            # the outbound licence may stay open.
+            ("adaptation, no outbound licence", ["CC0 1.0"], self.ADAPT, {}),
+            # BY material is green under every licence but CC0.
+            (
+                "adaptation of BY material under CC BY 4.0",
+                without_sa_or_nc,
+                self.ADAPT,
+                {"outbound_license": "CC BY 4.0"},
+            ),
             (
                 "commercial adaptation under CC BY-SA 4.0",
                 [name for name in without_nc if "-ND" not in name],
@@ -7072,12 +8054,17 @@ class CreativeCommonsLicensePropagationTests(InputCheckTests):
                 "modified, shared or not"
             ],
         )
-        output = self.audit(["CC BY-ND 4.0", "CC BY 4.0"], self.ADAPT)
+        # By hand: the ND record is the finding, with or without an outbound
+        # licence. The BY record is green under CC BY 4.0. Without an outbound
+        # licence its check is open, because CC0 is not recommended for it.
+        licenses = ["CC BY-ND 4.0", "CC BY 4.0"]
+        output = self.audit(licenses, self.ADAPT, outbound_license="CC BY 4.0")
         self.assert_outcome(output, "finding")
-        self.assertEqual(
-            output["reasons"],
-            [self.reason("modified-sharing", 1, 2, "CC BY-ND 4.0")],
-        )
+        nd = self.reason("modified-sharing", 1, 2, "CC BY-ND 4.0")
+        self.assertEqual(output["reasons"], [nd])
+        output = self.audit(licenses, self.ADAPT)
+        self.assert_outcome(output, "finding")
+        self.assertEqual(output["reasons"], [nd, self.NOT_DECLARED.format(1, 2)])
 
     def test_finding_for_each_cell_of_the_adapters_licence_chart(self):
         # Published table: the 49 cells of the chart above, with every licence
@@ -7222,6 +8209,8 @@ class CreativeCommonsLicensePropagationTests(InputCheckTests):
             self.conflict("mixed-share-alike", "CC BY-NC-SA 3.0", 1),
             self.conflict("mixed-share-alike", "CC BY-SA 4.0", 2),
         ]
+        # The BY record fits most outbound licences and not CC0, so its check
+        # is open: 1 of 4 records.
         for more in ({}, {"outbound_license": None}):
             with self.subTest(more=more):
                 output = self.audit(licenses, self.ADAPT, **more)
@@ -7236,6 +8225,7 @@ class CreativeCommonsLicensePropagationTests(InputCheckTests):
                         "share-alike: 2 of 4 records under CC BY-SA 4.0 and the "
                         "records under the other share-alike licence fit no single "
                         "outbound licence",
+                        self.NOT_DECLARED.format(1, 4),
                     ],
                 )
         # An outbound licence that is not recognized leaves the same finding.
@@ -7260,10 +8250,16 @@ class CreativeCommonsLicensePropagationTests(InputCheckTests):
         # Two versions of one licence are not two licences: the check is open.
         output = self.audit(["CC BY-SA 3.0", "CC BY-SA 4.0"], self.ADAPT)
         self.assert_outcome(output, "undetermined")
-        # Unmodified, or not shared, the two licences sit side by side.
-        for use in (self.COLLECT, self.PRIVATE, {**self.PRIVATE, "modify": True}):
+        self.assertEqual(output["reasons"], [self.NOT_DECLARED.format(2, 2)])
+        # Unmodified, or not shared, the two licences sit side by side. By
+        # hand: a collection under CC BY-NC 4.0 takes every original.
+        for use, more in [
+            (self.COLLECT, {"outbound_license": "CC BY-NC 4.0"}),
+            (self.PRIVATE, {}),
+            ({**self.PRIVATE, "modify": True}, {}),
+        ]:
             with self.subTest(use=use):
-                self.assert_outcome(self.audit(licenses, use), "pass")
+                self.assert_outcome(self.audit(licenses, use, **more), "pass")
 
     def test_finding_for_required_attribution_without_a_recordist(self):
         # By hand: attribution is due when the material is shared. Every one
@@ -7297,8 +8293,19 @@ class CreativeCommonsLicensePropagationTests(InputCheckTests):
 
     def test_undetermined_for_a_null_licence(self):
         # By hand: no licence is never read as permission, whatever the use.
-        # Two of the three records have none.
+        # Two of the three records have none. The third is CC0 material, which
+        # no use and no outbound licence conflicts with.
         for use in (self.PRIVATE, self.COLLECT, self.ADAPT):
+            with self.subTest(use=use):
+                output = self.audit(["CC0 1.0", None, None], use)
+                self.assert_outcome(output, "undetermined")
+                self.assertEqual(
+                    output["reasons"], ["licence missing: 2 of 3 records: null"]
+                )
+                self.assertEqual(output["license_counts"], {"CC0 1.0": 1})
+                self.assertEqual(output["unrecognized_records"], 2)
+                self.assertEqual(output["conflicts"], [])
+        for use in (self.PRIVATE, self.COLLECT):
             with self.subTest(use=use):
                 output = self.audit(["CC BY 4.0", None, None], use)
                 self.assert_outcome(output, "undetermined")
@@ -7337,6 +8344,10 @@ class CreativeCommonsLicensePropagationTests(InputCheckTests):
             "https://creativecommons.org/publicdomain/mark/1.0/",
             "https://example.org/licenses/by/4.0/",
             "https://creativecommons.org/licenses/by/4.0/extra",
+            # An address without the two slashes, and one with a query string,
+            # as the licence chooser of Creative Commons writes it.
+            "creativecommons.org/licenses/by/4.0/",
+            "https://creativecommons.org/licenses/by/4.0/?ref=chooser-v1",
         ]
         for string in strings:
             with self.subTest(string=string):
@@ -7437,31 +8448,65 @@ class CreativeCommonsLicensePropagationTests(InputCheckTests):
                     ["outbound licence: a collection under CC0 1.0 is in no table"],
                 )
 
-    def test_undetermined_for_share_alike_without_an_outbound_licence(self):
-        # By hand: a modified copy of share-alike material must be shared under
-        # its own licence, so without a declared licence the check is open.
-        licenses = ["CC BY-NC-SA 4.0", "CC BY 4.0", "CC BY-NC-SA 2.5"]
-        why = "outbound licence: not declared for the share-alike records"
+    def test_undetermined_without_an_outbound_licence(self):
+        # By hand, from the adapter's licence chart: a modified copy of
+        # share-alike material must be shared under its own licence, CC0 is
+        # not recommended for BY material, and the row PD is green throughout.
+        # Without a declared licence the check is open for the two BY-NC-SA
+        # records and the BY record, 3 of the 4, and not for the CC0 record.
+        licenses = ["CC BY-NC-SA 4.0", "CC BY 4.0", "CC BY-NC-SA 2.5", "CC0 1.0"]
+        counts = {
+            "CC BY 4.0": 1,
+            "CC BY-NC-SA 2.5": 1,
+            "CC BY-NC-SA 4.0": 1,
+            "CC0 1.0": 1,
+        }
         # Absent and null mean the same.
         for more in ({}, {"outbound_license": None}):
             with self.subTest(more=more):
                 output = self.audit(licenses, self.ADAPT, **more)
                 self.assert_outcome(output, "undetermined")
-                self.assertEqual(output["reasons"], [why])
+                self.assertEqual(output["reasons"], [self.NOT_DECLARED.format(3, 4)])
                 self.assertEqual(output["conflicts"], [])
                 # What could be computed is still returned.
-                self.assertEqual(
-                    output["license_counts"],
-                    {"CC BY 4.0": 1, "CC BY-NC-SA 2.5": 1, "CC BY-NC-SA 4.0": 1},
-                )
+                self.assertEqual(output["license_counts"], counts)
                 self.assertTrue(output["conditions"]["share_alike"])
+                # By hand, from the collection table: unmodified copies go into
+                # a collection under any licence, but the NC originals not
+                # into one under BY, BY-SA or BY-ND. Open for the two NC
+                # records.
+                output = self.audit(licenses, self.COLLECT, **more)
+                self.assert_outcome(output, "undetermined")
+                self.assertEqual(output["reasons"], [self.NOT_DECLARED.format(2, 4)])
         # Declared, the same manifest passes.
-        output = self.audit(licenses, self.ADAPT, outbound_license="CC BY-NC-SA 4.0")
-        self.assert_outcome(output, "pass")
-        # Share-alike does not bind an unmodified or an unshared copy.
-        for use in (self.COLLECT, self.PRIVATE, {**self.PRIVATE, "modify": True}):
+        for use in (self.ADAPT, self.COLLECT):
+            with self.subTest(use=use):
+                output = self.audit(licenses, use, outbound_license="CC BY-NC-SA 4.0")
+                self.assert_outcome(output, "pass")
+        # Nothing is passed on, so no outbound licence is needed.
+        for use in (self.PRIVATE, {**self.PRIVATE, "modify": True}):
             with self.subTest(use=use):
                 self.assert_outcome(self.audit(licenses, use), "pass")
+        # By hand: one BY-NC record. The chart marks CC BY 4.0 as permitted and
+        # not recommended for a modified copy of it, and the collection table
+        # closes a CC BY 4.0 collection to it. So the outcome hangs on the
+        # outbound licence, and without one it is not a pass.
+        for use, rule in [
+            (self.ADAPT, "outbound-not-recommended"),
+            (self.COLLECT, "commercial-collection"),
+        ]:
+            with self.subTest(use=use):
+                output = self.audit(["CC BY-NC 4.0"], use)
+                self.assert_outcome(output, "undetermined")
+                self.assertEqual(output["reasons"], [self.NOT_DECLARED.format(1, 1)])
+                rules = self.rules(["CC BY-NC 4.0"], use, outbound_license="CC BY 4.0")
+                self.assertEqual(rules, [rule])
+        # An outbound licence that is not recognized is named as that, and
+        # the records are not counted a second time.
+        output = self.audit(["CC BY-NC 4.0"], self.ADAPT, outbound_license="GPL-3.0")
+        self.assertEqual(
+            output["reasons"], ['outbound licence: "GPL-3.0" is not recognized']
+        )
 
     def test_finding_takes_precedence_over_undetermined(self):
         # By hand: one NC record meets a commercial purpose, and one record has
@@ -7481,8 +8526,10 @@ class CreativeCommonsLicensePropagationTests(InputCheckTests):
         # Every kind of open check next to two findings. By hand: the modified
         # set is sold, so the one NC record conflicts with that and the one ND
         # record with being shared in modified form. Of the 6 records one has
-        # no licence, one a string that is not recognized and one no version,
-        # and the share-alike record has no declared outbound licence.
+        # no licence, one a string that is not recognized and one no version.
+        # No outbound licence is declared, which leaves the check open for the
+        # share-alike record and for the NC record, 2 of the 6. The ND record
+        # is a finding under any outbound licence.
         output = self.audit(
             ["CC BY-SA 4.0", "unknown", "CC BY-NC 3.0", None, "CC BY", "CC BY-ND 4.0"],
             {"commercial": True, "modify": True, "redistribute": True},
@@ -7496,7 +8543,7 @@ class CreativeCommonsLicensePropagationTests(InputCheckTests):
                 self.NO_LICENSE.format(1, 6),
                 'licence not recognized: 1 of 6 records: "unknown"',
                 'licence without a version: 1 of 6 records: "CC BY"',
-                self.NOT_DECLARED,
+                self.NOT_DECLARED.format(2, 6),
             ],
         )
         # One record can break several rules; they are listed licence by
@@ -7528,9 +8575,7 @@ class CreativeCommonsLicensePropagationTests(InputCheckTests):
         # Independent calculation: expected_rules above works on the element
         # names and on the chart as it is on the page. Every licence is run
         # under every use and every outbound licence, one record at a time.
-        analyze = runpy.run_path(str(SKILLS / self.NAME / "scripts/analyze.py"))[
-            "analyze"
-        ]
+        analyze = load(self.NAME)
         cases = 0
         for kind, version in cc_licenses():
             name = cc_name(kind, version)
@@ -7643,28 +8688,7 @@ class CreativeCommonsLicensePropagationTests(InputCheckTests):
                     with self.assertRaises(ValueError):
                         self.audit(["CC BY 4.0"], use, outbound_license=value)
 
-    def test_input_that_is_not_an_object(self):
-        analyze = runpy.run_path(str(SKILLS / self.NAME / "scripts/analyze.py"))[
-            "analyze"
-        ]
-        for value in ([], None, "records", 1):
-            with self.subTest(value=value):
-                with self.assertRaises(ValueError):
-                    analyze(value)
-
     def test_command_reports_malformed_input(self):
         data = self.case()
         data["records"][3]["id"] = "IBA-101"
-        with tempfile.TemporaryDirectory() as folder:
-            file = Path(folder) / "input.json"
-            file.write_text(json.dumps(data), encoding="utf-8")
-            result = subprocess.run(
-                [sys.executable, "-I", "scripts/analyze.py", str(file)],
-                cwd=SKILLS / self.NAME,
-                capture_output=True,
-                text=True,
-            )
-        self.assertNotEqual(result.returncode, 0)
-        self.assertEqual(result.stdout, "")
-        self.assertTrue(result.stderr.startswith("Input error: "), result.stderr)
-        self.assertIn('records 4: id "IBA-101" is listed twice', result.stderr)
+        self.assert_command_rejects(data, 'records 4: id "IBA-101" is listed twice')

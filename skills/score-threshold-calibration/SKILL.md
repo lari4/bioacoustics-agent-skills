@@ -97,7 +97,9 @@ likelihood, where p is the probability that a detection with that score is
 correct. It uses Newton's method from a start at zero, with the scores centred
 on their mean. A step that lowers the log-likelihood is halved, up to 30 times.
 The fit is accepted after a step that changes each coefficient c by no more
-than 1e-10 * (1 + the absolute value of c), and given up after 100 steps.
+than 1e-10 * (1 + the absolute value of c), and given up after 100 steps. When
+halving leaves a step that small, the step is taken in full instead: that
+close to the maximum the log-likelihood no longer tells two steps apart.
 
 The output holds:
 
@@ -123,24 +125,31 @@ to nine decimals. The first three are `null` when there is no fit.
 `threshold_score` and `target_met_at_lowest_score` are `null` unless the
 outcome is `pass`.
 
+The helper decides at the same nine decimals. A slope counts as zero when it
+is reported as 0. The score at which the line reaches the target is compared
+with the lowest and the highest validated score, and a difference that is 0
+at nine decimals counts as none.
+
 The outcomes are:
 
 - `finding`: the score does not predict correctness, or the target is out of
   reach. That is one of:
-  - the slope is at or below zero, or is 0 at the nine decimals reported.
-    The fit is returned, and no threshold;
+  - the slope is at or below zero at the nine decimals reported. The fit is
+    returned, and no threshold;
   - every correct detection scores at or below every incorrect one, and the
     scores are not all the same. No fit exists;
   - the target is above the fitted probability at the highest validated
-    score: "not reached within the validated range". The fit is returned, and
-    no threshold. The helper never extrapolates and never clamps to the
-    highest score.
+    score, so that the line reaches it only at a higher score: "not reached
+    within the validated range". The fit is returned, and no threshold. The
+    helper never extrapolates and never clamps to the highest score.
 - `undetermined`: no fit exists, for one of these reasons:
   - only one outcome was validated, all correct or all incorrect;
   - all scores are identical;
   - every incorrect detection scores at or below every correct one. The
     outcomes are separated, and the slope would grow without bound;
-  - the iteration did not converge.
+  - the iteration did not converge, or it ended on a number that is not
+    finite. That happens for scores whose squares are too large for a float,
+    from about 1e154 on, and for scores that differ by 1e-160 or so.
 - `pass`: a fit with a positive slope, and a threshold inside the validated
   range.
 
@@ -191,11 +200,12 @@ checked them, and the whole output.
 
 ## Gotchas
 
-- Six rows of `references/sources.md` are marked `no`. No source read gives
+- Seven rows of `references/sources.md` are marked `no`. No source read gives
   the closed form for two score values that the worked example is derived
-  from, or the rule that decides the sign of the slope; both follow from the
-  score equations. Three rules are the helper's own: reversed separation is a
-  finding, no threshold is given outside the validated scores, and the
+  from, or the rule that gives the sign of the slope, which the tests use;
+  both follow from the score equations. Four rules are the helper's own:
+  reversed separation is a finding, the slope is read at the nine decimals
+  reported, no threshold is given outside the validated scores, and the
   settings of the iteration. That grouped detections make the standard error
   too small was not read in a source either.
 - A threshold belongs to one species, one model version and one set of
@@ -235,8 +245,13 @@ checked them, and the whole output.
   large slope with a warning, and a threshold computed from it looks precise.
   The helper returns `undetermined` instead.
 - A target that equals the fitted probability at the highest validated score
-  sits on the limit, and rounding decides between `pass` and `finding`. Choose
-  the target before the fit and do not tune it to the edge.
+  sits on the limit. It passes, with that score as the threshold, and a target
+  a little above it is a finding. Choose the target before the fit and do not
+  tune it to the edge.
+- The slope is read at nine decimals. Scores in a unit so large that the slope
+  is below 5e-10 for each unit, such as logit scores multiplied by 1e10, give
+  a finding for a slope of zero although the score does predict correctness.
+  Supply the scores as the detector writes them.
 - The validated detections of one recording or one night are not independent.
   The standard error treats them as if they were, so it is too small when a
   few recordings supply most of the sample.

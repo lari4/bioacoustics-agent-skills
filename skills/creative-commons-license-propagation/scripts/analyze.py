@@ -42,6 +42,9 @@ WHY = {  # What a conflict says; {} is the share of the records it holds for.
     "licence fit no single outbound licence",
     "missing-recordist": "attribution: {} have no recordist to credit",
 }
+OPEN = (
+    "outbound licence: not declared, so {} of {} records were not checked against one"
+)
 
 
 def check(ok, message):
@@ -56,15 +59,18 @@ def text(value, name):
 
 
 def read(value):
-    """Return (name, code, version) of a licence, or what is wrong with the string."""
+    """Return a licence as (name, code, version) and None, or None and what is wrong."""
     if value is None:
-        return "missing"
+        return None, "missing"
     folded = " ".join(value.split()).casefold()
     found = URL.fullmatch(folded) or NAME.fullmatch(folded)
     code, version = (found["code"] or "cc0", found["version"]) if found else ("", "")
     if code in ADAPTER and version in (("1.0",) if code == "cc0" else VERSIONS):
-        return f"CC {code.upper()} {version}".replace("CC CC0", "CC0"), code, version
-    return "without a version" if code in ADAPTER and not version else "not recognized"
+        name = f"CC {code.upper()} {version}".replace("CC CC0", "CC0")
+        return (name, code, version), None
+    if code in ADAPTER and not version:
+        return None, "without a version"
+    return None, "not recognized"
 
 
 def analyze(d):
@@ -76,8 +82,7 @@ def analyze(d):
     check(ok, "commercial, modify and redistribute must each be true or false")
     commercial, modify, share = flags
     declared = text(use.get("outbound_license"), "outbound_license")
-    out = declared and read(declared)  # A licence, what is wrong with it, or None.
-    known = isinstance(out, tuple)
+    out, out_problem = read(declared)  # The outbound licence, if it is recognized.
     check(isinstance(records, list) and records, "records must be a non-empty list")
     total, seen, held, nameless, odd = len(records), set(), Counter(), Counter(), {}
     for number, row in enumerate(records, 1):
@@ -89,44 +94,51 @@ def analyze(d):
         check(ident not in seen, f"{where}: id {show(ident)} is listed twice")
         seen.add(ident)
         text(recordist, f"{where}: recordist")
-        found = read(text(licence, f"{where}: license"))
-        if isinstance(found, str):
-            odd.setdefault(found, Counter())[show(licence)] += 1
+        found, problem = read(text(licence, f"{where}: license"))
+        if problem:
+            odd.setdefault(problem, Counter())[show(licence)] += 1
         else:
             held[found] += 1
             nameless[found] += recordist is None and found[1] != "cc0"
     alike = {code for _, code, _ in held if code.endswith("sa")}  # Share-alike.
     rows = []  # A conflict: the rule, the licence and the number of records.
+    unchecked = 0  # Records with a check that needs an outbound licence, and has none.
     for key in sorted(held):
         (name, code, version), parts, count = key, key[1].split("-"), held[key]
         if commercial and "nc" in parts:
             rows.append(("commercial-use", name, count))
         if modify and "nd" in parts and (share or version < "4.0"):
             rows.append(("modified-sharing" if share else "modification", name, count))
-        elif modify and share and known:
+        elif modify and share and out:
             cell = ADAPTER[code][COLUMNS.index(out[1])]
             if "sa" in parts and out[1] == code:
                 cell = "g" if out[2] >= version else "x"
-            rows += [(CELLS.get(cell), name, count)] * (cell != "g")
+            if cell != "g":
+                rows.append((CELLS[cell], name, count))
         elif modify and share and "sa" in parts and len(alike) == 2:
             rows.append(("mixed-share-alike", name, count))
-        if share and not modify and known and out[1] in COMMERCIAL and "nc" in parts:
-            rows.append(("commercial-collection", name, count))
+        elif modify and share and code != "cc0":
+            unchecked += count  # Every row of the chart but that of CC0 limits it.
+        if share and not modify and "nc" in parts:
+            if out and out[1] in COMMERCIAL:
+                rows.append(("commercial-collection", name, count))
+            elif not out:
+                unchecked += count
         if share and nameless[key]:
             rows.append(("missing-recordist", name, nameless[key]))
     reasons = [
-        WHY[rule].format(f"{n} of {total} records under {name}", out=known and out[0])
+        WHY[rule].format(f"{n} of {total} records under {name}", out=out and out[0])
         for rule, name, n in rows
     ]
     for kind in ("missing", "not recognized", "without a version"):
-        strings = odd.get(kind, {})
-        share_of = f"{sum(strings.values())} of {total} records"
-        reasons += [f"licence {kind}: {share_of}: {', '.join(strings)}"] * bool(strings)
-    if share and isinstance(out, str):
-        reasons.append(f"outbound licence: {show(declared)} is {out}")
-    elif share and modify and out is None and len(alike) == 1:
-        reasons.append("outbound licence: not declared for the share-alike records")
-    elif share and not modify and known and out[1] == "cc0":
+        if strings := odd.get(kind):
+            share_of = f"{sum(strings.values())} of {total} records"
+            reasons.append(f"licence {kind}: {share_of}: {', '.join(strings)}")
+    if declared is None and unchecked:
+        reasons.append(OPEN.format(unchecked, total))
+    elif share and declared is not None and out_problem:
+        reasons.append(f"outbound licence: {show(declared)} is {out_problem}")
+    elif share and not modify and out and out[1] == "cc0":
         reasons.append("outbound licence: a collection under CC0 1.0 is in no table")
     tags = {part for _, code, _ in held for part in code.split("-")}
     return {
@@ -145,5 +157,13 @@ if __name__ == "__main__":
     try:
         payload = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
         print(json.dumps(analyze(payload), indent=2, allow_nan=False))
-    except (OSError, ValueError, TypeError, LookupError, AttributeError) as error:
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        AttributeError,
+        ArithmeticError,
+        IndexError,
+    ) as error:
         sys.exit(f"Input error: {error}")

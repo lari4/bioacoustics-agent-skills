@@ -22,7 +22,9 @@ Supply three keys. Each is required and may not be `null`:
 - `table`: the whole content of the file as one string, with its header row,
   tabs and line ends as they are.
 - `source_files`: how many recordings the table covers, a whole number of 1 or
-  more. You declare it. The helper cannot see it in the table.
+  more. You declare it: a table need not name its files, and a recording
+  without an annotation is in no row. The helper compares it with the file
+  names that the table does hold.
 
 Optionally supply:
 
@@ -33,7 +35,8 @@ Optionally supply:
   highest sample rate among them.
 - `label_column`: for `raven` only, the header of the annotation column that
   holds the class of each selection. Raven has no fixed column for it. Without
-  this key every `label` is `null`.
+  this key every `label` is `null`. The other two formats do not read it. It
+  must be text in every format.
 
 Leave an optional key out or give `null` if you do not know the value. The
 outcome is then `undetermined` where a check needs it.
@@ -56,7 +59,15 @@ What is read from each format:
 An unknown `format` is malformed, and so is a `table` that is empty or blank. A
 time, frequency, channel, file offset or score that is not a number written
 with a decimal point is malformed, and the error names the line of the table.
-A blank time is malformed. A blank frequency, channel or label is `null`.
+So is a channel that is not a whole number, and a Raven row whose file offset
+plus end time less begin time is too large for a floating-point number. A
+blank time, file offset or score is malformed. In a Raven table a blank
+frequency or channel is `null`. A blank label is `null` in every format. In an
+Audacity frequency line a blank frequency is malformed: write -1 for an
+undefined one.
+
+A line of the table ends at a line feed, at a carriage return, or at the two
+together, and nowhere else. Spaces around a cell are not part of it.
 
 Follow `examples/input.json`.
 
@@ -65,7 +76,9 @@ Follow `examples/input.json`.
 1. Find out which program wrote the table, in which version and with which
    option. BirdNET-Analyzer writes a Raven selection table by default and a
    csv result with `--rtype csv`. Pass the selection table as `raven` with
-   `label_column` set to `Scientific Name`.
+   `label_column` set to `Scientific Name`. That holds for version 3.0.0. The
+   table of version 2.4.0 has `Common Name` and `Species Code` and no
+   `Scientific Name`, so name one of those two.
 2. Count the recordings that the table covers and set `source_files`. For a
    Raven table over several files, add the measurements Begin File and File
    Offset in Raven and save the table again.
@@ -106,33 +119,53 @@ The output holds:
 
 The two times count from the start of the recording. Where a Raven table has
 `File Offset (s)`, `start_s` is that offset and `end_s` is the offset plus
-`End Time (s)` less `Begin Time (s)`. `recording` is the file column of the
-table if it has one, and `recording.name` otherwise. `channel` is the number
-Raven wrote. `score` is the BirdNET confidence.
+`End Time (s)` less `Begin Time (s)`, worked out in the decimal fractions that
+the cells hold. `recording` is the cell of the file column, and `null` when
+that cell is blank. `recording.name` is used only when the table has no file
+column. `channel` is the whole number Raven wrote. `score` is the BirdNET
+confidence.
 
 Raven rows that share `Selection` and `Channel` are one selection. Where the
 table names a file, they must share the file as well. The first of them
-becomes the event.
+becomes the event. The others are compared with it in the two times, the file
+offset, the two frequencies and, when `label_column` is given, the label.
 
 The three keys are `null` when the table could not be converted. The outcomes
 are:
 
-- `finding`: rows of one selection disagree in time or frequency; the start of
-  an event is not before its end; an event ends after `duration_s`; or a
-  frequency is above half of `sample_rate_hz`. The events are still returned.
-- `undetermined`: a required column is missing; `source_files` is above 1 and
-  the table does not give the file and the file offset of each row, which an
-  Audacity label file never does; the table has a header row and no data rows,
-  so `events` is empty; `duration_s` is not given; or `sample_rate_hz` is not
-  given and an event has a frequency.
+- `finding`, with the events still returned, for one of these:
+  - rows of one selection disagree in a time, the file offset, a frequency
+    or the label;
+  - a row of a Raven table or of a csv result has a cell that is not blank
+    after the last column of the header;
+  - an event starts before 0 s, or its start is not before its end;
+  - an event ends after `duration_s`;
+  - a frequency is below 0 Hz, the low frequency is above the high one, or a
+    frequency is above half of `sample_rate_hz`;
+  - the table names more recordings than `source_files`.
+- `undetermined`, for one of these:
+  - a required column is missing, or the header holds one of the columns
+    listed in the input contract more than once, `Begin Path` included when
+    the file is read from `Begin File`. The table is not converted;
+  - `source_files` is above 1 and the table does not have the file and the
+    file offset as columns, which an Audacity label file never has. The table
+    is not converted;
+  - a Raven table names more than one file and has no `File Offset (s)`,
+    whatever `source_files` says. The table is not converted;
+  - the table has a header row and no data rows, so `events` is empty;
+  - `duration_s` is not given;
+  - `sample_rate_hz` is not given and an event has a frequency.
 - `pass`: at least one event, and every check ran and found nothing. The
   frequency check counts only when an event has a frequency.
+
+A reason gives seconds with nine decimals and hertz with six.
 
 ## Interpretation and handoff
 
 A `pass` shows that the table could be read and that no event contradicts the
 declared duration and sample rate. It does not show that the labels are right,
-that the table belongs to this recording, or that `source_files` is true.
+that the table belongs to this recording, or that `source_files` is true: the
+helper can only count the file names in the table.
 
 An event is ready for a helper that reads events only when its `recording` and
 its `label` are not `null`. Give `recording.name` or `label_column`, or fill
@@ -158,11 +191,15 @@ whole output. Say what `columns_not_carried` held if a later step needs it.
 
 ## Gotchas
 
-- Three rows of `references/sources.md` are marked `no`. No source read says
+- Nine rows of `references/sources.md` are marked `no`. No source read says
   which decimal separator Raven writes on a computer set to a decimal comma.
-  The finding for rows of one selection that disagree, and the finding for an
-  event without extent, are rules of this helper and not of a source. The
-  Raven rows rest on the manual for version 1.4 and on an undated article.
+  The other eight are rules of this helper and not of a source: the findings
+  for rows of one selection that disagree, for a row with a cell after the
+  last column of the header, for an event without extent, for a start before
+  0 s, for a frequency below 0 Hz, for a low frequency above the high one and
+  for more recordings than `source_files`, and the refusal of a header that
+  holds a column twice. The Raven rows rest on the manual for version 1.4 and
+  on an undated article.
 - Time in a Raven table over several files counts from the start of the first
   file. Only `File Offset (s)` counts from the start of the file that holds
   the selection. Used as file times, the cumulative times are wrong by the
@@ -186,6 +223,20 @@ whole output. Say what `columns_not_carried` held if a later step needs it.
   may still end after its own, shorter recording.
 - A selection that runs from one file into the next gets the name of the file
   it starts in and an end past the end of that file.
+- A blank file cell gives an event whose `recording` is `null`, and no reason.
+  `recording.name` does not fill it in. Such an event is not counted as a
+  recording when the file names are compared with `source_files`.
+- A Raven table that names two files and has no `File Offset (s)` is not
+  converted, also with `source_files` set to 1. Its times count from the start
+  of the first file. Add the measurement File Offset in Raven and save the
+  table again.
+- A tab inside a cell of a Raven table, or a comma in a cell of a csv result
+  that is not in quotes, moves every later cell of that row one column on. The
+  helper reports the row when a cell then stands after the last column of the
+  header, and it still reads the event from the moved cells. Where a moved
+  cell is not a number in a column of numbers, the input is malformed instead.
+  Correct the row in the source table. A row that is shorter than the header
+  has blank cells from its end on.
 - A selection table has no fixed column for the class. Check the spelling of
   `label_column` against the header: a name that is not there gives
   `undetermined`.

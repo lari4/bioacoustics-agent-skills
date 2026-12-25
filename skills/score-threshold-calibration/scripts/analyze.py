@@ -3,7 +3,6 @@
 import json
 import math
 import sys
-from fractions import Fraction
 from pathlib import Path
 
 MAX_ITERATIONS, MAX_HALVINGS, TOLERANCE = 100, 30, 1e-10
@@ -61,6 +60,12 @@ def log_likelihood(a, b, points):
     return sum(y * t - max(t, 0) - math.log1p(math.exp(-abs(t))) for t, y in ts)
 
 
+def small(step, coefficients):
+    """Say whether a step changes each coefficient c by 1e-10 * (1 + |c|) at most."""
+    pairs = zip(step, coefficients)
+    return all(abs(change) <= TOLERANCE * (1 + abs(c)) for change, c in pairs)
+
+
 def fit(right, wrong):
     """Return intercept, slope and its standard error by Newton steps, or Nones."""
     mean = (sum(right) + sum(wrong)) / (len(right) + len(wrong))
@@ -71,21 +76,28 @@ def fit(right, wrong):
         ps = [(x, y, sigmoid(a + b * x)) for x, y in points]
         rows = [(x, y - p, p * (1 - p)) for x, y, p in ps]
         g0, g1 = sum(r for x, r, w in rows), sum(x * r for x, r, w in rows)
-        h00, h01, h11 = (sum(w * x**k for x, r, w in rows) for k in (0, 1, 2))
+        h00, h01 = sum(w for x, r, w in rows), sum(w * x for x, r, w in rows)
+        # x * x is infinite for a huge score, where x**2 would raise an error.
+        h11 = sum(w * x * x for x, r, w in rows)
         det = h00 * h11 - h01 * h01
         # After a step that was small enough, these sums are those of the fit.
         if done or not det > 0:
             break
-        da, db = (h11 * g0 - h01 * g1) / det, (h00 * g1 - h01 * g0) / det
+        newton = da, db = (h11 * g0 - h01 * g1) / det, (h00 * g1 - h01 * g0) / det
         before = log_likelihood(a, b, points)
         for _ in range(MAX_HALVINGS):  # Halve a step that lowers the likelihood.
             if log_likelihood(a + da, b + db, points) >= before:
                 break
             da, db = da / 2, db / 2
+        if small((da, db), (a, b)):
+            # Close to the maximum the log-likelihood no longer tells two steps
+            # apart, and halving leaves nothing of the step. Take it in full.
+            da, db = newton
         a, b = a + da, b + db
-        done = max(abs(da) / (1 + abs(a)), abs(db) / (1 + abs(b))) <= TOLERANCE
-    ok = done and det > 0
-    return (a - b * mean, b, math.sqrt(h00 / det)) if ok else (None,) * 3
+        done = small((da, db), (a, b))
+    fitted = (a - b * mean, b, math.sqrt(h00 / det)) if done and det > 0 else ()
+    # Scores too large for these sums leave numbers that are not finite.
+    return fitted if fitted and all(map(math.isfinite, fitted)) else (None,) * 3
 
 
 def analyze(d):
@@ -108,21 +120,21 @@ def analyze(d):
         findings.append(f"{SPLIT.format('correct', 'incorrect')}: {NO_USE}")
     elif not unknown:
         intercept, slope, error = result = fit(right, wrong)
-        # The sign of mean(right) - mean(wrong), from the scores as written.
-        sums = [sum(Fraction(str(x)) for x in group) for group in (right, wrong)]
-        gap = sums[0] * len(wrong) - sums[1] * len(right)
         if slope is None:
             unknown.append("the fit did not converge, so no threshold can be given")
-        elif gap <= 0 or round(slope, 9) <= 0:
-            # With equal mean scores of the two outcomes the slope is exactly zero.
-            result = (intercept, slope if gap else 0.0, error)
-            findings.append(f"slope {result[1]:.6f} is at or below zero: {NO_USE}")
-        elif (wanted := (math.log(target / (1 - target)) - intercept) / slope) > high:
-            top = f"fitted probability {sigmoid(intercept + slope * high):.6f}"
-            top = f"{top} at the highest validated score {high:.6f}: {GAP}"
-            findings.append(f"target_probability {target:.6f} is above the {top}")
+        elif (shown := round(slope, 9) + 0.0) <= 0:  # The slope as it is reported.
+            findings.append(f"slope {shown:.6f} is at or below zero: {NO_USE}")
         else:
-            threshold, at_lowest = max(wanted, low), wanted < low
+            # The score that the line gives, against the validated scores at the
+            # nine decimals reported: a difference smaller than that is none.
+            wanted = (math.log(target / (1 - target)) - intercept) / slope
+            if round(wanted - high, 9) > 0:
+                top = f"fitted probability {sigmoid(intercept + slope * high):.6f}"
+                top = f"{top} at the highest validated score {high:.6f}: {GAP}"
+                findings.append(f"target_probability {target:.6f} is above the {top}")
+            else:
+                threshold = min(max(wanted, low), high)
+                at_lowest = round(wanted - low, 9) <= 0
     # Nine decimals; adding 0.0 turns a rounded -0.0 into 0.0.
     fitted = [v if v is None else round(v, 9) + 0.0 for v in (*result, threshold)]
     return {
@@ -146,5 +158,13 @@ if __name__ == "__main__":
     try:
         payload = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
         print(json.dumps(analyze(payload), indent=2, allow_nan=False))
-    except (OSError, ValueError, TypeError, LookupError, AttributeError) as error:
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        AttributeError,
+        ArithmeticError,
+        IndexError,
+    ) as error:
         sys.exit(f"Input error: {error}")

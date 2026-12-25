@@ -14,10 +14,8 @@ def check(ok, message):
 
 def exact(x, name):
     """Return a JSON number as a fraction; a boolean is not a number."""
-    try:
-        ok = type(x) in (float, int) and math.isfinite(x)
-    except OverflowError:  # An integer beyond the range of a float.
-        ok = False
+    # The largest float is the bound, so an integer beyond a float fails too.
+    ok = type(x) in (float, int) and abs(x) <= sys.float_info.max
     check(ok, f"{name} must be a finite number")
     return Fraction(x)
 
@@ -84,8 +82,10 @@ def analyze(d):
             deviation = math.sqrt(as_float(variance))
     finding = worst is not None and limit is not None and worst_exact > limit
     if finding:
+        # Nine decimals: a residual of less than a microsecond is still told
+        # apart from its limit.
         reasons.append(
-            f"worst residual {worst:.6f} s exceeds max_residual_s {as_float(limit):.6f}"
+            f"worst residual {worst:.9f} s exceeds max_residual_s {as_float(limit):.9f}"
         )
     if limit is None:
         reasons.append("max_residual_s is not declared, so no residual was judged")
