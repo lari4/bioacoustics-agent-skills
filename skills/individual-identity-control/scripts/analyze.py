@@ -1,0 +1,53 @@
+"""Detect caller-label confounding and estimate an identity-only classification baseline."""
+
+import json
+import sys
+from collections import Counter
+from pathlib import Path
+from statistics import mean
+
+
+def check(ok):
+    if not ok:
+        raise ValueError("Invalid input: check the constraints in SKILL.md")
+
+
+def token(x):
+    check(isinstance(x, str) and x.strip())
+    return x
+
+
+def seq(x):
+    check(isinstance(x, list) and x)
+    return x
+
+
+def analyze(d):
+    groups, all_y = {}, Counter()
+    for a, y in seq(d["train"]):
+        groups.setdefault(token(a), Counter())[token(y)] += 1
+        all_y[y] += 1
+    test = [(token(a), token(y)) for a, y in seq(d["test"])]
+    return dict(
+        accuracy=mean(groups.get(a, all_y).most_common(1)[0][0] == y for a, y in test),
+        seen_fraction=mean(a in groups for a, y in test),
+        training_counts=groups,
+    )
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        sys.exit("Usage: python3 analyze.py INPUT.json")
+    try:
+        payload = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+        print(json.dumps(analyze(payload), indent=2, allow_nan=False))
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        AttributeError,
+        ArithmeticError,
+        IndexError,
+    ) as error:
+        sys.exit(f"Input error: {error}")

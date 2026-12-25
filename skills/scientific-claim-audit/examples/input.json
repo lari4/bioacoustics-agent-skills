@@ -1,0 +1,18 @@
+{
+  "evidence_ids": [
+    "T1"
+  ],
+  "claims": [
+    {
+      "id": "C1",
+      "text": "A predicts B",
+      "kind": "association",
+      "evidence": [
+        "T1"
+      ],
+      "checks": [
+        "uncertainty"
+      ]
+    }
+  ]
+}

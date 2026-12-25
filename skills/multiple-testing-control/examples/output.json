@@ -1,0 +1,12 @@
+{
+  "adjusted": [
+    0.03,
+    0.06,
+    0.06
+  ],
+  "reject": [
+    true,
+    false,
+    false
+  ]
+}

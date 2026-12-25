@@ -1,0 +1,15 @@
+{
+  "total_variation": 0.5,
+  "unsupported": [
+    "south"
+  ],
+  "counts": {
+    "A": {
+      "north": 1,
+      "south": 1
+    },
+    "B": {
+      "north": 1
+    }
+  }
+}

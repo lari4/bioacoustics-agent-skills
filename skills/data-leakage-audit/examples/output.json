@@ -1,0 +1,13 @@
+{
+  "collisions": 1,
+  "shared": [
+    [
+      "parent",
+      "r1",
+      [
+        "test",
+        "train"
+      ]
+    ]
+  ]
+}

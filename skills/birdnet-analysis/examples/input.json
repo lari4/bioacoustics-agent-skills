@@ -1,0 +1,19 @@
+{
+  "rows": [
+    [
+      "r1",
+      0,
+      3,
+      "Parus major",
+      0.9
+    ],
+    [
+      "r1",
+      3,
+      6,
+      "Parus major",
+      0.3
+    ]
+  ],
+  "threshold": 0.7
+}

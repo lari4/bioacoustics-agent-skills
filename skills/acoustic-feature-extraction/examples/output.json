@@ -1,0 +1,6 @@
+{
+  "centroid_hz": 200.0,
+  "spread_hz": 70.71067811865476,
+  "peak_hz": 200,
+  "rolloff85_hz": 300
+}

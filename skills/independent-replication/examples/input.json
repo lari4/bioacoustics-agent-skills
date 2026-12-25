@@ -1,0 +1,15 @@
+{
+  "original": {
+    "ids": [
+      "A"
+    ],
+    "effect": 0.2
+  },
+  "replication": {
+    "ids": [
+      "B"
+    ],
+    "effect": 0.22
+  },
+  "tolerance": 0.05
+}

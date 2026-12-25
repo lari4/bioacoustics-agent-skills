@@ -1,0 +1,12 @@
+{
+  "accuracy": 0.5,
+  "seen_fraction": 1,
+  "training_counts": {
+    "a": {
+      "x": 1
+    },
+    "b": {
+      "y": 1
+    }
+  }
+}

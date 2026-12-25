@@ -1,0 +1,125 @@
+{
+  "bioacoustic-analysis": [
+    "duration_s",
+    1
+  ],
+  "bird-vocalization-segmentation": [
+    "count",
+    1
+  ],
+  "spectrogram-analysis": [
+    "frames",
+    3
+  ],
+  "acoustic-feature-extraction": [
+    "centroid_hz",
+    200
+  ],
+  "birdnet-analysis": [
+    "retained",
+    1
+  ],
+  "perch-embeddings": [
+    "nearest",
+    "b"
+  ],
+  "soundscape-analysis": [
+    "sites",
+    2
+  ],
+  "acoustic-noise-control": [
+    "snr_db",
+    10
+  ],
+  "animal-communication-analysis": [
+    "difference",
+    0.5
+  ],
+  "vocal-repertoire-discovery": [
+    "types",
+    2
+  ],
+  "unsupervised-unit-discovery": [
+    "assignments",
+    [
+      0,
+      0,
+      1,
+      1
+    ]
+  ],
+  "sequence-grammar-analysis": [
+    "transitions",
+    3
+  ],
+  "turn-taking-analysis": [
+    "overlaps",
+    1
+  ],
+  "information-theory-analysis": [
+    "mi_bits",
+    1
+  ],
+  "context-signal-association": [
+    "per_minute",
+    {
+      "flight": 4,
+      "rest": 0
+    }
+  ],
+  "individual-identity-control": [
+    "accuracy",
+    0.5
+  ],
+  "cross-species-comparison": [
+    "means",
+    {
+      "A": 3,
+      "B": 1
+    }
+  ],
+  "compositionality-testing": [
+    "mae_gain",
+    1
+  ],
+  "hypothesis-falsification": [
+    "status",
+    "below_prediction"
+  ],
+  "null-model-design": [
+    "variable_bouts",
+    1
+  ],
+  "permutation-testing": [
+    "p_two_sided",
+    0.25
+  ],
+  "data-leakage-audit": [
+    "collisions",
+    1
+  ],
+  "confounder-detection": [
+    "total_variation",
+    0.5
+  ],
+  "multiple-testing-control": [
+    "reject",
+    [
+      true,
+      false,
+      false
+    ]
+  ],
+  "independent-replication": [
+    "disjoint",
+    true
+  ],
+  "negative-result-reporting": [
+    "inside_region",
+    false
+  ],
+  "scientific-claim-audit": [
+    "flagged",
+    1
+  ]
+}

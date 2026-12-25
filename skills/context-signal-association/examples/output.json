@@ -1,0 +1,10 @@
+{
+  "per_minute": {
+    "flight": 4.0,
+    "rest": 0.0
+  },
+  "seconds": {
+    "flight": 30,
+    "rest": 60
+  }
+}

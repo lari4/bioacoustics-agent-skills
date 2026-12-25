@@ -1,0 +1,57 @@
+"""Generate a seeded null sequence preserving label counts and length within each bout."""
+
+import json
+import random
+import sys
+from collections import Counter
+from pathlib import Path
+
+
+def check(ok):
+    if not ok:
+        raise ValueError("Invalid input: check the constraints in SKILL.md")
+
+
+def integer(x):
+    check(type(x) is int)
+    return x
+
+
+def token(x):
+    check(isinstance(x, str) and x.strip())
+    return x
+
+
+def seq(x):
+    check(isinstance(x, list) and x)
+    return x
+
+
+def tokens(x):
+    return [token(v) for v in seq(x)]
+
+
+def analyze(d):
+    rng = random.Random(integer(d["seed"]))
+    bouts = [tokens(row) for row in seq(d["bouts"])]
+    out = [rng.sample(r, len(r)) for r in bouts]
+    check(all(Counter(a) == Counter(b) for a, b in zip(bouts, out)))
+    return dict(shuffled=out, variable_bouts=sum(len(set(r)) > 1 for r in bouts))
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        sys.exit("Usage: python3 analyze.py INPUT.json")
+    try:
+        payload = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+        print(json.dumps(analyze(payload), indent=2, allow_nan=False))
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        AttributeError,
+        ArithmeticError,
+        IndexError,
+    ) as error:
+        sys.exit(f"Input error: {error}")

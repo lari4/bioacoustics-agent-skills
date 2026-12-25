@@ -1,0 +1,18 @@
+{
+  "fields": [
+    "parent",
+    "caller"
+  ],
+  "rows": [
+    {
+      "split": "train",
+      "parent": "r1",
+      "caller": "A"
+    },
+    {
+      "split": "test",
+      "parent": "r1",
+      "caller": "B"
+    }
+  ]
+}

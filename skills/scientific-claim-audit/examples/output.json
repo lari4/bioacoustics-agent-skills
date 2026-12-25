@@ -1,0 +1,12 @@
+{
+  "flagged": 1,
+  "issues": {
+    "C1": {
+      "missing_checks": [
+        "confounders"
+      ],
+      "unknown": [],
+      "no_evidence": false
+    }
+  }
+}
