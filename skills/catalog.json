@@ -287,6 +287,15 @@
       "status": "sources-pending",
       "template": "2",
       "path": "skills/inter-annotator-agreement/SKILL.md"
+    },
+    {
+      "name": "detector-performance-evaluation",
+      "summary": "Score a detector against reference annotations with event-level precision, recall, F1 and average precision.",
+      "description": "Score a detector against reference annotations with event-level precision, recall, F1 and average precision. Use when comparing detected events with hand-made annotations of the same recordings, or reporting precision and recall per label at a score threshold. Not for agreement between annotators (use inter-annotator-agreement) or for filtering BirdNET detections (use birdnet-analysis).",
+      "category": "data-readiness",
+      "status": "sources-pending",
+      "template": "2",
+      "path": "skills/detector-performance-evaluation/SKILL.md"
     }
   ]
 }

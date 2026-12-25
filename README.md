@@ -1,6 +1,6 @@
 # Bioacoustics Agent Skills
 
-**32 portable skills for studying animal sounds, from field recordings to evidence review.**
+**33 portable skills for studying animal sounds, from field recordings to evidence review.**
 
 Use these workflows with whale codas, frog choruses, bat pulses, bird song,
 insect stridulation or other animal signals. Choose a method by the question,
@@ -93,7 +93,7 @@ or translation system is included.
 | [negative-result-reporting](skills/negative-result-reporting/SKILL.md) | Distinguish imprecise negative findings from intervals confined to a negligible effect region. |
 | [scientific-claim-audit](skills/scientific-claim-audit/SKILL.md) | Trace manuscript claims to evidence and flag unsupported causal or semantic language. |
 
-## Data readiness · 5
+## Data readiness · 6
 
 | Skill | What it does |
 | --- | --- |
@@ -102,6 +102,7 @@ or translation system is included.
 | [acoustic-units-and-calibration](skills/acoustic-units-and-calibration/SKILL.md) (sources pending) | Convert digital full-scale levels to calibrated sound levels with explicit references, or name the missing calibration constant. |
 | [annotation-format-conversion](skills/annotation-format-conversion/SKILL.md) (sources pending) | Convert Raven, Audacity or BirdNET annotation tables to one event format and flag rows that cannot be right. |
 | [inter-annotator-agreement](skills/inter-annotator-agreement/SKILL.md) (sources pending) | Measure how far annotators agree on the labels of the same items with Krippendorff's alpha and Cohen's kappa. |
+| [detector-performance-evaluation](skills/detector-performance-evaluation/SKILL.md) (sources pending) | Score a detector against reference annotations with event-level precision, recall, F1 and average precision. |
 
 Sources pending: at least one formula or threshold is not yet confirmed against a primary source.
 

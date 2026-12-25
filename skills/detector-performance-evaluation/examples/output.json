@@ -1,0 +1,71 @@
+{
+  "outcome": "finding",
+  "reasons": [
+    "label 'call': recall 0.500000 is below minimum_recall 0.600000"
+  ],
+  "labels": {
+    "call": {
+      "true_positives": 1,
+      "false_positives": 0,
+      "false_negatives": 1,
+      "precision": 1.0,
+      "recall": 0.5,
+      "f1": 0.6666666666666666,
+      "precision_interval": [
+        0.206549,
+        1.0
+      ],
+      "recall_interval": [
+        0.094531,
+        0.905469
+      ],
+      "average_precision": 1.0
+    },
+    "song": {
+      "true_positives": 2,
+      "false_positives": 1,
+      "false_negatives": 0,
+      "precision": 0.6666666666666666,
+      "recall": 1.0,
+      "f1": 0.8,
+      "precision_interval": [
+        0.20766,
+        0.938508
+      ],
+      "recall_interval": [
+        0.34238,
+        1.0
+      ],
+      "average_precision": 0.8333333333333334
+    }
+  },
+  "pooled": {
+    "true_positives": 3,
+    "false_positives": 1,
+    "false_negatives": 1,
+    "precision": 0.75,
+    "recall": 0.75,
+    "f1": 0.75,
+    "precision_interval": [
+      0.300642,
+      0.954413
+    ],
+    "recall_interval": [
+      0.300642,
+      0.954413
+    ],
+    "average_precision": 0.8041666666666667
+  },
+  "recordings": {
+    "pond-01.wav": {
+      "true_positives": 2,
+      "false_positives": 1,
+      "false_negatives": 0
+    },
+    "pond-02.wav": {
+      "true_positives": 1,
+      "false_positives": 0,
+      "false_negatives": 1
+    }
+  }
+}

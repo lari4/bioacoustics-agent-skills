@@ -141,5 +141,9 @@
   "inter-annotator-agreement": [
     "outcome",
     "finding"
+  ],
+  "detector-performance-evaluation": [
+    "outcome",
+    "finding"
   ]
 }

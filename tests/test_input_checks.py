@@ -3080,3 +3080,1047 @@ class InterAnnotatorAgreementTests(InputCheckTests):
         self.assertEqual(result.stdout, "")
         self.assertTrue(result.stderr.startswith("Input error: "), result.stderr)
         self.assertIn("differ in length", result.stderr)
+
+
+def normal_quantile(p):
+    """Return the standard normal quantile by bisection on math.erf.
+
+    The helper takes it from statistics.NormalDist, which uses another method.
+    """
+    low, high = 0.0, 10.0
+    for _ in range(200):
+        middle = (low + high) / 2
+        if (1 + math.erf(middle / math.sqrt(2))) / 2 < p:
+            low = middle
+        else:
+            high = middle
+    return (low + high) / 2
+
+
+def wilson_limits(hits, n, level):
+    """Return the Wilson limits as the roots of a quadratic, without the helper.
+
+    The interval holds every proportion p that the test of NIST section 7.2.4
+    does not reject: (hits / n - p)^2 <= z^2 * p * (1 - p) / n. Its limits are
+    the roots of (n + z^2) * p^2 - (2 * hits + z^2) * p + hits^2 / n = 0. The
+    helper uses the closed form of NIST section 7.2.4.1 instead. Both round
+    to six decimals.
+    """
+    z = normal_quantile((1 + level) / 2)
+    a, b, c = n + z * z, -(2 * hits + z * z), hits * hits / n
+    root = math.sqrt(b * b - 4 * a * c)
+    return [round((-b - root) / (2 * a), 6), round((-b + root) / (2 * a), 6)]
+
+
+class DetectorPerformanceEvaluationTests(InputCheckTests):
+    """Event-level precision and recall of a detector against reference events."""
+
+    NAME = "detector-performance-evaluation"
+    OUTPUT_KEYS = "outcome reasons labels pooled recordings".split()
+    COUNT_KEYS = "true_positives false_positives false_negatives".split()
+    RESULT_KEYS = COUNT_KEYS + (
+        "precision recall f1 precision_interval recall_interval average_precision"
+    ).split()
+    IOU = {"method": "iou", "threshold": 0.5}
+
+    @staticmethod
+    def event(start, end, label="song", score=None, recording="a.wav"):
+        """Return an event. With a score it is a detection."""
+        event = {"recording": recording, "start_s": start, "end_s": end, "label": label}
+        if score is not None:
+            event["score"] = score
+        return event
+
+    def case(self, **changes):
+        """Return the input of the worked example: four reference events."""
+        event = self.event
+        data = {
+            "reference": [
+                event(1.0, 2.0, "song", recording="pond-01.wav"),
+                event(7.0, 8.0, "call", recording="pond-01.wav"),
+                event(2.0, 3.0, "song", recording="pond-02.wav"),
+                event(6.0, 7.0, "call", recording="pond-02.wav"),
+            ],
+            "detections": [
+                event(1.2, 2.2, "song", 0.9, "pond-01.wav"),
+                event(7.1, 8.1, "song", 0.8, "pond-01.wav"),
+                event(7.0, 8.0, "call", 0.7, "pond-01.wav"),
+                event(1.9, 3.1, "song", 0.6, "pond-02.wav"),
+                event(6.2, 7.0, "call", 0.3, "pond-02.wav"),
+            ],
+            "match": {"method": "iou", "threshold": 0.5},
+            "score_threshold": 0.5,
+            "confidence_level": 0.95,
+            "minimum_precision": 0.6,
+            "minimum_recall": 0.6,
+        }
+        data.update(changes)
+        return data
+
+    def evaluate(self, reference, detections, **changes):
+        """Run the helper with IoU 0.5, score threshold 0.5 and level 0.95."""
+        data = {
+            "reference": reference,
+            "detections": detections,
+            "match": self.IOU,
+            "score_threshold": 0.5,
+            "confidence_level": 0.95,
+        }
+        data.update(changes)
+        output = run(self.NAME, **data)
+        self.assertEqual(check_outcome(output), [])
+        self.assertEqual(list(output), self.OUTPUT_KEYS)
+        for result in [output["pooled"], *output["labels"].values()]:
+            self.assertEqual(list(result), self.RESULT_KEYS)
+        for result in output["recordings"].values():
+            self.assertEqual(list(result), self.COUNT_KEYS)
+        return output
+
+    def counts(self, result):
+        """Return true positives, false positives and false negatives."""
+        return [result[key] for key in self.COUNT_KEYS]
+
+    def tally(self, hits, false, missed, **changes):
+        """Run the helper on events that give the three counts for one label.
+
+        Each reference event has its own second. A hit is a detection on the
+        second of a reference event, and a false detection is far from all.
+        """
+        reference = [self.event(10 * i, 10 * i + 1) for i in range(hits + missed)]
+        detections = [self.event(10 * i, 10 * i + 1, score=0.9) for i in range(hits)]
+        detections += [
+            self.event(10 * i + 5, 10 * i + 6, score=0.9) for i in range(false)
+        ]
+        return self.evaluate(reference, detections, **changes)
+
+    def result(self, *values):
+        return dict(zip(self.RESULT_KEYS, values))
+
+    def assert_same(self, got, want, path="output"):
+        """Compare two outputs in full: the keys in their order and every value.
+
+        Floats are compared to twelve places, the rest exactly.
+        """
+        if isinstance(want, dict):
+            self.assertEqual(list(got), list(want), path)
+            for key in want:
+                self.assert_same(got[key], want[key], f"{path}.{key}")
+        elif isinstance(want, list):
+            self.assertEqual(len(got), len(want), path)
+            for n, (a, b) in enumerate(zip(got, want)):
+                self.assert_same(a, b, f"{path}[{n}]")
+        elif isinstance(want, float):
+            self.assertIsInstance(got, float, path)
+            self.assertAlmostEqual(got, want, places=12, msg=path)
+        else:
+            self.assertEqual(got, want, path)
+
+    def test_worked_example(self):
+        # By hand, with IoU = shared time / time covered by either event.
+        # Matching, highest score first, within one recording and label:
+        # 0.9 song 1.2-2.2 against song 1.0-2.0: 0.8 / 1.2 = 2/3, a match.
+        # 0.8 song 7.1-8.1 in pond-01: the only event there is a call, and the
+        #     song 1.0-2.0 shares no time with it: false.
+        # 0.7 call 7.0-8.0 against call 7.0-8.0: IoU 1, a match.
+        # 0.6 song 1.9-3.1 against song 2.0-3.0: 1.0 / 1.2 = 5/6, a match.
+        # 0.3 call 6.2-7.0 against call 6.0-7.0: 0.8 / 1.0, a match, but the
+        #     score is below the threshold 0.5.
+        # At the threshold:
+        # song: 2 true, 1 false, 0 missed: precision 2/3, recall 2/2,
+        #     F1 = 2 * 2 / (2 * 2 + 1 + 0) = 4/5.
+        # call: 1 true, 0 false, 1 missed: precision 1/1, recall 1/2,
+        #     F1 = 2 / (2 + 0 + 1) = 2/3. Recall 0.5 is below the minimum 0.6.
+        # pooled: 3 true, 1 false, 1 missed: precision 3/4, recall 3/4,
+        #     F1 = 6 / (6 + 1 + 1) = 3/4.
+        # pond-01: both events found and one false song. pond-02: the song
+        #     found, the call missed.
+        # Average precision, a step for each score, recall gain * precision:
+        # song, 2 events: 0.9 true 1/2 * 1/1, 0.8 false, 0.6 true 1/2 * 2/3:
+        #     1/2 + 1/3 = 5/6.
+        # call, 2 events: 0.7 true 1/2 * 1/1, 0.3 true 1/2 * 2/2: 1.
+        # pooled, 4 events: 0.9 true 1/4 * 1/1, 0.8 false, 0.7 true 1/4 * 2/3,
+        #     0.6 true 1/4 * 3/4, 0.3 true 1/4 * 4/5:
+        #     1/4 + 1/6 + 3/16 + 1/5 = (60 + 40 + 45 + 48) / 240 = 193/240.
+        # The Wilson limits are an independent calculation: wilson_limits.
+        example = SKILLS / self.NAME / "examples"
+        data = json.loads(read_utf8(example / "input.json"))
+        self.assertEqual(data, self.case())
+        output = run(self.NAME, **data)
+        self.assert_outcome(output, "finding")
+
+        def limits(hits, n):
+            return wilson_limits(hits, n, 0.95)
+
+        want = {
+            "outcome": "finding",
+            "reasons": [
+                "label 'call': recall 0.500000 is below minimum_recall 0.600000"
+            ],
+            "labels": {
+                "call": self.result(
+                    1, 0, 1, 1.0, 0.5, 2 / 3, limits(1, 1), limits(1, 2), 1.0
+                ),
+                "song": self.result(
+                    2, 1, 0, 2 / 3, 1.0, 0.8, limits(2, 3), limits(2, 2), 5 / 6
+                ),
+            },
+            "pooled": self.result(
+                3, 1, 1, 0.75, 0.75, 0.75, limits(3, 4), limits(3, 4), 193 / 240
+            ),
+            "recordings": {
+                "pond-01.wav": dict(zip(self.COUNT_KEYS, (2, 1, 0))),
+                "pond-02.wav": dict(zip(self.COUNT_KEYS, (1, 0, 1))),
+            },
+        }
+        self.assert_same(output, want)
+        # The fractions and the rounded limits are met to the last digit.
+        self.assertEqual(output, want)
+        # The limits, to check the copy made here: 1 of 1 gives
+        # 1 / (1 + z^2) with z = 1.959964, which is 0.206549, to 1.
+        self.assertEqual(limits(1, 1), [0.206549, 1.0])
+        # The committed output was written from the same derivation.
+        self.assertEqual(json.loads(read_utf8(example / "output.json")), want)
+
+    def test_wilson_limits_by_hand(self):
+        # By hand from the quadratic at wilson_limits. With every one of n
+        # found it is (n + z^2) p^2 - (2 n + z^2) p + n = 0, with the roots
+        # n / (n + z^2) and 1. With none of n found it is
+        # (n + z^2) p^2 - z^2 p = 0, with the roots 0 and z^2 / (n + z^2).
+        z = normal_quantile(0.975)
+        # Published value: z is -1.645 for a one-sided 95 % limit in NIST
+        # section 7.2.4.1, which is the two-sided 90 % quantile.
+        self.assertEqual(round(normal_quantile(0.95), 3), 1.645)
+        for n in (1, 2, 7, 40):
+            with self.subTest(n=n):
+                found = self.tally(n, 0, 0)["pooled"]
+                missed = self.tally(0, n, n)["pooled"]
+                for key in ("precision_interval", "recall_interval"):
+                    self.assertEqual(found[key], [round(n / (n + z * z), 6), 1.0])
+                    self.assertEqual(
+                        missed[key], [0.0, round(z * z / (n + z * z), 6)]
+                    )
+                    # Rounding a limit just below 0 must not leave -0.0, which
+                    # is equal to 0.0 and is printed with its sign.
+                    self.assertEqual(math.copysign(1, missed[key][0]), 1)
+
+    def test_published_wilson_example(self):
+        # Published example: NIST/SEMATECH e-Handbook, section 7.2.4.1, gives
+        # the one-sided 95 % lower limit 0.09577 for a proportion of 0.13 in
+        # a sample of 200. A one-sided 95 % limit is the limit of a two-sided
+        # 90 % interval. Here 26 of 200 detections are true, so the precision
+        # is 0.13.
+        output = self.tally(26, 174, 0, confidence_level=0.9)
+        self.assertEqual(self.counts(output["pooled"]), [26, 174, 0])
+        self.assertEqual(output["pooled"]["precision"], 0.13)
+        self.assertEqual(round(output["pooled"]["precision_interval"][0], 5), 0.09577)
+
+    def test_wilson_limits_solve_the_test_equation(self):
+        # Independent calculation and property: at each limit p the test
+        # statistic of NIST section 7.2.4 equals the quantile, so
+        # n * (hits / n - p)^2 = z^2 * p * (1 - p), and the observed
+        # proportion lies between the limits.
+        rng = random.Random(7)
+        for number in range(40):
+            hits, false, missed = (rng.randint(0, 12) for _ in range(3))
+            level = rng.choice([0.8, 0.9, 0.95, 0.99])
+            z = normal_quantile((1 + level) / 2)
+            output = self.tally(hits, false, missed, confidence_level=level)
+            for key, n in [("precision", hits + false), ("recall", hits + missed)]:
+                interval = output["pooled"][f"{key}_interval"]
+                with self.subTest(number, key=key, hits=hits, n=n, level=level):
+                    if n == 0:
+                        self.assertIsNone(interval)
+                        self.assertIsNone(output["pooled"][key])
+                        continue
+                    self.assertEqual(output["pooled"][key], hits / n)
+                    self.assertEqual(interval, wilson_limits(hits, n, level))
+                    low, high = interval
+                    self.assertTrue(0 <= low <= hits / n <= high <= 1, interval)
+                    # The limits are rounded to six decimals, and n is at
+                    # most 24, so the two sides differ by less than 0.0001.
+                    for p in interval:
+                        self.assertAlmostEqual(
+                            n * (hits / n - p) ** 2, z * z * p * (1 - p), delta=1e-4
+                        )
+
+    def test_iou_matching(self):
+        event = self.event
+        for label, reference, detection, threshold, want in [
+            # By hand: the events share 1 s of the 2 s they cover, IoU 1/2.
+            ("at the threshold", (0.5, 1.5), (0.5, 2.5), 0.5, [1, 0, 0]),
+            ("below the threshold", (0.5, 1.5), (0.5, 2.5), 0.51, [0, 1, 1]),
+            # They share 1 s of 1.5 s, IoU 2/3.
+            ("above the threshold", (0.5, 1.5), (0, 1.5), 0.66, [1, 0, 0]),
+            ("below a higher threshold", (0.5, 1.5), (0, 1.5), 0.67, [0, 1, 1]),
+            # They share 0.1 s of the 0.2 s they cover. In binary floating
+            # point (0.3 - 0.2) / (0.3 - 0.1) is just below 1/2. The helper
+            # reads the numbers as the decimal fractions they were written as.
+            ("at the threshold in decimals", (0.2, 0.3), (0.1, 0.3), 0.5, [1, 0, 0]),
+            # The same bounds give IoU 1.
+            ("the same bounds", (0.5, 1.5), (0.5, 1.5), 1, [1, 0, 0]),
+            ("nearly the same bounds", (0.5, 1.5), (0.5, 1.4), 1, [0, 1, 1]),
+            # Events that only touch share no time.
+            ("touching", (0.5, 1.5), (1.5, 2.5), 0.01, [0, 1, 1]),
+        ]:
+            with self.subTest(label):
+                output = self.evaluate(
+                    [event(*reference)],
+                    [event(*detection, score=0.9)],
+                    match={"method": "iou", "threshold": threshold},
+                )
+                self.assertEqual(self.counts(output["pooled"]), want)
+        self.assertLess((0.3 - 0.2) / (0.3 - 0.1), 0.5)
+
+    def test_onset_offset_matching(self):
+        event = self.event
+
+        def rule(onset, offset):
+            return {
+                "method": "onset_offset",
+                "onset_tolerance_s": onset,
+                "offset_tolerance_s": offset,
+            }
+
+        for label, detection, match, want in [
+            ("inside both tolerances", (1.1, 2.4), rule(0.2, 0.5), [1, 0, 0]),
+            ("onset too early", (0.7, 2.0), rule(0.2, 0.5), [0, 1, 1]),
+            ("offset too late", (1.0, 2.6), rule(0.2, 0.5), [0, 1, 1]),
+            ("onset at the tolerance", (0.8, 2.0), rule(0.2, 0), [1, 0, 0]),
+            ("onset past the tolerance", (0.79, 2.0), rule(0.2, 0), [0, 1, 1]),
+            ("offset at the tolerance", (1.0, 1.5), rule(0, 0.5), [1, 0, 0]),
+            ("no tolerance, same bounds", (1.0, 2.0), rule(0, 0), [1, 0, 0]),
+            ("no tolerance, other end", (1.0, 2.001), rule(0, 0), [0, 1, 1]),
+        ]:
+            with self.subTest(label):
+                output = self.evaluate(
+                    [event(1.0, 2.0)], [event(*detection, score=0.9)], match=match
+                )
+                self.assertEqual(self.counts(output["pooled"]), want)
+        # In binary floating point 0.8 - 0.6 is above 0.2. The helper reads
+        # decimal fractions, so these onsets differ by the tolerance.
+        self.assertGreater(0.8 - 0.6, 0.2)
+        output = self.evaluate(
+            [event(0.6, 2.0)], [event(0.8, 2.0, score=0.9)], match=rule(0.2, 0)
+        )
+        self.assertEqual(self.counts(output["pooled"]), [1, 0, 0])
+        # The rule asks for no shared time: a short event next to its
+        # reference event matches when both ends are within the tolerances.
+        output = self.evaluate(
+            [event(1.0, 1.1)], [event(1.1, 1.2, score=0.9)], match=rule(0.1, 0.1)
+        )
+        self.assertEqual(self.counts(output["pooled"]), [1, 0, 0])
+
+    def test_a_reference_event_is_matched_at_most_once(self):
+        event = self.event
+        # Two detections lie on one reference event. The one with the higher
+        # score takes it, whichever comes first in the input. The threshold
+        # 0.5 is between the scores, so the counts show which one it was.
+        on_event = [event(1.0, 2.0, score=0.9), event(1.1, 2.0, score=0.4)]
+        for detections in (on_event, on_event[::-1]):
+            output = self.evaluate([event(1.0, 2.0)], detections)
+            self.assertEqual(self.counts(output["pooled"]), [1, 0, 0])
+        # With the scores swapped the detection above the threshold is the
+        # second on the event, and it is a false positive.
+        on_event = [event(1.0, 2.0, score=0.4), event(1.1, 2.0, score=0.9)]
+        for detections in (on_event, on_event[::-1]):
+            output = self.evaluate([event(1.0, 2.0)], detections)
+            self.assertEqual(self.counts(output["pooled"]), [1, 0, 0])
+            output = self.evaluate([event(1.0, 2.0)], detections, score_threshold=0.3)
+            self.assertEqual(self.counts(output["pooled"]), [1, 1, 0])
+
+    def test_the_largest_overlap_is_taken(self):
+        event = self.event
+        match = {"method": "iou", "threshold": 0.2}
+        reference = [event(0, 2), event(2, 4)]
+        # By hand: the detection 1-4 has IoU 1/4 with the event 0-2 and 2/3
+        # with the event 2-4, and takes the second. The detection 2-4 then
+        # finds its event taken and shares no time with the other: 1 true,
+        # 1 false, 1 missed. Taking the first event that fits would give 2
+        # true.
+        detections = [event(1, 4, score=0.9), event(2, 4, score=0.8)]
+        output = self.evaluate(reference, detections, match=match)
+        self.assertEqual(self.counts(output["pooled"]), [1, 1, 1])
+        # The detection 1-3 has IoU 1/3 with both events and takes the one
+        # that is listed first. The detection 0-2 then finds its event taken.
+        detections = [event(1, 3, score=0.9), event(0, 2, score=0.8)]
+        output = self.evaluate(reference, detections, match=match)
+        self.assertEqual(self.counts(output["pooled"]), [1, 1, 1])
+        output = self.evaluate(reference[::-1], detections, match=match)
+        self.assertEqual(self.counts(output["pooled"]), [2, 0, 0])
+
+    def test_equal_scores_are_taken_in_input_order(self):
+        event = self.event
+        match = {"method": "iou", "threshold": 0.2}
+        reference = [event(0, 2), event(2, 4)]
+        # By hand: the wide detection 0.5-3 has IoU 1.5 / 3 = 1/2 with the
+        # event 0-2 and 1 / 3.5 = 2/7 with the event 2-4. The narrow one
+        # fits the event 0-2 alone. If the wide one goes first it takes the
+        # event 0-2 and the narrow one is false. If the narrow one goes
+        # first, the wide one takes the event 2-4.
+        wide, narrow = event(0.5, 3, score=0.7), event(0, 2, score=0.7)
+        output = self.evaluate(reference, [wide, narrow], match=match)
+        self.assertEqual(self.counts(output["pooled"]), [1, 1, 1])
+        output = self.evaluate(reference, [narrow, wide], match=match)
+        self.assertEqual(self.counts(output["pooled"]), [2, 0, 0])
+        # A higher score goes first wherever it is in the input.
+        wide = event(0.5, 3, score=0.8)
+        for detections in ([wide, narrow], [narrow, wide]):
+            output = self.evaluate(reference, detections, match=match)
+            self.assertEqual(self.counts(output["pooled"]), [1, 1, 1])
+
+    def test_other_recordings_and_labels_never_match(self):
+        event = self.event
+        # The same second in another recording: one false, one missed.
+        output = self.evaluate(
+            [event(1, 2)], [event(1, 2, score=0.9, recording="b.wav")]
+        )
+        self.assertEqual(self.counts(output["pooled"]), [0, 1, 1])
+        self.assertEqual(self.counts(output["recordings"]["a.wav"]), [0, 0, 1])
+        self.assertEqual(self.counts(output["recordings"]["b.wav"]), [0, 1, 0])
+        # The same second under another label, also where only the case or a
+        # space differs: labels are compared as written.
+        for other in ("call", "Song", "song "):
+            with self.subTest(other=other):
+                output = self.evaluate(
+                    [event(1, 2, "song")], [event(1, 2, other, score=0.9)]
+                )
+                self.assertEqual(sorted(output["labels"]), sorted(["song", other]))
+                self.assertEqual(self.counts(output["labels"]["song"]), [0, 0, 1])
+                self.assertEqual(self.counts(output["labels"][other]), [0, 1, 0])
+                self.assertEqual(self.counts(output["pooled"]), [0, 1, 1])
+
+    def test_results_per_label_and_counts_per_recording(self):
+        event = self.event
+        # By hand. a.wav: the song is found, the call is missed, and one call
+        # detection is false. b.wav: the call is found and a second detection
+        # on it is false; the song detection there has the score 0.2.
+        reference = [
+            event(1, 2, "song", recording="a.wav"),
+            event(5, 6, "call", recording="a.wav"),
+            event(1, 2, "call", recording="b.wav"),
+        ]
+        detections = [
+            event(1, 2, "song", 0.9, "a.wav"),
+            event(8, 9, "call", 0.8, "a.wav"),
+            event(1, 2, "call", 0.7, "b.wav"),
+            event(1, 2, "call", 0.6, "b.wav"),
+            event(4, 5, "song", 0.2, "b.wav"),
+        ]
+        output = self.evaluate(reference, detections)
+        self.assertEqual(list(output["labels"]), ["call", "song"])
+        self.assertEqual(list(output["recordings"]), ["a.wav", "b.wav"])
+        self.assertEqual(self.counts(output["labels"]["song"]), [1, 0, 0])
+        self.assertEqual(self.counts(output["labels"]["call"]), [1, 2, 1])
+        self.assertEqual(self.counts(output["pooled"]), [2, 2, 1])
+        self.assertEqual(self.counts(output["recordings"]["a.wav"]), [1, 1, 1])
+        self.assertEqual(self.counts(output["recordings"]["b.wav"]), [1, 1, 0])
+        # call: precision 1/3, recall 1/2, F1 = 2 / (2 + 2 + 1) = 2/5.
+        call = output["labels"]["call"]
+        self.assertEqual(call["precision"], 1 / 3)
+        self.assertEqual(call["recall"], 0.5)
+        self.assertEqual(call["f1"], 0.4)
+        # Its steps: 0.8 false, 0.7 true 1/2 * 1/2, 0.6 false: 1/4.
+        self.assertEqual(call["average_precision"], 0.25)
+        # song, 1 event: 0.9 true 1/1 * 1/1, then 0.2 false: 1.
+        self.assertEqual(output["labels"]["song"]["average_precision"], 1.0)
+        # pooled, 3 events: 0.9 true 1/3 * 1/1, 0.8 false, 0.7 true
+        # 1/3 * 2/3, 0.6 and 0.2 false: 1/3 + 2/9 = 5/9.
+        self.assertEqual(output["pooled"]["average_precision"], 5 / 9)
+
+    def test_average_precision_by_hand(self):
+        event = self.event
+        reference = [event(10 * i, 10 * i + 1) for i in range(3)]
+        true_9, true_8 = event(0, 1, score=0.9), event(10, 11, score=0.8)
+        false_8, false_5 = event(4, 5, score=0.8), event(14, 15, score=0.5)
+        # By hand, 3 reference events, one never found. Equal scores are one
+        # step, because no threshold separates them:
+        # 0.9: 1 true of 1, recall 1/3: 1/3 * 1/1.
+        # 0.8: 2 true of 3, recall 2/3: 1/3 * 2/3.
+        # 0.5: 2 true of 4, no gain.
+        # 1/3 + 2/9 = 5/9. Taking the two 0.8 one at a time would give 2/3
+        # with the true one first.
+        for detections in (
+            [true_9, true_8, false_8, false_5],
+            [false_5, false_8, true_8, true_9],
+        ):
+            output = self.evaluate(reference, detections)
+            self.assertEqual(output["pooled"]["average_precision"], 5 / 9)
+            self.assertEqual(output["labels"]["song"]["average_precision"], 5 / 9)
+            self.assertEqual(self.counts(output["pooled"]), [2, 2, 1])
+        # The score threshold does not enter: the whole ranking is used.
+        for threshold in (0, 0.85, 2):
+            output = self.evaluate(
+                reference, [true_9, true_8, false_8, false_5], score_threshold=threshold
+            )
+            self.assertEqual(output["pooled"]["average_precision"], 5 / 9)
+        # Every event found by the top of the ranking gives 1, and false
+        # detections below them change nothing.
+        found = [event(10 * i, 10 * i + 1, score=0.9 - i / 10) for i in range(3)]
+        output = self.evaluate(reference, found + [false_5])
+        self.assertEqual(output["pooled"]["average_precision"], 1.0)
+        # One false detection on top: 1/3 * (1/2 + 2/3 + 3/4) = 23/36.
+        output = self.evaluate(reference, found + [event(4, 5, score=0.95)])
+        self.assertEqual(output["pooled"]["average_precision"], 23 / 36)
+        # Without a detection no step adds recall, and the sum is 0.
+        output = self.evaluate(reference, [])
+        self.assertEqual(output["pooled"]["average_precision"], 0.0)
+        # Without a reference event recall has no denominator.
+        output = self.evaluate([], [false_5])
+        self.assertIsNone(output["pooled"]["average_precision"])
+
+    def random_case(self, rng):
+        """Return invented events that sit on whole seconds ten seconds apart.
+
+        Two events share time only when they sit on the same second, and
+        their IoU is then 1.
+        """
+
+        def events(count, scored):
+            rows = []
+            for _ in range(count):
+                slot = 10 * rng.randint(0, 3)
+                row = self.event(
+                    slot,
+                    slot + 1,
+                    rng.choice(["song", "call"]),
+                    rng.choice([0.2, 0.4, 0.6, 0.8]) if scored else None,
+                    rng.choice(["a.wav", "b.wav"]),
+                )
+                rows.append(row)
+            return rows
+
+        return events(rng.randint(0, 8), False), events(rng.randint(0, 10), True)
+
+    def test_counts_equal_a_slot_by_slot_count(self):
+        # Independent calculation: with the events of random_case, the
+        # detections on one second of one recording and label can take as
+        # many reference events as lie there, highest scores first. Within
+        # one score the order does not change how many are true at a
+        # threshold, since equal scores are on the same side of it.
+        rng = random.Random(11)
+        for number in range(60):
+            reference, detections = self.random_case(rng)
+            threshold = rng.choice([0.1, 0.4, 0.5, 0.9])
+            place = ("recording", "label", "start_s")
+
+            def where(event):
+                return tuple(event[key] for key in place)
+
+            there = Counter(where(event) for event in reference)
+            true = Counter()
+            false = Counter()
+            for slot in {where(event) for event in detections}:
+                scores = [e["score"] for e in detections if where(e) == slot]
+                for rank, score in enumerate(sorted(scores, reverse=True)):
+                    if score >= threshold:
+                        (true if rank < there[slot] else false)[slot] += 1
+            with self.subTest(number, reference=reference, detections=detections):
+                output = self.evaluate(reference, detections, score_threshold=threshold)
+                for index, key in ((0, "recordings"), (1, "labels")):
+                    names = {e[place[index]] for e in reference + detections}
+                    self.assertEqual(set(output[key]), names)
+                    for name, result in output[key].items():
+                        tp, fp, events = (
+                            sum(n for slot, n in tally.items() if slot[index] == name)
+                            for tally in (true, false, there)
+                        )
+                        self.assertEqual(self.counts(result), [tp, fp, events - tp])
+                self.assertEqual(
+                    self.counts(output["pooled"]),
+                    [
+                        sum(true.values()),
+                        sum(false.values()),
+                        len(reference) - sum(true.values()),
+                    ],
+                )
+
+    def test_average_precision_is_the_step_sum_over_thresholds(self):
+        # Independent calculation from the definition: with P and R the
+        # precision and recall at each distinct score taken as the threshold,
+        # highest first, average precision is the sum of (R - previous R) * P.
+        # P and R come from the counts of one run for each threshold.
+        rng = random.Random(12)
+        defined = []
+        for number in range(40):
+            reference, detections = self.random_case(rng)
+            output = self.evaluate(reference, detections)
+            scores = sorted({e["score"] for e in detections}, reverse=True)
+            runs = [
+                self.evaluate(reference, detections, score_threshold=score)
+                for score in scores
+            ]
+            groups = [("labels", name) for name in output["labels"]]
+            for key, name in [("pooled", None), *groups]:
+                steps = [run[key] if name is None else run[key][name] for run in runs]
+                got = output[key] if name is None else output[key][name]
+                events = got["true_positives"] + got["false_negatives"]
+                with self.subTest(number, group=name or key):
+                    defined.append(events > 0)
+                    if events == 0:
+                        self.assertIsNone(got["average_precision"])
+                        continue
+                    total, before = Fraction(0), Fraction(0)
+                    for step in steps:
+                        tp, fp, _ = self.counts(step)
+                        if tp + fp == 0:
+                            # No detection of this label is at or above this
+                            # score, so the step adds no recall.
+                            continue
+                        recall = Fraction(tp, events)
+                        total += (recall - before) * Fraction(tp, tp + fp)
+                        before = recall
+                    self.assertEqual(got["average_precision"], float(total))
+                    self.assertTrue(0 <= got["average_precision"] <= 1)
+        # The cases cover groups with and without reference events.
+        self.assertGreater(sum(defined), 60)
+        self.assertLess(sum(defined), len(defined))
+
+    def test_order_of_the_input_does_not_matter_without_ties(self):
+        # Property: the worked example has no equal scores and no equal
+        # overlaps, so the order of the events changes nothing.
+        want = run(self.NAME, **self.case())
+        data = self.case()
+        reordered = self.case(
+            reference=data["reference"][::-1], detections=data["detections"][::-1]
+        )
+        self.assertEqual(run(self.NAME, **reordered), want)
+
+    def test_events_from_the_converter(self):
+        # The events that annotation-format-conversion writes have nine keys.
+        # The keys that this helper does not read may hold anything.
+        path = SKILLS / "annotation-format-conversion/examples/output.json"
+        events = json.loads(read_utf8(path))["events"]
+        self.assertEqual(len(events), 3)
+        for event in events:
+            self.assertEqual(tuple(event), EVENT_KEYS)
+        detections = [dict(event, score=0.9) for event in events[:2]]
+        output = self.evaluate(events, detections)
+        self.assertEqual(self.counts(output["pooled"]), [2, 0, 1])
+        self.assertEqual(sorted(output["labels"]), ["call", "song"])
+        self.assertEqual(list(output["recordings"]), ["meadow-01.wav"])
+        # The optional keys may also be left out.
+        bare = [{key: event[key] for key in REQUIRED_EVENT_KEYS} for event in events]
+        self.assertEqual(self.evaluate(bare, detections), output)
+
+    def test_score_at_the_threshold_counts(self):
+        event = self.event
+        reference = [event(1, 2)]
+        for score, want in [(0.5, [1, 0, 0]), (0.49, [0, 0, 1]), (0.3, [0, 0, 1])]:
+            with self.subTest(score=score):
+                output = self.evaluate(reference, [event(1, 2, score=score)])
+                self.assertEqual(self.counts(output["pooled"]), want)
+        # A score may be any finite number, such as a logit.
+        output = self.evaluate(
+            reference,
+            [event(1, 2, score=-1.5), event(5, 6, score=-7)],
+            score_threshold=-2,
+        )
+        self.assertEqual(self.counts(output["pooled"]), [1, 0, 0])
+        # A whole number too large for a float is still a number.
+        huge = 10**400
+        output = self.evaluate(
+            [event(1, huge)], [event(1, huge, score=huge)], score_threshold=huge
+        )
+        self.assertEqual(self.counts(output["pooled"]), [1, 0, 0])
+
+    def test_pass(self):
+        # By hand: 4 true, 1 false, 1 missed: precision 4/5 and recall 4/5.
+        for minimum in (0.8, 0.5, 0.001):
+            with self.subTest(minimum=minimum):
+                output = self.tally(
+                    4, 1, 1, minimum_precision=minimum, minimum_recall=minimum
+                )
+                self.assert_outcome(output, "pass")
+                self.assertEqual(output["reasons"], [])
+                self.assertEqual(output["pooled"]["precision"], 0.8)
+                self.assertEqual(output["pooled"]["recall"], 0.8)
+                self.assertEqual(output["labels"]["song"], output["pooled"])
+        # The worked example passes with a minimum recall that the call meets.
+        output = run(self.NAME, **self.case(minimum_recall=0.5))
+        self.assert_outcome(output, "pass")
+        self.assertEqual(output["reasons"], [])
+        output = self.tally(3, 0, 0, minimum_precision=1, minimum_recall=1)
+        self.assert_outcome(output, "pass")
+
+    def test_finding_below_a_minimum_names_the_label(self):
+        # By hand: 4 true, 1 false, 1 missed: precision 4/5 and recall 4/5.
+        output = self.tally(4, 1, 1, minimum_precision=0.81, minimum_recall=0.8)
+        self.assert_outcome(
+            output,
+            "finding",
+            "label 'song': precision 0.800000 is below minimum_precision 0.810000",
+        )
+        self.assertEqual(len(output["reasons"]), 1)
+        output = self.tally(4, 1, 1, minimum_precision=0.8, minimum_recall=0.9)
+        self.assert_outcome(
+            output,
+            "finding",
+            "label 'song': recall 0.800000 is below minimum_recall 0.900000",
+        )
+        self.assertEqual(len(output["reasons"]), 1)
+        output = self.tally(4, 1, 1, minimum_precision=1, minimum_recall=1)
+        self.assert_outcome(output, "finding", "precision 0.800000", "recall 0.800000")
+        self.assertEqual(len(output["reasons"]), 2)
+        # Every label is judged alone. Pooled, the worked example has the
+        # recall 3/4, above the minimum that its calls miss.
+        output = run(self.NAME, **self.case())
+        self.assert_outcome(output, "finding", "label 'call': recall 0.500000")
+        self.assertEqual(len(output["reasons"]), 1)
+        self.assertEqual(output["pooled"]["recall"], 0.75)
+        output = run(self.NAME, **self.case(minimum_precision=0.7))
+        self.assert_outcome(
+            output,
+            "finding",
+            "label 'song': precision 0.666667 is below minimum_precision 0.700000",
+            "label 'call': recall 0.500000 is below minimum_recall 0.600000",
+        )
+        self.assertEqual(len(output["reasons"]), 2)
+
+    def test_finding_for_recall_zero_without_a_detection(self):
+        event = self.event
+        reference = [event(1, 2), event(5, 6)]
+        for label, detections in [
+            ("no detection", []),
+            ("a detection below the threshold", [event(1, 2, score=0.4)]),
+        ]:
+            with self.subTest(label):
+                output = self.evaluate(reference, detections, minimum_recall=0.5)
+                self.assert_outcome(
+                    output,
+                    "finding",
+                    "label 'song': recall 0.000000 is below minimum_recall 0.500000",
+                    "minimum_precision is not declared",
+                )
+                result = output["labels"]["song"]
+                self.assertEqual(self.counts(result), [0, 0, 2])
+                self.assertEqual(result["recall"], 0.0)
+                self.assertIsNone(result["precision"])
+                self.assertIsNone(result["precision_interval"])
+                self.assertIsNone(result["f1"])
+        # With both minimums declared the precision that has no value is
+        # named as well, and the outcome stays a finding.
+        output = self.evaluate(
+            reference, [], minimum_recall=0.5, minimum_precision=0.5
+        )
+        self.assert_outcome(
+            output,
+            "finding",
+            "recall 0.000000 is below minimum_recall",
+            "label 'song': precision is not defined, so minimum_precision was not",
+        )
+        self.assertEqual(len(output["reasons"]), 2)
+
+    def test_finding_for_precision_zero_without_a_reference_event(self):
+        event = self.event
+        detections = [event(1, 2, score=0.9), event(5, 6, score=0.6)]
+        output = self.evaluate([], detections, minimum_precision=0.5)
+        self.assert_outcome(
+            output,
+            "finding",
+            "label 'song': precision 0.000000 is below minimum_precision 0.500000",
+            "minimum_recall is not declared",
+        )
+        result = output["labels"]["song"]
+        self.assertEqual(self.counts(result), [0, 2, 0])
+        self.assertEqual(result["precision"], 0.0)
+        self.assertIsNone(result["recall"])
+        self.assertIsNone(result["recall_interval"])
+        self.assertIsNone(result["f1"])
+        self.assertIsNone(result["average_precision"])
+        output = self.evaluate(
+            [], detections, minimum_precision=0.5, minimum_recall=0.5
+        )
+        self.assert_outcome(
+            output,
+            "finding",
+            "precision 0.000000 is below minimum_precision",
+            "label 'song': recall is not defined, so minimum_recall was not checked",
+        )
+        self.assertEqual(len(output["reasons"]), 2)
+
+    def test_f1_is_zero_when_nothing_is_true(self):
+        # By hand: 0 true, 2 false, 3 missed. Precision 0/2 and recall 0/3
+        # have values, and F1 = 2 * 0 / (0 + 2 + 3) = 0.
+        result = self.tally(0, 2, 3)["pooled"]
+        self.assertEqual(self.counts(result), [0, 2, 3])
+        self.assertEqual(
+            [result["precision"], result["recall"], result["f1"]], [0.0, 0.0, 0.0]
+        )
+
+    def test_undetermined_for_a_minimum_whose_metric_is_null(self):
+        event = self.event
+        limits = {"minimum_precision": 0.5, "minimum_recall": 0.5}
+        # A song is found. The only call is a detection below the threshold:
+        # no call is detected at the threshold and none is in the reference,
+        # so neither metric of the call has a value.
+        reference = [event(1, 2, "song")]
+        detections = [event(1, 2, "song", 0.9), event(5, 6, "call", 0.2)]
+        output = self.evaluate(reference, detections, **limits)
+        self.assert_outcome(
+            output,
+            "undetermined",
+            "label 'call': precision is not defined, so minimum_precision was not",
+            "label 'call': recall is not defined, so minimum_recall was not checked",
+        )
+        self.assertEqual(len(output["reasons"]), 2)
+        call = output["labels"]["call"]
+        self.assertEqual(self.counts(call), [0, 0, 0])
+        for key in self.RESULT_KEYS[3:]:
+            self.assertIsNone(call[key], key)
+        # The numbers of the other label are still returned.
+        self.assertEqual(output["labels"]["song"]["precision"], 1.0)
+        self.assertEqual(output["labels"]["song"]["recall"], 1.0)
+        # Reference events without a detection at the threshold: precision
+        # has no value. Only its minimum is declared here.
+        output = self.evaluate(reference, [], minimum_precision=0.5)
+        self.assert_outcome(
+            output,
+            "undetermined",
+            "label 'song': precision is not defined",
+            "minimum_recall is not declared",
+        )
+        self.assertEqual(len(output["reasons"]), 2)
+        self.assertEqual(output["labels"]["song"]["recall"], 0.0)
+
+    def test_undetermined_without_a_minimum(self):
+        both = self.case()
+        for label, drop, reasons in [
+            ("no minimum precision", ["minimum_precision"], ["minimum_precision is"]),
+            ("no minimum recall", ["minimum_recall"], ["minimum_recall is"]),
+            (
+                "neither",
+                ["minimum_precision", "minimum_recall"],
+                ["minimum_precision is not declared", "minimum_recall is not declared"],
+            ),
+        ]:
+            absent = {key: value for key, value in both.items() if key not in drop}
+            null = dict(both, **dict.fromkeys(drop))
+            for form, data in (("absent", absent), ("null", null)):
+                with self.subTest(label, form=form):
+                    output = run(self.NAME, **data)
+                    if drop == ["minimum_precision"]:
+                        # The recall of the calls is still below its minimum.
+                        self.assert_outcome(output, "finding", *reasons)
+                        self.assertEqual(len(output["reasons"]), 2)
+                    else:
+                        self.assert_outcome(output, "undetermined", *reasons)
+                        self.assertEqual(len(output["reasons"]), len(drop))
+                    # The numbers are those of the worked example.
+                    self.assertEqual(self.counts(output["pooled"]), [3, 1, 1])
+                    self.assertEqual(output["labels"]["song"]["f1"], 0.8)
+
+    def test_undetermined_when_both_lists_are_empty(self):
+        output = self.evaluate([], [], minimum_precision=0.5, minimum_recall=0.5)
+        self.assert_outcome(output, "undetermined", "both empty")
+        self.assertEqual(len(output["reasons"]), 1)
+        self.assertEqual(output["labels"], {})
+        self.assertEqual(output["recordings"], {})
+        self.assertEqual(output["pooled"], self.result(0, 0, 0, *[None] * 6))
+        output = self.evaluate([], [])
+        self.assert_outcome(
+            output, "undetermined", "both empty", "minimum_precision", "minimum_recall"
+        )
+        self.assertEqual(len(output["reasons"]), 3)
+
+    def test_either_list_may_be_empty(self):
+        event = self.event
+        limits = {"minimum_precision": 0.5, "minimum_recall": 0.5}
+        output = self.evaluate([event(1, 2)], [], **limits)
+        self.assert_outcome(output, "finding", "recall 0.000000")
+        self.assertEqual(self.counts(output["pooled"]), [0, 0, 1])
+        output = self.evaluate([], [event(1, 2, score=0.9)], **limits)
+        self.assert_outcome(output, "finding", "precision 0.000000")
+        self.assertEqual(self.counts(output["pooled"]), [0, 1, 0])
+
+    def test_precedence_of_a_finding_over_a_null_metric(self):
+        event = self.event
+        # The song has 1 true and 1 missed: recall 1/2, below 0.6. The call
+        # is detected and has no reference event, so its recall has no value.
+        # Its precision 0/1 is a finding as well.
+        reference = [event(1, 2, "song"), event(5, 6, "song")]
+        detections = [event(1, 2, "song", 0.9), event(8, 9, "call", 0.9)]
+        output = self.evaluate(
+            reference, detections, minimum_precision=0.6, minimum_recall=0.6
+        )
+        self.assert_outcome(
+            output,
+            "finding",
+            "label 'song': recall 0.500000 is below minimum_recall 0.600000",
+            "label 'call': precision 0.000000 is below minimum_precision 0.600000",
+            "label 'call': recall is not defined, so minimum_recall was not checked",
+        )
+        self.assertEqual(len(output["reasons"]), 3)
+        # With the call detected below the threshold only, neither of its
+        # metrics has a value. The finding of the song still decides.
+        detections = [event(1, 2, "song", 0.9), event(8, 9, "call", 0.1)]
+        output = self.evaluate(
+            reference, detections, minimum_precision=0.6, minimum_recall=0.6
+        )
+        self.assert_outcome(
+            output,
+            "finding",
+            "label 'song': recall 0.500000",
+            "label 'call': precision is not defined",
+            "label 'call': recall is not defined",
+        )
+        self.assertEqual(len(output["reasons"]), 3)
+        # A finding comes first in the reasons.
+        self.assertIn("is below", output["reasons"][0])
+
+    def test_malformed_events(self):
+        event = self.event
+        good = event(1, 2, score=0.9)
+        for label, bad in [
+            ("start equal to end", dict(good, end_s=1)),
+            ("start above end", dict(good, start_s=3)),
+            ("a time as text", dict(good, start_s="1.0")),
+            ("a time that is null", dict(good, end_s=None)),
+            ("a time that is a boolean", dict(good, start_s=True)),
+            ("a time that is not a number", dict(good, end_s=math.nan)),
+            ("an infinite time", dict(good, end_s=math.inf)),
+            ("a label that is null", dict(good, label=None)),
+            ("a label that is a number", dict(good, label=3)),
+            ("an empty label", dict(good, label="")),
+            ("a blank label", dict(good, label="  ")),
+            ("a recording that is null", dict(good, recording=None)),
+            ("a blank recording", dict(good, recording=" ")),
+            ("an event that is a list", ["a.wav", 1, 2, "song"]),
+            ("an event that is null", None),
+        ]:
+            for key in ("reference", "detections"):
+                with self.subTest(label, key=key):
+                    data = self.case(**{key: [good, bad]})
+                    with self.assertRaises(ValueError):
+                        run(self.NAME, **data)
+        for missing in REQUIRED_EVENT_KEYS:
+            for key in ("reference", "detections"):
+                with self.subTest(missing=missing, key=key):
+                    bad = {k: v for k, v in good.items() if k != missing}
+                    with self.assertRaises(KeyError):
+                        run(self.NAME, **self.case(**{key: [good, bad]}))
+
+    def test_malformed_scores(self):
+        good = self.event(1, 2, score=0.9)
+        without = self.event(1, 2)
+        with self.assertRaises(KeyError):
+            run(self.NAME, **self.case(detections=[good, without]))
+        for label, score in [
+            ("null", None),
+            ("text", "0.9"),
+            ("a boolean", True),
+            ("not a number", math.nan),
+            ("infinite", math.inf),
+            ("a list", [0.9]),
+        ]:
+            with self.subTest(label):
+                with self.assertRaises(ValueError):
+                    run(self.NAME, **self.case(detections=[dict(good, score=score)]))
+        # A reference event may carry a score, which is not read.
+        output = run(self.NAME, **self.case(reference=[dict(good, score=None)]))
+        self.assertEqual(check_outcome(output), [])
+
+    def test_malformed_lists(self):
+        for key in ("reference", "detections"):
+            for label, value in [
+                ("null", None),
+                ("an object", {"1": self.event(1, 2, score=0.9)}),
+                ("text", "events"),
+                ("a number", 3),
+            ]:
+                with self.subTest(label, key=key):
+                    with self.assertRaises(ValueError):
+                        run(self.NAME, **self.case(**{key: value}))
+
+    def test_malformed_match(self):
+        tolerances = {"onset_tolerance_s": 0.2, "offset_tolerance_s": 0.2}
+        for label, match in [
+            ("an unknown method", {"method": "overlap", "threshold": 0.5}),
+            ("a method that is null", {"method": None, "threshold": 0.5}),
+            ("a method that is a list", {"method": ["iou"], "threshold": 0.5}),
+            ("a method in capitals", {"method": "IoU", "threshold": 0.5}),
+            ("null", None),
+            ("text", "iou"),
+            ("a list", ["iou", 0.5]),
+            ("a threshold of zero", {"method": "iou", "threshold": 0}),
+            ("a negative threshold", {"method": "iou", "threshold": -0.5}),
+            ("a threshold above one", {"method": "iou", "threshold": 1.5}),
+            ("a threshold as text", {"method": "iou", "threshold": "0.5"}),
+            ("a threshold that is null", {"method": "iou", "threshold": None}),
+            ("a threshold that is a boolean", {"method": "iou", "threshold": True}),
+            (
+                "a negative tolerance",
+                {"method": "onset_offset", **tolerances, "onset_tolerance_s": -0.1},
+            ),
+            (
+                "a tolerance that is null",
+                {"method": "onset_offset", **tolerances, "offset_tolerance_s": None},
+            ),
+            (
+                "an infinite tolerance",
+                {"method": "onset_offset", **tolerances, "onset_tolerance_s": math.inf},
+            ),
+        ]:
+            with self.subTest(label):
+                with self.assertRaises(ValueError):
+                    run(self.NAME, **self.case(match=match))
+        for label, match in [
+            ("no method", {"threshold": 0.5}),
+            ("no threshold", {"method": "iou"}),
+            ("no onset tolerance", {"method": "onset_offset", "offset_tolerance_s": 1}),
+            ("no offset tolerance", {"method": "onset_offset", "onset_tolerance_s": 1}),
+            ("the key of the other method", {"method": "onset_offset", "threshold": 1}),
+        ]:
+            with self.subTest(label):
+                with self.assertRaises(KeyError):
+                    run(self.NAME, **self.case(match=match))
+
+    def test_malformed_settings(self):
+        for key, values in [
+            ("score_threshold", [None, "0.5", True, math.nan, math.inf, [0.5]]),
+            ("confidence_level", [None, "0.95", True, 0, 1, 95, -0.5, math.nan]),
+            ("minimum_precision", ["0.5", True, 0, -0.1, 1.01, 80, math.nan, [0.5]]),
+            ("minimum_recall", ["0.5", False, 0, -0.1, 1.01, 80, math.inf, {}]),
+        ]:
+            for value in values:
+                with self.subTest(key=key, value=value):
+                    with self.assertRaises(ValueError):
+                        run(self.NAME, **self.case(**{key: value}))
+        # A minimum of the wrong kind is malformed even when no label exists.
+        with self.assertRaises(ValueError):
+            self.evaluate([], [], minimum_precision=2, minimum_recall=0.5)
+
+    def test_missing_keys(self):
+        required = "reference detections match score_threshold confidence_level"
+        for key in required.split():
+            with self.subTest(key=key):
+                data = self.case()
+                del data[key]
+                with self.assertRaises(KeyError):
+                    run(self.NAME, **data)
+        with self.assertRaises(KeyError):
+            run(self.NAME)
+
+    def test_input_that_is_not_an_object(self):
+        analyze = runpy.run_path(str(SKILLS / self.NAME / "scripts/analyze.py"))[
+            "analyze"
+        ]
+        for value in ([], None, "reference", 1):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    analyze(value)
+
+    def test_command_reports_malformed_input(self):
+        data = self.case(detections=[self.event(3, 2, score=0.9)])
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / "input.json"
+            file.write_text(json.dumps(data), encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, "-I", "scripts/analyze.py", str(file)],
+                cwd=SKILLS / self.NAME,
+                capture_output=True,
+                text=True,
+            )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
+        self.assertTrue(result.stderr.startswith("Input error: "), result.stderr)
+        self.assertIn("detections 1: start_s must be below end_s", result.stderr)

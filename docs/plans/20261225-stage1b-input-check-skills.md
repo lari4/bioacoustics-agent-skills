@@ -340,19 +340,32 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   required for detections); `match` as either `{"method": "iou", "threshold":
   ...}` or `{"method": "onset_offset", "onset_tolerance_s": ...,
   "offset_tolerance_s": ...}`; `score_threshold`; `confidence_level`; optional
-  `minimum_precision` and `minimum_recall`.
+  `minimum_precision` and `minimum_recall`. The IoU threshold and the two
+  minimums are above 0 and at most 1, the confidence level is above 0 and
+  below 1, and a tolerance is 0 or more. A `label` must be text: an event
+  with a `null` label is malformed here.
 - Matching, done once: within each recording and label, detections are taken in
   descending score order, ties in input order; each takes the unmatched
   reference event with the largest overlap that satisfies the match rule.
-  Verify this against the cited source, and record any difference.
+  A pair fits the IoU rule when its IoU is at or above the threshold. The
+  overlap is the IoU under both methods, and of several events with the same
+  IoU the one listed first is taken. Times, scores and thresholds are read as
+  the decimal fractions they were written as, so a pair that sits on a limit
+  is decided exactly.
+  Verified against the evaluation code of the COCO benchmark, which differs
+  in one point: of equal overlaps it takes the event listed last.
 - Computes, per label and pooled: true positives, false positives and false
   negatives at `score_threshold`; precision, recall and F1; a Wilson interval
-  for precision and for recall at `confidence_level`; average precision as the
-  step sum over the score ranking, with all reference events of the label as
-  the denominator. Per recording: the three counts only.
+  for precision and for recall at `confidence_level`, rounded to six decimals;
+  average precision as the step sum over the distinct scores of the ranking
+  (detections with one score are one step), with all reference events of the
+  label as the denominator. The pooled average precision ranks the detections
+  of all labels in one list. Per recording: the three counts only.
 - Each metric is decided separately. With reference events and no detection at
   or above the threshold, recall is zero and precision is `null`. With
   detections and no reference events, precision is zero and recall is `null`.
+  F1 is `null` when precision or recall is. Average precision is 0 with
+  reference events and no detection, and `null` without a reference event.
 - `finding`: a defined metric below its declared minimum, naming the label.
 - `undetermined`: a declared minimum whose metric is `null`; a minimum not
   declared; `reference` and `detections` both empty, so there is no label to
@@ -824,38 +837,76 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
 - Modify: `tests/test_input_checks.py`
 - Regenerate: `README.md`, `skills/catalog.json`
 
-- [ ] verify from primary sources: event-based matching with onset and offset
+- [x] verify from primary sources: event-based matching with onset and offset
       tolerances (Mesaros et al. 2016, https://doi.org/10.3390/app6060162); the
       matching rule and the definition of average precision the helper uses;
       the Wilson interval; the dependence of precision on prevalence (Knight et
       al. 2017, https://doi.org/10.5751/ACE-01114-120214)
-- [ ] write the example with about five events where every match can be checked
+      ⚠️ Mesaros et al. (2016) was read. It defines the event-based counts,
+      the collar and the three metrics, and names no matching algorithm. Its
+      toolbox sed_eval pairs events by bipartite matching without scores, and
+      allows for the offset the larger of the collar and half the length of
+      the reference event. The helper takes two fixed tolerances
+      ⚠️ the matching rule was confirmed in the evaluation code of the COCO
+      benchmark (score order with a stable sort, the free ground truth with
+      the highest IoU, IoU at or above the threshold, recall over all ground
+      truths), the IoU of two intervals in the DCASE few-shot bioacoustic
+      evaluation code, and average precision as a step sum over the distinct
+      scores in the scikit-learn documentation. The Wilson interval was read
+      in the NIST/SEMATECH e-Handbook, section 7.2.4.1; Wilson (1927) was not
+      opened
+      ⚠️ Knight et al. (2017) was read in full (the article page answered 403,
+      the publisher's PDF opened). It does not state that precision depends
+      on prevalence. Saito and Rehmsmeier (2015) show it with a worked table
+      and are the cited source. Knight et al. supply the synonym "positive
+      predictive value", the rule to report the score threshold, and the
+      rule to test on other data than the detector was built on
+      ⚠️ six rows are `no`, so the skill is `sources-pending`: score-ordered
+      matching under the onset and offset rule; which event wins among equal
+      overlaps; F1 without a value; the two edge cases of average precision;
+      the pooled average precision; intervals that are too narrow for events
+      within one recording
+- [x] write the example with about five events where every match can be checked
       by eye, and derive counts, precision, recall, F1 and average precision by
       hand; compute the Wilson limits exactly in the test
-- [ ] write tests: both matching methods; a reference event matched at most
+      ⚠️ the example has four reference events and five detections. The
+      Wilson limits are not computed exactly: the normal quantile is
+      irrational. The test computes them a second way, as the roots of the
+      quadratic that inverts the test statistic, with the quantile found by
+      bisection on `math.erf`, and both sides round to six decimals. The
+      closed forms n / (n + z^2) and z^2 / (n + z^2) and the published NIST
+      limit 0.09577 are checked as well
+- [x] write tests: both matching methods; a reference event matched at most
       once; ties taken in input order; events in different recordings or with
       different labels never match; results per label; counts per recording
-- [ ] write tests: `pass`; `finding` below a declared minimum, naming the label;
+- [x] write tests: `pass`; `finding` below a declared minimum, naming the label;
       recall zero with no detection above the threshold is a `finding` when a
       minimum recall is declared; precision zero with no reference events
       likewise
-- [ ] write tests: `undetermined` for a declared minimum whose metric is `null`,
+- [x] write tests: `undetermined` for a declared minimum whose metric is `null`,
       for an undeclared minimum, and for `reference` and `detections` both empty
       with both minimums declared; precedence for one label below its minimum and
       another with a `null` metric
-- [ ] write tests for malformed input: `start_s` not below `end_s`, a detection
+- [x] write tests for malformed input: `start_s` not below `end_s`, a detection
       without `score`, an unknown matching method
-- [ ] implement `scripts/analyze.py`
-- [ ] write `SKILL.md`; Related skills: `annotation-format-conversion`,
+- [x] implement `scripts/analyze.py`
+      ⚠️ the scope block above was made precise: the ranges of the settings;
+      IoU at or above the threshold; the overlap that ranks candidates under
+      both methods; numbers read as decimal fractions; F1 and the edge cases
+      of average precision; one step per distinct score; the pooled ranking;
+      limits rounded to six decimals. The helper is 150 lines, the limit
+- [x] write `SKILL.md`; Related skills: `annotation-format-conversion`,
       `inter-annotator-agreement`, `birdnet-analysis`, `data-leakage-audit`;
       Gotchas: precision measured on a curated test set does not transfer to
       field prevalence; events cluster within recordings, so intervals are too
       narrow; a threshold tuned on the test set; a detector export already cut
       at a minimum confidence truncates the ranking
-- [ ] add `detector-performance-evaluation` to the Related skills of
+      ⚠️ the worked example has the outcome `finding`, so that it shows a
+      reason that names a label
+- [x] add `detector-performance-evaluation` to the Related skills of
       `annotation-format-conversion` and `inter-annotator-agreement`
-- [ ] add the `tests/cases.json` entry, run `python3 tools/catalog.py`
-- [ ] run tests - must pass before task 8
+- [x] add the `tests/cases.json` entry, run `python3 tools/catalog.py`
+- [x] run tests - must pass before task 8
 
 ### Task 8: Add `score-threshold-calibration`
 

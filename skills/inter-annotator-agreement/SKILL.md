@@ -128,6 +128,8 @@ cannot show that the raters tell the labels apart.
   which label tends to follow which.
 - `vocal-repertoire-discovery`: when the labels are agreed and the question is
   how many call types there are.
+- `detector-performance-evaluation`: when one side is a detector and the other
+  a reference annotation, and the events have to be matched in time first.
 
 ## Gotchas
 

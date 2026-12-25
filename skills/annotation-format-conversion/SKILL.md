@@ -152,6 +152,9 @@ whole output. Say what `columns_not_carried` held if a later step needs it.
   call start and end times have to come from frame scores.
 - `inter-annotator-agreement`: when two or more annotators labelled the same
   items and the question is how far their labels agree.
+- `detector-performance-evaluation`: when the converted events are a reference
+  and the detections of a detector, and the question is how many events the
+  detector found.
 
 ## Gotchas
 
