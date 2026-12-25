@@ -7,7 +7,7 @@ SKILLS = ROOT / "skills"
 sys.path.insert(0, str(ROOT / "tools"))
 
 from catalog import CATEGORIES, STATUSES, TEMPLATES, read_frontmatter  # noqa: E402
-from checks import check_description, check_metadata  # noqa: E402
+from checks import check_description, check_metadata, check_offline  # noqa: E402
 
 NAMES = {"demo", "other", "third"}
 SUMMARY = "Do a thing."
@@ -172,6 +172,81 @@ class MetadataTests(ProblemTests):
         self.assertEqual(set(TEMPLATES), {"1", "2"})
 
 
+class OfflineTests(ProblemTests):
+    def check(self, source):
+        return check_offline("demo", source)
+
+    def test_allowed_modules(self):
+        for module in (
+            "bisect cmath collections csv datetime decimal fractions functools heapq "
+            "io itertools json math operator pathlib random re statistics string sys"
+        ).split():
+            with self.subTest(module=module):
+                self.assertEqual(self.check(f"import {module}"), [])
+
+    def test_allowed_source(self):
+        for source in [
+            "",
+            "import math as m",
+            "import json, sys",
+            "from collections import Counter as C",
+            "from collections.abc import Mapping",
+            'import re\nre.compile("x")',
+            "evaluate(1)",
+        ]:
+            with self.subTest(source=source):
+                self.assertEqual(self.check(source), [])
+
+    def test_module_outside_allowlist(self):
+        for source, module in [
+            ("import socket", "socket"),
+            ("from urllib import request", "urllib"),
+            ("from urllib.request import urlopen", "urllib.request"),
+            ("import os", "os"),
+            ("import os.path", "os.path"),
+            ("import numpy as np", "numpy"),
+            ("import json, subprocess", "subprocess"),
+            ("import mathematics", "mathematics"),
+            ("def f():\n    import http.client", "http.client"),
+        ]:
+            with self.subTest(source=source):
+                self.assert_problem(
+                    self.check(source), f"module outside the allowlist: {module}"
+                )
+
+    def test_every_import_is_checked(self):
+        problems = self.check("import os, socket\nimport importlib")
+        self.assertEqual(len(problems), 3, problems)
+
+    def test_relative_import(self):
+        for source, module in [
+            ("from . import x", "."),
+            ("from .json import x", ".json"),
+            ("from .. import x", ".."),
+        ]:
+            with self.subTest(source=source):
+                self.assert_problem(self.check(source), f"relative import: {module}")
+
+    def test_dynamic_code(self):
+        for source, builtin in [
+            ('__import__("x")', "__import__"),
+            ('eval("1")', "eval"),
+            ('exec("1")', "exec"),
+            ('compile("1", "x", "eval")', "compile"),
+            ('def f():\n    return [eval("1")]', "eval"),
+        ]:
+            with self.subTest(source=source):
+                self.assert_problem(self.check(source), f"call to {builtin}")
+
+    def test_problem_names_the_line(self):
+        self.assert_problem(self.check("import json\nimport os"), "line 2")
+
+    def test_source_that_does_not_parse(self):
+        for source in ["def f(:", "x = 1\0", b"x = '\xff'"]:
+            with self.subTest(source=source):
+                self.assert_problem(self.check(source), "does not parse")
+
+
 class RepositoryTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -187,6 +262,14 @@ class RepositoryTests(unittest.TestCase):
                 self.assertEqual(
                     check_description(name, front["description"], set(self.skills)), []
                 )
+
+    def test_every_python_file_is_offline(self):
+        files = sorted(SKILLS.rglob("*.py"))
+        self.assertTrue(files)
+        for file in files:
+            path = file.relative_to(ROOT).as_posix()
+            with self.subTest(file=path):
+                self.assertEqual(check_offline(path, file.read_bytes()), [])
 
     def test_summaries_are_unique(self):
         names = {}

@@ -541,16 +541,16 @@ Every formula and threshold is traced to a primary source in
 - Modify: `tools/checks.py`
 - Modify: `tests/test_checks.py`
 
-- [ ] write tests for `check_offline` on source strings that pass: allowed
+- [x] write tests for `check_offline` on source strings that pass: allowed
       imports, an aliased allowed import, `re.compile("x")`
-- [ ] write tests for source strings that fail, each producing one problem that
+- [x] write tests for source strings that fail, each producing one problem that
       names the module or builtin: `import socket`, `from urllib import
       request`, `import os`, `import os.path`, `import numpy as np`,
       `from . import x`, `__import__("x")`, `eval("1")`, a bare `compile(...)`,
       an import inside a function body, a file with a syntax error
-- [ ] implement `check_offline` with `ast`
-- [ ] write the repository test: every `*.py` file under `skills/` passes
-- [ ] run tests - must pass before task 10
+- [x] implement `check_offline` with `ast`
+- [x] write the repository test: every `*.py` file under `skills/` passes
+- [x] run tests - must pass before task 10
 
 ### Task 10: Define and lint the version 2 skill template
 

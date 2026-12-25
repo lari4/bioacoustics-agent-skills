@@ -1,11 +1,23 @@
 """Lint skills. Each check returns a list of problems, empty when all is well."""
 
+import ast
 import re
 
 from catalog import CATEGORIES, STATUSES, TEMPLATES
 
 DESCRIPTION_LIMIT = 400
 VOCABULARIES = {"category": CATEGORIES, "status": STATUSES, "template": TEMPLATES}
+
+# Standard-library modules a skill may import. None opens a network connection
+# or starts a process.
+ALLOWED_MODULES = frozenset(
+    (
+        "bisect cmath collections csv datetime decimal fractions functools heapq io "
+        "itertools json math operator pathlib random re statistics string sys"
+    ).split()
+)
+# Builtins that would let a file import or run code the check cannot see.
+FORBIDDEN_CALLS = frozenset(("__import__", "eval", "exec", "compile"))
 
 
 def ends_with_period(text):
@@ -78,3 +90,35 @@ def check_metadata(name, metadata):
     if metadata.get("status") == "sources-pending" and metadata.get("template") == "1":
         problems.append("status sources-pending is only for template 2")
     return [f"{name}: {problem}" for problem in problems]
+
+
+def node_problems(node):
+    if isinstance(node, ast.ImportFrom) and node.level:
+        return [f"relative import: {'.' * node.level}{node.module or ''}"]
+    if isinstance(node, ast.Call):
+        called = node.func.id if isinstance(node.func, ast.Name) else None
+        return [f"call to {called}"] if called in FORBIDDEN_CALLS else []
+    if isinstance(node, ast.Import):
+        modules = [alias.name for alias in node.names]
+    elif isinstance(node, ast.ImportFrom):
+        modules = [node.module]
+    else:
+        modules = []
+    return [
+        f"module outside the allowlist: {module}"
+        for module in modules
+        if module.split(".")[0] not in ALLOWED_MODULES
+    ]
+
+
+def check_offline(path, source):
+    """Check that a Python file imports only allowed standard-library modules."""
+    try:
+        tree = ast.parse(source)
+    except SyntaxError as error:
+        return [f"{path}: does not parse: {error}"]
+    return [
+        f"{path}: line {node.lineno}: {problem}"
+        for node in ast.walk(tree)
+        for problem in node_problems(node)
+    ]
