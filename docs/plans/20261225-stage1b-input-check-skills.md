@@ -32,7 +32,8 @@ catalog generator and the helper contract that stage 1a adds.
 ## Context (from discovery)
 
 - **Files involved**: ten new directories under `skills/`, `tests/cases.json`,
-  new `tests/test_input_checks.py`, `tools/catalog.py` (one new category),
+  new `tests/test_input_checks.py` and, since the review, one test module for
+  each new skill, `tools/catalog.py` (one new category),
   `docs/skill-contract.md`, generated `skills/catalog.json` and `README.md`,
   frontmatter pointers in seven existing skills.
 - **Depends on stage 1a**: `docs/skill-contract.md`, `tools/checks.py`
@@ -97,7 +98,8 @@ catalog generator and the helper contract that stage 1a adds.
 
 ## Testing Strategy
 
-- **Per skill, six kinds of test** in `tests/test_input_checks.py`:
+- **Per skill, six kinds of test** in `tests/test_input_checks.py` (moved to
+  `tests/test_<skill>.py` after the review, see Task 1):
   1. the worked example reproduces independently derived numbers;
   2. a case that yields `pass`;
   3. a case that yields `finding`;
@@ -664,6 +666,16 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
 - [x] create `tests/test_input_checks.py` with the loader used by the existing
       suite (`runpy.run_path` on `scripts/analyze.py`) and an outcome assertion
       that calls `check_outcome(output)` from `tools/checks.py`
+      ⚠️ this task asked for one module, and tasks 2 to 12 each list it under
+      "Modify". It grew to 8949 lines, against 397 to 1008 for the other test
+      modules, and the route audit had to be split over three readers. After
+      the code-smell review the class of each skill, with its independent
+      calculations, was moved unchanged to `tests/test_<skill>.py` (394 to
+      1328 lines). `tests/test_input_checks.py` keeps the scaffold (`load`,
+      `run`, `command`, the worked example, `InputCheckTests`, `EVENT_KEYS`,
+      `REQUIRED_EVENT_KEYS`) and the three classes that hold for every skill,
+      and `docs/skill-contract.md` names the layout. The suite finds the same
+      471 tests before and after the move
 - [x] add the shared event format to `docs/skill-contract.md` as its own `##`
       section at the end of the page. Do not put its table between
       `### Outcomes` and `### Worked example`: `ContractTests` reads every table
@@ -888,7 +900,7 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
 - [x] write tests for malformed input: unknown format, an empty and a blank
       `table`, a non-numeric time
 - [x] implement `scripts/analyze.py` with one small reader per format
-      ⚠️ the helper was 150 lines, at the limit (after the review it is 228
+      ⚠️ the helper was 150 lines, at the limit (after the review it is 261
       lines; see the size criterion under Task 13). To stay there, the score of a
       Raven table written by BirdNET-Analyzer is not carried over and one
       duration serves every recording of a table; both are under
@@ -1036,7 +1048,7 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
       both methods; numbers read as decimal fractions; F1 and the edge cases
       of average precision; one step per distinct score; the pooled ranking;
       limits rounded to six decimals. The helper was 150 lines, the limit
-      (after the review it is 211 lines; see the size criterion under Task
+      (after the review it is 239 lines; see the size criterion under Task
       13)
 - [x] write `SKILL.md`; Related skills: `annotation-format-conversion`,
       `inter-annotator-agreement`, `birdnet-analysis`, `data-leakage-audit`;
@@ -1124,7 +1136,7 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
       rounded to nine decimals; the sign of the slope is decided exactly; an
       iteration that does not converge is `undetermined`; the key that says
       the target is met at the lowest score. The helper was 150 lines, the
-      limit (after the review it is 170 lines; see the size criterion under
+      limit (after the review it is 189 lines; see the size criterion under
       Task 13;
       the review also replaced the exact rule for the sign of the slope by the
       slope rounded to nine decimals, as the scope block says)
@@ -1203,7 +1215,7 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
       looked-up registry entry that lacks a field
 - [x] implement `scripts/analyze.py`; it reads the registry next to the skill
       unless the input supplies one
-      ⚠️ the helper was 148 lines (after the review it is 167 lines; see the
+      ⚠️ the helper was 148 lines (after the review it is 179 lines; see the
       size criterion under Task 13).
       It finds the registry from its own location,
       so it runs from any directory. The scope block above was made precise:
@@ -1368,7 +1380,7 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
 - [x] write tests for malformed input: an empty `records`, duplicate record
       identifiers, a record without the `license` key, a missing `intended_use`
 - [x] implement `scripts/analyze.py`
-      ⚠️ the helper was 149 lines (after the review it is 169 lines; see the
+      ⚠️ the helper was 149 lines (after the review it is 214 lines; see the
       size criterion under Task 13).
       To stay within the limit the reasons are
       short and the chart of material that can be remixed is left out; it is
@@ -1467,37 +1479,68 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
       eight lines for the command block, which now catches the seven
       exceptions that the 28 older helpers catch, so that a file that cannot
       be read or decoded gives `Input error` and not a traceback.
-      - `recorder-clock-alignment`: 118.
-      - `inter-annotator-agreement`: 135.
-      - `pretraining-contamination-audit`: 139.
-      - `acoustic-units-and-calibration`: 159, 9 over. The command block, and
-        a docstring that says a sensitivity in mV/Pa is not screened for its
-        sign.
-      - `model-input-contract-check`: 167, 17 over. The command block; a
+      The code-smell review then asked for names in place of positions, for
+      reading split from computing and for one statement for each unrelated
+      name. Those changes leave every output as it was (compared on 4201
+      saved inputs for each helper, on Python 3.11 and 3.13) and add lines:
+      a named tuple, a function with its docstring and a tuple with one item
+      on a line each take more room than the packed form they replace. The
+      sizes below are the sizes after it, with the lines it added and why.
+      - `recorder-clock-alignment`: 124. 6 lines more: the comment on reading
+        a time as the decimal that was written.
+      - `inter-annotator-agreement`: 135, as before.
+      - `pretraining-contamination-audit`: 139, as before.
+      - `model-input-contract-check`: 179, 29 over. The command block; a
         repeated name and version is found over all entries of the registry,
         whichever model is looked up; a registry value that stands for no
         value is recognized without regard to case and spacing; plain `if`
-        statements where a check had an empty message.
-      - `creative-commons-license-propagation`: 169, 19 over. The command
-        block; the reason for records that were not checked against an
-        outbound licence, with their count; plain `if` statements where a
-        list was multiplied by a condition.
-      - `score-threshold-calibration`: 170, 20 over. The command block; the
+        statements where a check had an empty message. 12 lines from the
+        smell review: the numeric fields have a name, a field that was not
+        declared and a field the registry does not state have a branch each,
+        and the messages are named as messages.
+      - `score-threshold-calibration`: 189, 39 over. The command block; the
         test of convergence on the full Newton step, in a function of its
         own; the guard against a fit that is not finite; the threshold
         compared with the lowest and the highest validated score at nine
-        decimals.
-      - `tdoa-localization`: 173, 23 over. The command block; seconds in a
+        decimals. 12 lines from the smell review: the nine decimals have a
+        name, the names that five-fold assignments packed stand on lines of
+        their own, and the output is built by key. 7 lines for the check
+        that `model.settings` holds JSON values only.
+      - `acoustic-units-and-calibration`: 203, 53 over. The command block, and
+        a docstring that says a sensitivity in mV/Pa is not screened for its
+        sign. 44 lines from the smell review: `analyze` was one function of
+        79 lines and is now `read_input`, `sound_levels` and `analyze`; the
+        validated input is a named tuple of thirteen fields, written one on
+        a line where it is built; a range rule is a text with its test and
+        no longer a word that a misspelling would switch off; the command
+        block prints inside the `try`.
+      - `tdoa-localization`: 208, 58 over. The command block; seconds in a
         reason with nine decimals and metres with six, which gives each limit
         its number of decimals; a residual that is not finite, from a sound
-        speed close to zero, is malformed input.
-      - `detector-performance-evaluation`: 211, 61 over. Matching compared
+        speed close to zero, is malformed input. 29 lines from the smell
+        review: `locate` was one function of 69 lines and is now
+        `read_input`, `impossible_pairs`, `largest_shift` and `locate`, with
+        the validated input as a named tuple. 6 lines for the comment on
+        reading a number as the decimal that was written.
+      - `creative-commons-license-propagation`: 214, 64 over. The command
+        block; the reason for records that were not checked against an
+        outbound licence, with their count; plain `if` statements where a
+        list was multiplied by a condition. 45 lines from the smell review:
+        `analyze` was one function of 76 lines and is now `read_use`,
+        `read_records`, `conflicts` and `analyze`; a licence is a named tuple
+        and no longer read by index; versions are compared by their place in
+        the list of versions and not as text; each condition is named with
+        its code in one table.
+      - `detector-performance-evaluation`: 239, 89 over. Matching compared
         every detection with every reference event of its recording and
         label, which took 27 s for 4000 events in one recording. The
         reference events are now indexed by recording and label and found by
         bisection, which takes 0.12 s for the same input and 2 s for 100000
-        events. The counts are selected by name.
-      - `annotation-format-conversion`: 228, 78 over. Events are built with
+        events. The counts are selected by name. 19 lines from the smell
+        review: an event is a named tuple where it was a five-item tuple
+        read by index in five functions, and the results are built by key.
+        9 lines for the check of the optional keys of an event.
+      - `annotation-format-conversion`: 261, 111 over. Events are built with
         their keys where they were nine-item lists read by index; the end of
         an event in its file is computed exactly; four findings and two
         refusals were added (start before 0, frequency below 0, low above
@@ -1506,7 +1549,13 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
         whole number. Eleven of the lines are from the second review round,
         when the helper was 217 lines: an end in the file that is beyond a
         float is malformed input and no longer an `OverflowError`, and a row
-        with a cell after the last column of its header is a finding.)
+        with a cell after the last column of its header is a finding. 28
+        lines from the smell review: what a reader returns is a named tuple
+        and no longer a module constant that held a list; the readers take
+        the values that `analyze` has checked; the two cell splitters are
+        functions; `Selection`, `Channel` and the three cells an Audacity
+        line is read by have names. 5 lines for the three reading rules of
+        the last round.)
 - [x] copy one new skill directory to a temporary location outside the
       repository and run its helper there, to confirm it is self-contained
       (done for all ten, outside any git repository; `model-input-contract-check`
@@ -1518,7 +1567,9 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
 - [x] run the full suite on both CI interpreters:
       `mise exec python@3.11 -- python -m unittest discover -s tests -v` and
       `mise exec python@3.13 -- python -m unittest discover -s tests -v`
-      (429 tests pass on Python 3.11.18 and on 3.13.18)
+      (429 tests pass on Python 3.11.18 and on 3.13.18; 471 after the last
+      review round, when the tests of each skill had moved to a module of
+      their own)
 
 ### Task 14: [Final] Update documentation and open the pull request
 
@@ -1544,8 +1595,8 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
       `/private/tmp/claude-501/s/470998097942/scratchpad/pr-body-stage1b.md`
       for the orchestrator, from the `status` of each skill and the `no` rows
       of each `references/sources.md`: nine skills, 39 rows; 46 rows after
-      the review and 47 after its second round, and the file was brought up
-      to date with the review fixes each time)
+      the review, 47 after its second round and 50 after the last one, and
+      the file was brought up to date with the review fixes each time)
 - [x] move this plan to `docs/plans/completed/`
       (done by the orchestrator after the review phases)
 - [x] run the full suite once more after the documentation edits

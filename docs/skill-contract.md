@@ -21,7 +21,11 @@ and offline rules, but not the section, sources and outcome rules.
 3. Add tests for the cases the worked example does not cover (checked in
    review). Put them in a module under `tests/` and load the helper with
    `runpy.run_path`, as `run` in
-   [tests/test_skills.py](../tests/test_skills.py) does.
+   [tests/test_skills.py](../tests/test_skills.py) does. A `data-readiness`
+   skill has a module of its own, `tests/test_<name>.py` with the hyphens of
+   the name as underscores. It takes `run`, the worked example and the
+   assertions of `InputCheckTests` from
+   [tests/test_input_checks.py](../tests/test_input_checks.py).
 4. Run `python3 tools/catalog.py`. It rewrites `skills/catalog.json`, and the
    skill count and catalog section of the README. Do not edit those by hand.
 5. Run `python3 -m unittest discover -s tests -v`.
@@ -454,6 +458,10 @@ example or by an independent calculation. Never copy them from the helper output
   the fraction of a second. Subtract the first time before multiplying, or
   compute in `fractions`. An example that is exact by construction then prints
   exactly (checked in review).
+- `Fraction(0.6)` is the binary value of the float, a little below 0.6. Where a
+  comparison has to hold in the decimals the caller wrote, such as a value
+  that equals its limit, build the fraction from the text of the number,
+  `Fraction(str(x))`, and say so in `SKILL.md` (checked in review).
 
 ### Allowed imports
 

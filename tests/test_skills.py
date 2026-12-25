@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 from catalog import build_catalog, read_frontmatter, read_utf8  # noqa: E402
 from checks import check_template_rules  # noqa: E402
+from test_input_checks import example_input  # noqa: E402
 
 CASES = json.loads(read_utf8(ROOT / "tests/cases.json"))
 
@@ -37,10 +38,6 @@ FIELD_EXAMPLES = [
 
 def run(name, **kwargs):
     return runpy.run_path(str(SKILLS / name / "scripts/analyze.py"))["analyze"](kwargs)
-
-
-def example_input(name):
-    return json.loads(read_utf8(SKILLS / name / "examples/input.json"))
 
 
 def guide_section(title):
@@ -213,10 +210,10 @@ class SkillTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIsInstance(json.loads(result.stdout), dict)
 
-    def test_field_guide_array_scenario(self):
+    def test_field_guide_array_commands_and_prose(self):
         # The scenario runs two data-readiness skills and then an analysis: its
         # one code block holds these three commands, on the examples that the
-        # numbers below are taken from.
+        # numbers of the two tests below are taken from.
         section = guide_section("Recorder arrays")
         self.assertEqual(
             guide_commands(section),
@@ -228,8 +225,9 @@ class SkillTests(unittest.TestCase):
                 + [("turn-taking-analysis", "examples/whales.json")]
             ],
         )
-        # The numbers that the scenario states. Each is derived below, and the
-        # text of the guide has to state the same number.
+        # The numbers that the scenario states. Each is derived in one of the
+        # two tests below, and the text of the guide has to state the same
+        # number.
         stated = " ".join(section.split())
         for number in (
             "the second clock is 3 s ahead at the first sync event",
@@ -244,6 +242,8 @@ class SkillTests(unittest.TestCase):
         ):
             with self.subTest(stated=number):
                 self.assertIn(number, stated)
+
+    def test_field_guide_array_clock(self):
         clock = run(
             "recorder-clock-alignment", **example_input("recorder-clock-alignment")
         )
@@ -260,13 +260,14 @@ class SkillTests(unittest.TestCase):
         # The second gap, +0.50 s, is the value of FIELD_EXAMPLES above.
         self.assertEqual(run("turn-taking-analysis", **whales)["gaps_s"][0], -drift_s)
 
+    def test_field_guide_array_position(self):
         array = example_input("tdoa-localization")
         located = run("tdoa-localization", **array)
         self.assertEqual(located["outcome"], "pass")
         # By construction of the example: the source is at (500, 200) m.
         self.assertEqual(located["position_m"], [500, 200])
         # The shift is checked by an independent calculation in
-        # tests/test_input_checks.py. The guide rounds it to a whole metre.
+        # tests/test_tdoa_localization.py. The guide rounds it to a whole metre.
         self.assertEqual(round(located["largest_position_shift_m"]), 5)
         # By hand: the first hydrophone is at (788, 584) m, which is 288 m and
         # 384 m from the source, so 480 m away (3 : 4 : 5, times 96). At
@@ -276,7 +277,8 @@ class SkillTests(unittest.TestCase):
         self.assertEqual((788 - 500) ** 2 + (584 - 200) ** 2, 480**2)
         self.assertEqual(480 / array["sound_speed_m_s"], 0.3125)
 
-        # The 3 s of the clock example left in the arrival at one hydrophone.
+        # The 3 s of the clock example, which the test above derives, left in
+        # the arrival at one hydrophone.
         # By hand: the two hydrophones farthest apart, h3 and h4, are 3072 m
         # and 768 m apart along the axes, so about 3167 m. No two arrivals of
         # one call can then differ by more than 3167 / (1536 - 8) + 2 * 0.001,
@@ -286,7 +288,7 @@ class SkillTests(unittest.TestCase):
         for name in array["sensors"]:
             with self.subTest(late=name):
                 arrivals = dict(array["arrivals_s"])
-                arrivals[name] += clock["offset_at_first_event_s"]
+                arrivals[name] += 3
                 late = run("tdoa-localization", **{**array, "arrivals_s": arrivals})
                 self.assertEqual(late["outcome"], "finding")
                 self.assertIn(

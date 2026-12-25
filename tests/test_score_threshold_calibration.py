@@ -1,0 +1,868 @@
+"""Tests for the score-threshold-calibration skill.
+
+Every expected number carries a comment that names its route: by hand, a
+published example, or an independent calculation. The scaffold is in
+tests/test_input_checks.py.
+"""
+
+import decimal
+import json
+import math
+import random
+import tempfile
+from decimal import Decimal
+from fractions import Fraction
+
+from test_input_checks import (
+    InputCheckTests,
+    command,
+    example_input,
+    example_output,
+    run,
+    write_input,
+)
+
+
+def logistic(t):
+    """Return 1 / (1 + exp(-t)), written here without the helper."""
+    return 1 / (1 + math.exp(-t))
+
+
+def two_score_fit(low, high):
+    """Return intercept, slope and its standard error for two score values.
+
+    Each argument is (score, correct, incorrect). With two score values the
+    two score equations, sum(y - p) = 0 and sum(x * (y - p)) = 0, hold only
+    when the residuals sum to zero at each score, so the fitted probability
+    at a score is the share of correct detections there. The line through
+    the two logits is the fit. The variance of a logit is 1 / (n * p * (1 - p)),
+    which is the inverse of the information that the n detections of one
+    score carry, and the slope is the difference of two independent logits
+    divided by the difference of the scores.
+    """
+    (x1, right1, wrong1), (x2, right2, wrong2) = low, high
+    logit1, logit2 = math.log(right1 / wrong1), math.log(right2 / wrong2)
+    slope = (logit2 - logit1) / (x2 - x1)
+    weights = [r * w / (r + w) for r, w in ((right1, wrong1), (right2, wrong2))]
+    error = math.sqrt(1 / weights[0] + 1 / weights[1]) / abs(x2 - x1)
+    return logit1 - slope * x1, slope, error
+
+
+def decimal_fit(rows):
+    """Return intercept, slope and its standard error from arithmetic of 50 digits.
+
+    Written here without the helper: plain Newton steps from zero on the
+    scores as supplied, with no centring and no halving, until a step changes
+    neither coefficient by 1e-40. The standard error is the square root of the
+    slope's entry of the inverse of the information matrix.
+    """
+    with decimal.localcontext() as context:
+        context.prec = 50
+        points = [(Decimal(str(x)), y) for x, y in rows]
+        a = b = Decimal(0)
+        for _ in range(60):
+            g0 = g1 = h00 = h01 = h11 = Decimal(0)
+            for x, y in points:
+                p = 1 / (1 + (-(a + b * x)).exp())
+                g0, g1 = g0 + y - p, g1 + x * (y - p)
+                w = p * (1 - p)
+                h00, h01, h11 = h00 + w, h01 + w * x, h11 + w * x * x
+            det = h00 * h11 - h01 * h01
+            da, db = (h11 * g0 - h01 * g1) / det, (h00 * g1 - h01 * g0) / det
+            a, b = a + da, b + db
+            if max(abs(da), abs(db)) < Decimal("1e-40"):
+                # The sums are those of the step before, 1e-40 away.
+                return tuple(float(round(v, 9)) for v in (a, b, (h00 / det).sqrt()))
+    raise AssertionError("the reference fit did not converge")
+
+
+class ScoreThresholdCalibrationTests(InputCheckTests):
+    """A score threshold from a logistic regression of correctness on the score."""
+
+    NAME = "score-threshold-calibration"
+    OUTPUT_KEYS = (
+        "outcome reasons model species scale target_probability counts score_range "
+        "intercept slope slope_standard_error threshold_score "
+        "target_met_at_lowest_score"
+    ).split()
+    FIT_KEYS = "intercept slope slope_standard_error".split()
+    MODEL = {
+        "name": "BirdNET-Analyzer",
+        "version": "2.4.0 with the BirdNET 2.4 model",
+        "settings": {"sensitivity": 1.0, "overlap_s": 0.0, "min_conf": 0.01},
+    }
+    # The complete and the quasi-complete separation of the page of UCLA that
+    # references/sources.md cites: the values of X1 where Y is 0 and where Y is 1.
+    PUBLISHED_COMPLETE = ([1, 2, 3, 3], [5, 6, 10, 11])
+    PUBLISHED_QUASI = ([1, 2, 3, 3], [3, 4, 5, 6, 10, 11])
+
+    @staticmethod
+    def rows(*groups):
+        """Return validated rows from (score, correct, incorrect) groups."""
+        rows = []
+        for score, right, wrong in groups:
+            rows += [[score, 1]] * right + [[score, 0]] * wrong
+        return rows
+
+    @staticmethod
+    def labelled(wrong, right):
+        """Return validated rows from the scores of each outcome."""
+        return [[x, 0] for x in wrong] + [[x, 1] for x in right]
+
+    def case(self, **changes):
+        """Return the input of the worked example."""
+        data = {
+            "model": self.MODEL,
+            "species": "Parus major",
+            "scale": "logit",
+            # One of four is correct at the score 0 and nine of ten at 3.
+            "validated": [[0.0, 0], [0.0, 1], [0.0, 0], [0.0, 0]]
+            + [[3.0, 1]] * 3
+            + [[3.0, 0]]
+            + [[3.0, 1]] * 6,
+            "target_probability": 0.75,
+        }
+        data.update(changes)
+        return data
+
+    def calibrate(self, validated, target=0.5, **changes):
+        """Run the helper on validated rows and check the form of the output."""
+        data = self.case(validated=validated, target_probability=target, **changes)
+        output = run(self.NAME, **data)
+        self.assert_form(output)
+        self.assertEqual(list(output["counts"]), ["correct", "incorrect"])
+        self.assertEqual(len(output["score_range"]), 2)
+        # A fit comes whole or not at all, and a threshold only with a fit.
+        missing = [output[key] is None for key in self.FIT_KEYS]
+        self.assertIn(missing, ([True] * 3, [False] * 3))
+        if output["threshold_score"] is None:
+            self.assertIsNone(output["target_met_at_lowest_score"])
+            self.assertNotEqual(output["outcome"], "pass")
+        else:
+            self.assertIs(type(output["target_met_at_lowest_score"]), bool)
+            self.assertEqual(output["outcome"], "pass")
+            self.assertEqual(missing, [False] * 3)
+        return output
+
+    def assert_fit(self, output, intercept, slope, error, delta=1e-9):
+        """Compare the fit, which the helper rounds to nine decimals."""
+        for key, want in zip(self.FIT_KEYS, (intercept, slope, error)):
+            self.assertAlmostEqual(output[key], want, delta=delta, msg=key)
+
+    def test_worked_example(self):
+        # By hand. One of 4 detections is correct at the score 0 and 9 of 10
+        # at the score 3. With two score values the fit passes through the
+        # share correct at each (see two_score_fit), so
+        #     intercept + slope * 0 = ln((1/4) / (3/4)) = -ln 3
+        #     intercept + slope * 3 = ln((9/10) / (1/10)) = ln 9 = 2 ln 3
+        # which gives intercept = -ln 3 and slope = ln 3.
+        # The target 0.75 has the logit ln 3, so the threshold is
+        #     (ln 3 - (-ln 3)) / ln 3 = 2,
+        # inside the validated scores 0 to 3.
+        # Standard error of the slope, from the information matrix with the
+        # weights p * (1 - p): 4 * 3/16 = 3/4 at the score 0 and
+        # 10 * 9/100 = 9/10 at the score 3. Its entries are the sums of w,
+        # w * x and w * x^2: 33/20, 27/10 and 81/10. The determinant is
+        # 33/20 * 81/10 - (27/10)^2 = 2673/200 - 1458/200 = 243/40, and the
+        # variance of the slope is (33/20) / (243/40) = 22/81.
+        # The helper rounds the three numbers of the fit and the threshold to
+        # nine decimals: ln 3 = 1.0986122886681..., and the square root of
+        # 22/81 is 0.5211573066470...
+        data = example_input(self.NAME)
+        self.assertEqual(data, self.case())
+        output = run(self.NAME, **data)
+        self.assert_outcome(output, "pass")
+        want = {
+            "outcome": "pass",
+            "reasons": [],
+            "model": self.MODEL,
+            "species": "Parus major",
+            "scale": "logit",
+            "target_probability": 0.75,
+            "counts": {"correct": 10, "incorrect": 4},
+            "score_range": [0.0, 3.0],
+            "intercept": -1.098612289,
+            "slope": 1.098612289,
+            "slope_standard_error": 0.521157307,
+            "threshold_score": 2.0,
+            "target_met_at_lowest_score": False,
+        }
+        self.assertEqual(list(output), list(want))
+        self.assertEqual(output, want)
+        for key in self.FIT_KEYS + ["threshold_score"]:
+            self.assertIsInstance(output[key], float, key)
+        # The rounded numbers are those of the derivation.
+        self.assertEqual(want["slope"], round(math.log(3), 9))
+        self.assertEqual(want["intercept"], round(-math.log(3), 9))
+        self.assertEqual(want["slope_standard_error"], round(math.sqrt(22) / 9, 9))
+        # The same numbers a second way, to check the derivation above.
+        self.assert_fit(output, *two_score_fit((0, 1, 3), (3, 9, 1)))
+        # The committed output was written from the same derivation.
+        self.assertEqual(example_output(self.NAME), want)
+
+    def test_two_scores_have_a_closed_form(self):
+        # By hand, the instance with 1 of 4 correct at the score 1 and 3 of 4
+        # at the score 3: the logits are -ln 3 and ln 3, so the slope is
+        # 2 ln 3 / 2 = ln 3 and the intercept -ln 3 - ln 3 * 1 = -2 ln 3. The
+        # target 0.5 has the logit 0: threshold 2 ln 3 / ln 3 = 2. Each score
+        # has the weight 4 * 3/16 = 3/4, so the variance of the slope is
+        # (4/3 + 4/3) / 2^2 = 2/3.
+        output = self.calibrate(self.rows((1, 1, 3), (3, 3, 1)), target=0.5)
+        self.assert_outcome(output, "pass")
+        self.assertEqual(output["reasons"], [])
+        self.assert_fit(output, -2 * math.log(3), math.log(3), math.sqrt(2 / 3))
+        self.assertEqual(output["threshold_score"], 2.0)
+        self.assertIs(output["target_met_at_lowest_score"], False)
+        self.assertEqual(output["counts"], {"correct": 4, "incorrect": 4})
+        self.assertEqual(output["score_range"], [1.0, 3.0])
+        # Independent calculation: two_score_fit, for other counts, for
+        # confidence scores, for negative scores and for scores far from zero.
+        for scale, low, high in [
+            ("logit", (-2.5, 2, 7), (4.5, 11, 2)),
+            ("logit", (1000.25, 3, 5), (1001.75, 6, 1)),
+            ("logit", (-0.001, 1, 1), (0.001, 5, 2)),
+            ("confidence", (0.2, 2, 9), (0.9, 12, 1)),
+            ("confidence", (0.0, 1, 6), (1.0, 30, 1)),
+            # The higher score has the smaller share correct: a negative slope.
+            ("logit", (1, 5, 2), (2, 3, 6)),
+        ]:
+            with self.subTest(low=low, high=high):
+                output = self.calibrate(self.rows(low, high), scale=scale)
+                intercept, slope, error = two_score_fit(low, high)
+                # A slope of some hundreds loses digits that 1e-9 would ask for.
+                self.assert_fit(output, intercept, slope, error, delta=1e-6)
+                self.assertEqual(
+                    output["counts"],
+                    {"correct": low[1] + high[1], "incorrect": low[2] + high[2]},
+                )
+                self.assertEqual(output["score_range"], [low[0], high[0]])
+
+    def test_fit_is_right_at_the_nine_decimals_reported(self):
+        # Independent calculation: decimal_fit, the same Newton steps in
+        # arithmetic of 50 digits. On each of these tables a float step near
+        # the maximum lowers the log-likelihood by rounding alone. A fit that
+        # stops on the halved step is wrong in the ninth decimal of the slope.
+        for wrong, right in [
+            (
+                [-3.9, -4.46, -1.7, -4.98, -1.2, -1.43, -4.0, -4.61, -4.1, -3.3]
+                + [-1.75, -3.4, -0.38, -1.2, -3.7, 1.1],
+                [1.0, 2.47, 2.545, 0.25, 3.7, 4.9, 2.067, 1.09, 1.311, 3.98, 2.4],
+            ),
+            (
+                [-4.37, -3.778, -3.1, 1.764, -4.1],
+                [3.75, -0.7, 4.779, 0.34, 1.362, -1.242, 4.213, -2.5, 3.53, 1.9]
+                + [-4.03, 0.8, -0.501, 0.493, 1.5, 0.7, 2.228, -1.4, 3.0, 3.929, 1.085],
+            ),
+            (
+                [0.617, 0.27, 0.293, 0.0447, 0.2625],
+                [0.77, 0.73, 0.5845, 0.78, 0.34, 0.66, 0.41, 0.57, 0.97, 0.7741]
+                + [0.73, 0.414, 0.76],
+            ),
+            # The correct detections have the lower mean score: a negative slope.
+            ([0.848, 0.9115, 0.5765, 0.0395], [0.6463, 0.5238]),
+        ]:
+            with self.subTest(wrong=wrong):
+                rows = self.labelled(wrong, right)
+                output = self.calibrate(rows)
+                want = decimal_fit(rows)
+                self.assertEqual([output[key] for key in self.FIT_KEYS], list(want))
+        # The reference itself, by hand: the worked example has the fit
+        # -ln 3, ln 3 and the square root of 22/81 (see test_worked_example).
+        want = (-math.log(3), math.log(3), math.sqrt(22) / 9)
+        self.assertEqual(
+            decimal_fit(self.case()["validated"]), tuple(round(v, 9) for v in want)
+        )
+
+    def test_score_equations_hold_for_more_than_two_scores(self):
+        # Property: at the maximum of the likelihood the residuals y - p, and
+        # the residuals times the score, each sum to zero. The likelihood is
+        # concave, so a fit that meets both equations is the fit.
+        # Independent calculation: the standard error from the information
+        # matrix of the scores as supplied, where the helper centres them, and
+        # the sign of the slope from the mean scores of the two outcomes.
+        rng = random.Random(11)
+        fitted = positive = 0
+        for number in range(60):
+            scores = [rng.choice([-1.5, -0.5, 0.25, 1.0, 2.5, 4.0]) for _ in range(20)]
+            rows = [[x, int(rng.random() < logistic(0.8 * x - 0.5))] for x in scores]
+            target = rng.choice([0.3, 0.5, 0.7, 0.9])
+            output = self.calibrate(rows, target=target)
+            if output["intercept"] is None:
+                continue
+            fitted += 1
+            with self.subTest(number):
+                intercept, slope = output["intercept"], output["slope"]
+                ps = [logistic(intercept + slope * x) for x, _ in rows]
+                residuals = [y - p for (_, y), p in zip(rows, ps)]
+                # The coefficients are rounded to nine decimals, so the sums
+                # over 20 detections are zero to about seven.
+                self.assertAlmostEqual(sum(residuals), 0, delta=1e-6)
+                self.assertAlmostEqual(
+                    sum(x * r for (x, _), r in zip(rows, residuals)), 0, delta=1e-6
+                )
+                sums = [
+                    sum(p * (1 - p) * x**k for (x, _), p in zip(rows, ps))
+                    for k in (0, 1, 2)
+                ]
+                variance = sums[0] / (sums[0] * sums[2] - sums[1] ** 2)
+                self.assertAlmostEqual(
+                    output["slope_standard_error"], math.sqrt(variance), delta=1e-7
+                )
+                right = [Fraction(str(x)) for x, y in rows if y]
+                wrong = [Fraction(str(x)) for x, y in rows if not y]
+                gap = sum(right) / len(right) - sum(wrong) / len(wrong)
+                self.assertEqual(slope > 0, gap > 0)
+                low, high = min(scores), max(scores)
+                self.assertEqual(output["score_range"], [low, high])
+                if gap <= 0:
+                    self.assert_outcome(output, "finding", "at or below zero")
+                    continue
+                positive += 1
+                # The fitted probability at the lowest and at the highest
+                # validated score decides which of the three cases holds.
+                bottom, top = (logistic(intercept + slope * x) for x in (low, high))
+                threshold = output["threshold_score"]
+                if target > top:
+                    self.assert_outcome(output, "finding", "not reached")
+                    self.assertIsNone(threshold)
+                elif target < bottom:
+                    self.assert_outcome(output, "pass")
+                    self.assertEqual(threshold, low)
+                    self.assertIs(output["target_met_at_lowest_score"], True)
+                else:
+                    self.assert_outcome(output, "pass")
+                    self.assertTrue(low <= threshold <= high, threshold)
+                    self.assertIs(output["target_met_at_lowest_score"], False)
+                    # At the threshold the fitted probability is the target.
+                    self.assertAlmostEqual(
+                        logistic(intercept + slope * threshold), target, delta=1e-7
+                    )
+        # Most of the 60 tables overlap, and most slopes are positive.
+        self.assertGreater(fitted, 40)
+        self.assertGreater(positive, 30)
+
+    def test_a_change_of_score_units_moves_the_threshold_with_it(self):
+        # Property: with every score replaced by 2 * score + 5 the fitted
+        # probabilities are the same, so the slope and its standard error
+        # halve and the threshold becomes 2 * threshold + 5.
+        wrong, right = [0.5, 1.0, 1.5, 2.5, 3.0], [1.25, 2.0, 2.75, 3.5, 4.0, 4.5]
+        rows = self.labelled(wrong, right)
+        moved = [[2 * x + 5, y] for x, y in rows]
+        for target in (0.4, 0.6, 0.8):
+            with self.subTest(target=target):
+                first = self.calibrate(rows, target=target)
+                second = self.calibrate(moved, target=target)
+                self.assert_outcome(first, "pass")
+                self.assert_outcome(second, "pass")
+                # Each number is rounded to nine decimals in both runs.
+                self.assertAlmostEqual(second["slope"], first["slope"] / 2, delta=1e-8)
+                self.assertAlmostEqual(
+                    second["slope_standard_error"],
+                    first["slope_standard_error"] / 2,
+                    delta=1e-8,
+                )
+                self.assertAlmostEqual(
+                    second["intercept"],
+                    first["intercept"] - 5 * first["slope"] / 2,
+                    delta=1e-8,
+                )
+                want = 2 * first["threshold_score"] + 5
+                self.assertAlmostEqual(second["threshold_score"], want, delta=1e-8)
+        # The order of the rows does not matter either.
+        first = self.calibrate(rows, target=0.6)
+        second = self.calibrate(rows[::-1], target=0.6)
+        self.assert_fit(second, *(first[key] for key in self.FIT_KEYS))
+
+    def test_pass_with_a_threshold_inside_the_range(self):
+        # By hand, from the fit of test_two_scores_have_a_closed_form,
+        # logit(p) = -2 ln 3 + ln 3 * score: the threshold for the target p
+        # is (ln(p / (1 - p)) + 2 ln 3) / ln 3 = 2 + ln(p / (1 - p)) / ln 3.
+        # The fitted probability is 1/4 at the score 1 and 3/4 at the score
+        # 3, so each target between them has its threshold between 1 and 3.
+        rows = self.rows((1, 1, 3), (3, 3, 1))
+        for target in (0.26, 0.3, 0.5, 0.6, 0.7, 0.74):
+            with self.subTest(target=target):
+                output = self.calibrate(rows, target=target)
+                self.assert_outcome(output, "pass")
+                self.assertEqual(output["reasons"], [])
+                want = 2 + math.log(target / (1 - target)) / math.log(3)
+                self.assertTrue(1 < want < 3, want)
+                self.assertAlmostEqual(output["threshold_score"], want, delta=1e-8)
+                self.assertIs(output["target_met_at_lowest_score"], False)
+                self.assertEqual(output["target_probability"], target)
+
+    def test_target_equal_to_the_probability_at_the_highest_score(self):
+        # By hand: with two score values the fitted probability at the higher
+        # score is the share correct there (see two_score_fit). A target equal
+        # to that share is reached at exactly that score, which is validated:
+        # a pass with the highest score as the threshold. In floating point
+        # the line gives that score with a rounding remainder on either side,
+        # and the helper compares at nine decimals.
+        for scale, low, high in [
+            ("logit", (1, 1, 3), (3, 3, 1)),
+            ("logit", (0, 1, 3), (3, 9, 1)),
+            ("confidence", (0.25, 1, 3), (0.75, 3, 1)),
+            ("logit", (-2.5, 2, 7), (4.5, 11, 2)),
+            ("confidence", (0.2, 2, 9), (0.9, 12, 1)),
+            ("logit", (1000.25, 3, 5), (1001.75, 6, 1)),
+        ]:
+            with self.subTest(low=low, high=high):
+                target = high[1] / (high[1] + high[2])
+                output = self.calibrate(self.rows(low, high), target, scale=scale)
+                self.assert_outcome(output, "pass")
+                self.assertEqual(output["threshold_score"], high[0])
+                self.assertIs(output["target_met_at_lowest_score"], False)
+        # By hand, for the first of them, logit(p) = -2 ln 3 + ln 3 * score with
+        # the probability 3/4 at the score 3: the logit of p rises by
+        # 1 / (p * (1 - p)) = 16/3 for each unit of p, so a target of 3/4 + e
+        # is reached (16/3) * e / ln 3 = 4.85 * e above the score 3. With
+        # e = 1e-11 that is 4.9e-11, nothing at nine decimals: a pass at 3.
+        # With e = 1e-7 it is 4.9e-7: not reached.
+        rows = self.rows((1, 1, 3), (3, 3, 1))
+        output = self.calibrate(rows, target=0.75 + 1e-11)
+        self.assert_outcome(output, "pass")
+        self.assertEqual(output["threshold_score"], 3.0)
+        output = self.calibrate(rows, target=0.75 + 1e-7)
+        self.assert_outcome(output, "finding", "not reached within")
+        self.assertIsNone(output["threshold_score"])
+        # A threshold is never above the highest validated score, also not by
+        # rounding. By hand: with the highest score at 3.0000000003 the slope
+        # is ln 3 to nine digits, and a target of 3/4 + 8e-11 is reached
+        # 4.85 * 8e-11 = 3.9e-10 above it, at 3.00000000069. That is nothing at
+        # nine decimals, so the target counts as reached at the highest score,
+        # which is reported as 3.0. The score of the line itself would be
+        # reported as 3.000000001, above every validated score.
+        top = 3.0000000003
+        output = self.calibrate(self.rows((1, 1, 3), (top, 3, 1)), 0.75 + 8e-11)
+        self.assert_outcome(output, "pass")
+        self.assertEqual(output["threshold_score"], 3.0)
+        self.assertLessEqual(output["threshold_score"], output["score_range"][1])
+
+    def test_target_already_met_at_the_lowest_score(self):
+        # By hand: the same fit gives the probability 1/4 at the lowest
+        # validated score, 1. A target of 0.2 or 0.1 is met there already.
+        # The line would reach it at 2 + ln(0.2 / 0.8) / ln 3 = 0.738, below
+        # every validated score, and the helper does not extrapolate. A target
+        # of 0.25 is met there too: the fitted probability equals it.
+        rows = self.rows((1, 1, 3), (3, 3, 1))
+        for target in (0.25, 0.2, 0.1, 0.001):
+            with self.subTest(target=target):
+                output = self.calibrate(rows, target=target)
+                self.assert_outcome(output, "pass")
+                self.assertEqual(output["threshold_score"], 1.0)
+                self.assertIs(output["target_met_at_lowest_score"], True)
+                self.assertEqual(output["score_range"], [1.0, 3.0])
+        # By hand: the logit of p rises by 1 / (p * (1 - p)) = 16/3 for each
+        # unit of p at p = 1/4, so a target of 1/4 + 1e-7 is reached
+        # (16/3) * 1e-7 / ln 3 = 4.85e-7 above the score 1. That is a
+        # threshold of its own, and the target is not met at the lowest score.
+        output = self.calibrate(rows, target=0.25 + 1e-7)
+        self.assert_outcome(output, "pass")
+        want = 1 + 16 / 3 * 1e-7 / math.log(3)
+        self.assertAlmostEqual(output["threshold_score"], want, delta=2e-9)
+        self.assertIs(output["target_met_at_lowest_score"], False)
+
+    def test_model_version_and_settings_are_echoed(self):
+        model = {
+            "name": "detector-x",
+            "version": "0.9.1",
+            "settings": {"sensitivity": 1.25, "overlap_s": 1.5, "species_list": None},
+        }
+        rows = self.rows((1, 1, 3), (3, 3, 1))
+        output = self.calibrate(rows, model=model, species="Strix aluco")
+        self.assertEqual(output["model"], model)
+        self.assertEqual(list(output["model"]), ["name", "version", "settings"])
+        self.assertEqual(output["species"], "Strix aluco")
+        self.assertEqual(output["scale"], "logit")
+        # A detector without settings has an empty object, and keys of the
+        # model that the helper does not know are not echoed.
+        output = run(
+            self.NAME,
+            **self.case(model={"name": "d", "version": "1", "settings": {}, "x": 1}),
+        )
+        self.assertEqual(output["model"], {"name": "d", "version": "1", "settings": {}})
+        # The model, the species and the scale are echoed for every outcome.
+        output = self.calibrate([[0.5, 1], [0.5, 1]], scale="confidence")
+        self.assert_outcome(output, "undetermined")
+        self.assertEqual(output["model"], self.MODEL)
+        self.assertEqual(output["species"], "Parus major")
+        self.assertEqual(output["scale"], "confidence")
+
+    def test_the_scale_is_not_converted(self):
+        # The fit uses the scores as supplied. The same numbers under either
+        # name of the scale give the same fit, and only the echo differs.
+        rows = self.rows((0.25, 1, 3), (0.75, 3, 1))
+        as_logit = self.calibrate(rows, scale="logit")
+        as_confidence = self.calibrate(rows, scale="confidence")
+        self.assertEqual(as_logit.pop("scale"), "logit")
+        self.assertEqual(as_confidence.pop("scale"), "confidence")
+        self.assertEqual(as_logit, as_confidence)
+        # By hand: the logits -ln 3 and ln 3 lie 0.5 score units apart, so the
+        # slope is 2 ln 3 / 0.5 = 4 ln 3 and the intercept
+        # -ln 3 - 4 ln 3 * 0.25 = -2 ln 3. Each score has the weight 3/4:
+        # variance (4/3 + 4/3) / 0.5^2 = 32/3.
+        self.assert_fit(
+            as_confidence, -2 * math.log(3), 4 * math.log(3), math.sqrt(32 / 3)
+        )
+        # By hand: the default target 0.5 has the logit 0, which the fit reaches
+        # at the score 2 ln 3 / (4 ln 3) = 0.5.
+        self.assertEqual(as_confidence["threshold_score"], 0.5)
+
+    def test_few_detections_are_not_refused(self):
+        # No published minimum sample exists, so four detections that overlap
+        # are fitted. The standard error shows how little they say: it is
+        # larger than the slope.
+        output = self.calibrate(self.labelled([1, 3], [2, 4]), target=0.5)
+        self.assert_outcome(output, "pass")
+        self.assertGreater(output["slope"], 0)
+        self.assertGreater(output["slope_standard_error"], output["slope"])
+        # Property: the table is symmetric about the score 2.5, so the fitted
+        # probability there is 1/2, the share of correct detections.
+        self.assertEqual(output["threshold_score"], 2.5)
+
+    def test_finding_for_a_negative_slope(self):
+        # By hand: 3 of 4 correct at the score 1 and 1 of 4 at the score 3,
+        # the mirror image of the closed-form instance: logits ln 3 and
+        # -ln 3, slope -ln 3, intercept ln 3 + ln 3 = 2 ln 3.
+        output = self.calibrate(self.rows((1, 3, 1), (3, 1, 3)), target=0.5)
+        self.assert_outcome(output, "finding", "slope -1.098612 is at or below zero")
+        self.assertEqual(len(output["reasons"]), 1)
+        self.assertIn("does not predict correctness", output["reasons"][0])
+        self.assert_fit(output, 2 * math.log(3), -math.log(3), math.sqrt(2 / 3))
+        self.assertIsNone(output["threshold_score"])
+        self.assertIsNone(output["target_met_at_lowest_score"])
+        # No target gives a threshold, also not one that the falling line meets.
+        for target in (0.1, 0.5, 0.9):
+            output = self.calibrate(self.rows((1, 3, 1), (3, 1, 3)), target=target)
+            self.assert_outcome(output, "finding", "at or below zero")
+            self.assertIsNone(output["threshold_score"])
+
+    def test_finding_for_a_slope_of_zero(self):
+        # By hand: the same share correct at both scores, 1 of 2. Both logits
+        # are 0, so the slope and the intercept are 0. Each score has the
+        # weight 2 * 1/4 = 1/2: variance (2 + 2) / 2^2 = 1.
+        output = self.calibrate(self.rows((1, 1, 1), (3, 1, 1)))
+        self.assert_outcome(output, "finding", "slope 0.000000 is at or below zero")
+        self.assertEqual(output["slope"], 0.0)
+        self.assertEqual(math.copysign(1, output["slope"]), 1)
+        self.assert_fit(output, 0.0, 0.0, 1.0)
+        self.assertIsNone(output["threshold_score"])
+        # By hand: the correct detections at 0.1 and 0.7 and the incorrect
+        # ones at 0.4 and 0.4 have the same mean score, so the slope is zero
+        # and the intercept is the logit of the share correct, 0. In binary
+        # floating point the two sums differ, so the fitted slope is a
+        # rounding remainder of either sign. It is 0 at the nine decimals
+        # reported, and is reported and judged as that.
+        self.assertNotEqual(0.1 + 0.7, 0.4 + 0.4)
+        for scale in ("confidence", "logit"):
+            output = self.calibrate(self.labelled([0.4, 0.4], [0.1, 0.7]), scale=scale)
+            self.assert_outcome(output, "finding", "slope 0.000000 is at or below zero")
+            self.assertEqual(output["slope"], 0.0)
+            self.assertEqual(output["intercept"], 0.0)
+            # A rounded -0.0 would be equal to 0.0 and be printed with its sign.
+            self.assertEqual(math.copysign(1, output["intercept"]), 1)
+            self.assertIsNone(output["threshold_score"])
+        # By hand: with the scores 0 and 10^12 the closed-form instance has
+        # the slope 2 ln 3 / 10^12 = 2.2e-12, which is 0 at the nine decimals
+        # that the helper reports. A slope that is reported as 0 counts as 0.
+        output = self.calibrate(self.rows((0, 1, 3), (1e12, 3, 1)))
+        self.assert_outcome(output, "finding", "slope 0.000000 is at or below zero")
+        self.assertEqual(output["slope"], 0.0)
+        self.assertIsNone(output["threshold_score"])
+        # A target below the share correct is not "met at the lowest score"
+        # when the score says nothing: 3 of 4 are correct at either score.
+        # By hand: both logits are ln 3, and each score has the weight
+        # 4 * 3/16 = 3/4: variance (4/3 + 4/3) / 2^2 = 2/3.
+        output = self.calibrate(self.rows((1, 3, 1), (3, 3, 1)), target=0.5)
+        self.assert_outcome(output, "finding", "at or below zero")
+        self.assert_fit(output, math.log(3), 0.0, math.sqrt(2 / 3))
+        self.assertIsNone(output["threshold_score"])
+
+    def test_finding_for_reversed_separation(self):
+        # By construction: labelled() gives one row for each score listed, so
+        # the counts are the lengths of the two lists.
+        for label, wrong, right in [
+            ("complete", [5, 6, 10, 11], [1, 2, 3, 3]),
+            ("a shared score", [3, 4, 5, 6, 10, 11], [1, 2, 3, 3]),
+            ("two detections", [2], [1]),
+        ]:
+            with self.subTest(label):
+                output = self.calibrate(self.labelled(wrong, right))
+                self.assert_outcome(
+                    output,
+                    "finding",
+                    "every correct detection scores at or below every incorrect one",
+                )
+                self.assertEqual(len(output["reasons"]), 1)
+                self.assertIn("does not predict correctness", output["reasons"][0])
+                for key in self.FIT_KEYS + ["threshold_score"]:
+                    self.assertIsNone(output[key], key)
+                self.assertEqual(
+                    output["counts"], {"correct": len(right), "incorrect": len(wrong)}
+                )
+
+    def test_finding_for_a_target_that_is_not_reached(self):
+        # By hand: the closed-form instance has the fitted probability 3/4
+        # at its highest validated score, 3. A target of 0.9 would need the
+        # score 2 + ln 9 / ln 3 = 4, which no validated detection has.
+        rows = self.rows((1, 1, 3), (3, 3, 1))
+        output = self.calibrate(rows, target=0.9)
+        self.assert_outcome(output, "finding")
+        self.assertEqual(
+            output["reasons"],
+            [
+                "target_probability 0.900000 is above the fitted probability "
+                "0.750000 at the highest validated score 3.000000: "
+                "not reached within the validated range"
+            ],
+        )
+        self.assertIsNone(output["threshold_score"])
+        self.assertIsNone(output["target_met_at_lowest_score"])
+        # The fit itself is returned.
+        self.assert_fit(output, -2 * math.log(3), math.log(3), math.sqrt(2 / 3))
+        for target in (0.76, 0.8, 0.99, 0.999999):
+            with self.subTest(target=target):
+                output = self.calibrate(rows, target=target)
+                self.assert_outcome(output, "finding", "not reached within")
+                self.assertIsNone(output["threshold_score"])
+
+    def test_undetermined_for_one_outcome_class(self):
+        for label, rows, only in [
+            ("all correct", [[1, 1], [2, 1], [3, 1]], "correct"),
+            ("all incorrect", [[1, 0], [2, 0], [3, 0]], "incorrect"),
+            ("one detection", [[1, 1]], "correct"),
+        ]:
+            with self.subTest(label):
+                output = self.calibrate(rows)
+                self.assert_outcome(
+                    output, "undetermined", f"every validated detection is {only}"
+                )
+                for key in self.FIT_KEYS + ["threshold_score"]:
+                    self.assertIsNone(output[key], key)
+                # What can be computed is returned. By construction: every row
+                # has the one outcome, and the scores run from 1 to the number
+                # of rows.
+                counts = {"correct": 0, "incorrect": 0, only: len(rows)}
+                self.assertEqual(output["counts"], counts)
+                self.assertEqual(output["score_range"], [1.0, float(len(rows))])
+        # One detection is one outcome and one score: both reasons are given.
+        output = self.calibrate([[1, 1]])
+        self.assertEqual(len(output["reasons"]), 2)
+        self.assert_outcome(output, "undetermined", "every validated score is 1.000000")
+
+    def test_undetermined_for_identical_scores(self):
+        # By construction: three correct and two incorrect detections, all with
+        # the score 0.5.
+        output = self.calibrate(self.rows((0.5, 3, 2)), scale="confidence")
+        self.assert_outcome(output, "undetermined")
+        self.assertEqual(
+            output["reasons"],
+            ["every validated score is 0.500000: no fit with one score"],
+        )
+        self.assertEqual(output["counts"], {"correct": 3, "incorrect": 2})
+        self.assertEqual(output["score_range"], [0.5, 0.5])
+        for key in self.FIT_KEYS + ["threshold_score"]:
+            self.assertIsNone(output[key], key)
+
+    def test_undetermined_for_separation_in_the_expected_direction(self):
+        # By construction: labelled() gives one row for each score listed, so
+        # the counts are the lengths of the two lists.
+        for label, (wrong, right) in [
+            # Published examples: the UCLA page gives these two tables and
+            # says of each that the maximum likelihood estimate does not exist.
+            ("published, complete", self.PUBLISHED_COMPLETE),
+            ("published, quasi-complete", self.PUBLISHED_QUASI),
+            ("two detections", ([1], [2])),
+            ("a gap of nearly nothing", ([0.1, 0.2], [0.2000001, 0.9])),
+            ("only the shared score is mixed", ([2, 2], [2, 3])),
+        ]:
+            with self.subTest(label):
+                output = self.calibrate(self.labelled(wrong, right), target=0.9)
+                self.assert_outcome(
+                    output,
+                    "undetermined",
+                    "every incorrect detection scores at or below every correct one",
+                )
+                self.assertEqual(len(output["reasons"]), 1)
+                self.assertIn("no finite fit exists", output["reasons"][0])
+                for key in self.FIT_KEYS + ["threshold_score"]:
+                    self.assertIsNone(output[key], key)
+                self.assertEqual(
+                    output["counts"], {"correct": len(right), "incorrect": len(wrong)}
+                )
+        # One incorrect detection above the lowest correct one ends the
+        # separation, and the table has a fit.
+        wrong, right = self.PUBLISHED_QUASI
+        output = self.calibrate(self.labelled(wrong + [4.5], right), target=0.5)
+        self.assert_outcome(output, "pass")
+        self.assertGreater(output["slope"], 0)
+
+    def test_identical_scores_give_one_reason(self):
+        # Precedence does not apply to this skill. Each undetermined case is
+        # a table without a fit, and a finding other than reversed separation
+        # needs a fit. Reversed separation and separation in the expected
+        # direction hold together only when all scores are identical, which
+        # is reported as that and nothing else.
+        output = self.calibrate([[2, 0], [2, 1]])
+        self.assert_outcome(output, "undetermined", "every validated score is 2.000000")
+        self.assertEqual(len(output["reasons"]), 1)
+
+    def test_undetermined_when_the_fit_does_not_converge(self):
+        # By construction: each table has both outcomes at more than one score
+        # and is not separated, so it goes to the fit. The fit needs the sum of
+        # the scores and the sum of their squares, and here one of them is
+        # beyond the largest float, about 1.8e308: the squares of 1e200 and of
+        # 2e154 are 1e400 and 4e308, and the four scores of the last table add
+        # up to 5e308. No fit, and no error either: a score may be any finite
+        # number.
+        reason = "the fit did not converge, so no threshold can be given"
+        for label, rows in [
+            (
+                "squares beyond a float",
+                [[1e200, 1], [-1e200, 0], [0, 1], [5, 0], [1e200, 0], [-1e200, 1]],
+            ),
+            ("two scores", [[0, 0], [1e200, 1], [1e200, 0], [0, 1], [1e200, 1]]),
+            ("a square just beyond a float", [[4e154, 1], [0, 0], [4e154, 0], [0, 1]]),
+            ("a sum beyond a float", self.rows((1e308, 1, 1), (1.5e308, 1, 1))),
+        ]:
+            with self.subTest(label):
+                output = self.calibrate(rows)
+                self.assert_outcome(output, "undetermined")
+                self.assertEqual(output["reasons"], [reason])
+                for key in self.FIT_KEYS + ["threshold_score"]:
+                    self.assertIsNone(output[key], key)
+                correct = sum(y for _, y in rows)
+                self.assertEqual(
+                    output["counts"],
+                    {"correct": correct, "incorrect": len(rows) - correct},
+                )
+        # By hand, with two_score_fit: 2 of 3 are correct at the score -3e-162
+        # and 1 of 3 at 2e-161, so each score has the weight 3 * 2/9 = 2/3 and
+        # the variance of the slope is (3/2 + 3/2) / (2.3e-161)^2 = 5.7e321,
+        # beyond a float. The helper has no finite number to report: no fit.
+        rows = self.rows((-3e-162, 2, 1), (2e-161, 1, 2))
+        self.assertGreater(Fraction(3) / Fraction("2.3e-161") ** 2, Fraction(2) ** 1024)
+        output = self.calibrate(rows)
+        self.assert_outcome(output, "undetermined")
+        self.assertEqual(output["reasons"], [reason])
+        self.assertIsNone(output["slope"])
+        # The command prints that outcome and does not fail.
+        data = self.case(validated=[[1e200, 1], [0, 0], [1e200, 0], [0, 1]])
+        with tempfile.TemporaryDirectory() as folder:
+            done = command(self.NAME, write_input(folder, data))
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        self.assertEqual(json.loads(done.stdout)["reasons"], [reason])
+
+    def test_malformed_validated(self):
+        good = self.rows((1, 1, 3), (3, 3, 1))
+        for label, validated in [
+            ("an empty list", []),
+            ("null", None),
+            ("an object", {"1.0": 1}),
+            ("text", "1.0,1"),
+            ("a row that is not a list", good + [{"score": 1, "outcome": 1}]),
+            ("a row of one", good + [[1.0]]),
+            ("a row of three", good + [[1.0, 1, 0]]),
+            ("an outcome of 2", good + [[1.0, 2]]),
+            ("an outcome of -1", good + [[1.0, -1]]),
+            ("an outcome of 0.5", good + [[1.0, 0.5]]),
+            ("an outcome written as 1.0", good + [[1.0, 1.0]]),
+            ("an outcome that is a boolean", good + [[1.0, True]]),
+            ("an outcome that is text", good + [[1.0, "1"]]),
+            ("an outcome that is null", good + [[1.0, None]]),
+            ("a score that is text", good + [["0.9", 1]]),
+            ("a score that is null", good + [[None, 1]]),
+            ("a score that is a boolean", good + [[True, 1]]),
+            ("a score that is not a number", good + [[math.nan, 1]]),
+            ("an infinite score", good + [[math.inf, 1]]),
+            ("an integer beyond a float", good + [[10**400, 1]]),
+        ]:
+            with self.subTest(label):
+                with self.assertRaises(ValueError):
+                    run(self.NAME, **self.case(validated=validated))
+        # The error names the row. By construction: good has 4 + 4 = 8 rows, so
+        # the row added to it is the ninth.
+        with self.assertRaisesRegex(ValueError, "validated 9: outcome must be 0 or 1"):
+            run(self.NAME, **self.case(validated=good + [[1.0, 2]]))
+        # A confidence score lies from 0 to 1. A logit score may be any number.
+        for score in (1.5, -0.1, 12):
+            with self.subTest(score=score):
+                rows = good + [[score, 1]]
+                with self.assertRaises(ValueError):
+                    run(self.NAME, **self.case(validated=rows, scale="confidence"))
+                self.calibrate(rows, scale="logit")
+        self.calibrate([[0, 0], [0, 1], [1, 1], [1, 0], [1, 1]], scale="confidence")
+
+    def test_settings_that_json_cannot_hold(self):
+        # The settings are echoed, so a value that is not JSON would make the
+        # output something that is not JSON. json.loads reads NaN and Infinity
+        # from a file, so the command meets them as well.
+        full = self.MODEL
+        for label, settings in [
+            ("not a number", {"sensitivity": math.nan}),
+            ("infinite", {"sensitivity": math.inf}),
+            ("minus infinite", {"overlap_s": -math.inf}),
+            ("not a number in a list", {"bands": [[150, math.nan]]}),
+            ("not a number in an object", {"filter": {"low_hz": math.nan}}),
+        ]:
+            with self.subTest(label):
+                data = self.case(model={**full, "settings": settings})
+                with self.assertRaisesRegex(ValueError, "^model.settings must hold"):
+                    run(self.NAME, **data)
+                self.assert_command_rejects(data, "model.settings must hold JSON")
+        # Only a caller of analyze can supply a value of no JSON type.
+        with self.assertRaisesRegex(ValueError, "^model.settings must hold"):
+            run(self.NAME, **self.case(model={**full, "settings": {"x": {1, 2}}}))
+        # Every JSON type is accepted and comes back as it was given.
+        settings = {"a": None, "b": True, "c": [1, 2.5, "x"], "d": {"e": 1e300}}
+        output = run(self.NAME, **self.case(model={**full, "settings": settings}))
+        self.assertEqual(output["model"]["settings"], settings)
+        json.dumps(output, allow_nan=False)
+
+    def test_malformed_target(self):
+        for target in (0, 1, -0.1, 1.5, 90, None, "0.9", True, math.nan, [0.9]):
+            with self.subTest(target=target):
+                with self.assertRaises(ValueError):
+                    run(self.NAME, **self.case(target_probability=target))
+
+    def test_malformed_model_species_and_scale(self):
+        full = self.MODEL
+        for label, changes in [
+            ("a model version that is null", {"model": {**full, "version": None}}),
+            ("a blank model version", {"model": {**full, "version": "  "}}),
+            ("a model version as a number", {"model": {**full, "version": 2.4}}),
+            ("a blank model name", {"model": {**full, "name": ""}}),
+            ("settings that are null", {"model": {**full, "settings": None}}),
+            ("settings that are a list", {"model": {**full, "settings": []}}),
+            ("settings that are text", {"model": {**full, "settings": "default"}}),
+            ("a model that is text", {"model": "BirdNET 2.4"}),
+            ("a model that is null", {"model": None}),
+            ("a species that is null", {"species": None}),
+            ("a blank species", {"species": " "}),
+            ("a species that is a list", {"species": ["Parus major"]}),
+        ]:
+            with self.subTest(label):
+                with self.assertRaises(ValueError):
+                    run(self.NAME, **self.case(**changes))
+        # The scores here lie from 0 to 1, so that only the name of the scale
+        # is wrong.
+        rows = self.rows((0.25, 1, 3), (0.75, 3, 1))
+        for scale in ("probability", "Logit", "LOGIT", " logit", "", None, ["logit"]):
+            with self.subTest(scale=scale):
+                with self.assertRaisesRegex(ValueError, "^scale must be logit or"):
+                    run(self.NAME, **self.case(validated=rows, scale=scale))
+        for key in ("name", "version", "settings"):
+            with self.subTest(missing=key):
+                model = dict(full)
+                del model[key]
+                with self.assertRaises(KeyError):
+                    run(self.NAME, **self.case(model=model))
+
+    def test_missing_required_keys(self):
+        required = "model species scale validated target_probability"
+        self.assert_requires(*required.split())
+
+    def test_command_reports_malformed_input(self):
+        # By construction: the outcome of the second row is 2.
+        data = self.case(validated=[[0.5, 1], [0.7, 2]])
+        self.assert_command_rejects(data, "validated 2: outcome must be 0 or 1")
