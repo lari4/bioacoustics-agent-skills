@@ -1,18 +1,19 @@
-"""Compare the declared inputs of an audio model with its registry entry."""
+"""Compare the declared inputs of an audio model with a registry entry for its exact version."""
 
 import json
 import math
-from functools import partial
 import sys
+from functools import partial
 from pathlib import Path
 
 REGISTRY = Path(__file__).resolve().parents[1] / "references/model-registry.json"
 RATE, COUNTS = "model_input_sample_rate_hz", ("channels", "embedding_size")
-FIELDS = (RATE, "window_s", *COUNTS, "label_scheme")
+NUMBERS = (RATE, "window_s", *COUNTS)  # The contract fields that hold a number.
+FIELDS = (*NUMBERS, "label_scheme")
 LICENSES = ("code", "weights", "training_data")
 NO_VALUE = ("not stated", "variable")  # Registry values that cannot be compared.
-VERSIONS = "checkpoint_versions must be a non-empty list"
-NOTE = "resample before the model, and check whether a wrapper already does"
+VERSIONS_ERROR = "checkpoint_versions must be a non-empty list"
+RESAMPLE_NOTE = "resample before the model, and check whether a wrapper already does"
 show = partial(json.dumps, ensure_ascii=False)  # A value as it is written in JSON.
 
 
@@ -41,14 +42,19 @@ def unstated(value):
     return fold(value) in NO_VALUE
 
 
-def contract_value(value, field, name):
-    """Check a positive number, a positive whole number or, for other fields, text."""
-    if field not in FIELDS[:-1]:
-        return text(value, name)
-    kind = "integer" if field in COUNTS else "number"
-    ok = type(value) is int or (kind == "number" and type(value) is float)
+def positive(value, name, whole=False):
+    """Check a positive number, or a positive whole number."""
+    kind = "integer" if whole else "number"
+    ok = type(value) is int or (not whole and type(value) is float)
     check(ok and 0 < value < math.inf, f"{name} must be a positive {kind}")
     return value
+
+
+def stated_value(value, field, name):
+    """Check a value by its field: a number for one in NUMBERS, text for any other."""
+    if field in NUMBERS:
+        return positive(value, name, whole=field in COUNTS)
+    return text(value, name)
 
 
 def cell(group, field, name):
@@ -56,8 +62,8 @@ def cell(group, field, name):
     found = obj(group[field], f"registry {name}.{field}")
     for key in ("source", "checked"):
         text(found[key], f"registry {name}.{field}.{key}")
-    if name == "licenses" or not unstated(found["value"]):
-        contract_value(found["value"], field, f"registry {name}.{field}.value")
+    if not unstated(found["value"]):  # A licence is text, like the words for no value.
+        stated_value(found["value"], field, f"registry {name}.{field}.value")
     return found
 
 
@@ -96,22 +102,26 @@ def analyze(d):
         text(version, "model.version")
     given = {f: declared[f] for f in FIELDS if declared.get(f) is not None}
     for field, value in given.items():
-        contract_value(value, field, f"declared.{field}")
-    rate, versions = d.get("recording_sample_rate_hz"), d.get("checkpoint_versions")
+        stated_value(value, field, f"declared.{field}")
+    rate = d.get("recording_sample_rate_hz")
     if rate is not None:
-        contract_value(rate, RATE, "recording_sample_rate_hz")
-    check(versions is None or isinstance(versions, list) and versions, VERSIONS)
+        positive(rate, "recording_sample_rate_hz")
+    versions = d.get("checkpoint_versions")
+    ok = versions is None or isinstance(versions, list) and versions
+    check(ok, VERSIONS_ERROR)
     distinct = {}  # Each checkpoint version once, as it was first written.
     for item in versions or []:
         distinct.setdefault(fold(text(item, "a checkpoint version")), item)
     registry = d.get("registry")
     if registry is None:
         registry = json.loads(REGISTRY.read_text(encoding="utf-8"))
-    entry, why = look_up(registry, name, version)
-    findings, unknown, mismatches, skipped = [], [], [], []
-    licenses, known, note = None, given.get(RATE), None
+    entry, not_found = look_up(registry, name, version)
+    findings, unknown = [], []
+    mismatches, skipped = [], []
+    licenses = note = None
+    known = given.get(RATE)  # The rate the model takes, as far as it is known.
     if entry is None:
-        unknown, skipped = [why], list(FIELDS)
+        unknown, skipped = [not_found], list(FIELDS)
     else:
         terms = obj(entry["licenses"], "registry licenses")
         licenses = {key: cell(terms, key, "licenses") for key in LICENSES}
@@ -120,11 +130,13 @@ def analyze(d):
             found = cell(contract, field, "contract")
             stated = found["value"]
             if field == RATE and not unstated(stated):
-                known = stated  # The rate the model takes, for the note below.
-            if field not in given or unstated(stated):
-                why = f"{field} is '{stated}' in the registry entry"
-                why = why if field in given else f"declared.{field} is not given"
-                unknown.append(f"{why}: not compared")
+                known = stated  # The registry is the better source for the note.
+            if field not in given:
+                unknown.append(f"declared.{field} is not given: not compared")
+                skipped.append(field)
+            elif unstated(stated):
+                gap = f"{field} is '{stated}' in the registry entry"
+                unknown.append(f"{gap}: not compared")
                 skipped.append(field)
             elif fold(given[field]) != fold(stated):
                 row = {"field": field, "declared": given[field], "registry": stated}
@@ -136,17 +148,17 @@ def analyze(d):
         findings.append(f"checkpoint_versions lists {len(distinct)} versions: {listed}")
     if rate is not None and known is not None and rate != known:
         note = f"recording_sample_rate_hz {show(rate)} differs from the model input"
-        note = f"{note} rate {show(known)}: {NOTE}"
-    return {
-        "outcome": "finding" if findings else "undetermined" if unknown else "pass",
-        "reasons": findings + unknown,
-        "model": {"name": name, "version": version},
-        "mismatches": mismatches,
-        "skipped": skipped,
-        "licenses": licenses,
-        "mixed_checkpoints": None if versions is None else len(distinct) > 1,
-        "resampling_note": note,
-    }
+        note = f"{note} rate {show(known)}: {RESAMPLE_NOTE}"
+    return dict(
+        outcome="finding" if findings else "undetermined" if unknown else "pass",
+        reasons=findings + unknown,
+        model={"name": name, "version": version},
+        mismatches=mismatches,
+        skipped=skipped,
+        licenses=licenses,
+        mixed_checkpoints=None if versions is None else len(distinct) > 1,
+        resampling_note=note,
+    )
 
 
 if __name__ == "__main__":

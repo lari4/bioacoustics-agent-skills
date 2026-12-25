@@ -1,8 +1,9 @@
-"""Locate a sound source from arrival times and check that they are possible."""
+"""Locate a sound source from arrival times at several sensors and check that the time differences are physically possible."""
 
 import json
 import math
 import sys
+from collections import namedtuple
 from fractions import Fraction
 from itertools import combinations
 from pathlib import Path
@@ -11,7 +12,7 @@ from pathlib import Path
 # below this share of the diagonal entry it started from: the squared sine of
 # the angle between one column of the system and the columns before it.
 PIVOT_TOLERANCE = Fraction(1, 10**12)
-ILL = "the linear system is ill-conditioned"
+ILL_CONDITIONED = "the linear system is ill-conditioned"
 SETTINGS = ("sound_speed_m_s", "sound_speed_uncertainty_m_s", "timing_uncertainty_s")
 # Each limit, then the key, name and unit of the output it judges, and the
 # decimals of both in a reason: nine for seconds, so that a residual of less
@@ -27,6 +28,10 @@ LIMITS = (
     ),
 )
 TOO_LARGE = "the numbers are too large to report"
+# The validated input, in fractions: the sensors in the order given, a point
+# and an arrival time for each, the three settings, and each limit by its key,
+# None when it is not declared.
+Input = namedtuple("Input", "names points times speed speed_error time_error limits")
 
 
 def check(ok, message):
@@ -72,7 +77,8 @@ def solve(points, times, speed):
     return [row[-1] / row[k] + c for k, (row, c) in enumerate(zip(normal, points[0]))]
 
 
-def locate(d):
+def read_input(d):
+    """Check every key of the input and return its values as an Input."""
     check(isinstance(d, dict), "the input must be a JSON object")
     sensors, arrivals = d["sensors"], d["arrivals_s"]
     check(isinstance(sensors, dict) and sensors, "sensors must be an object, not empty")
@@ -81,7 +87,6 @@ def locate(d):
     names, points = list(sensors), list(sensors.values())
     alike = all(isinstance(p, list) and len(p) == len(points[0]) for p in points)
     check(alike and len(points[0]) in (2, 3), "sensors must be all 2-D or all 3-D")
-    size, count = len(points[0]), len(names)
     points = [[exact(v, f"a coordinate of {n}") for v in sensors[n]] for n in names]
     times = [exact(arrivals[n], f"the arrival at {n}") for n in names]
     speed, speed_error, time_error = (exact(d[key], key) for key in SETTINGS)
@@ -90,56 +95,80 @@ def locate(d):
     limits = {key: d.get(key) for key, *_ in LIMITS}
     for key, limit in limits.items():
         check(limit is None or exact(limit, key) >= 0, f"{key} must not be negative")
+    return Input(names, points, times, speed, speed_error, time_error, limits)
 
-    # A pair is impossible when its arrivals differ by more than sound needs
-    # between the two sensors at the slowest speed, plus both timing errors.
-    reasons, impossible, slow = [], [], speed - speed_error
-    for (a, p, t), (b, q, u) in combinations(zip(names, points, times), 2):
-        excess = (abs(t - u) - 2 * time_error) * slow
-        if excess > 0 and excess**2 > sum((v - w) ** 2 for v, w in zip(p, q)):
-            largest = float(distance(p, q) / slow + 2 * time_error)
-            impossible.append([a, b])
+
+def impossible_pairs(v):
+    """Return the pairs of sensors that cannot have heard one sound, and why.
+
+    A pair is impossible when its arrivals differ by more than sound needs
+    between the two sensors at the slowest speed, plus both timing errors.
+    """
+    pairs, reasons = [], []
+    slow = v.speed - v.speed_error
+    for (a, p, t), (b, q, u) in combinations(zip(v.names, v.points, v.times), 2):
+        excess = (abs(t - u) - 2 * v.time_error) * slow
+        if excess > 0 and excess**2 > sum((x - y) ** 2 for x, y in zip(p, q)):
+            largest = float(distance(p, q) / slow + 2 * v.time_error)
+            pairs.append([a, b])
             reasons.append(
                 f"arrivals at {a} and {b} differ by {float(abs(t - u)):.9f} s, "
                 f"above the largest possible {largest:.9f} s"
             )
+    return pairs, reasons
 
+
+def largest_shift(v, solved):
+    """Return how far the position moves at most, or None if a system is singular.
+
+    The sound speed, then each arrival time, is moved up and down by its
+    uncertainty, one at a time, and the position is solved again.
+    """
+    trials = [
+        solve(v.points, v.times, v.speed + sign * v.speed_error) for sign in (1, -1)
+    ]
+    for k in range(len(v.times)):
+        for step in (v.time_error, -v.time_error):
+            moved = v.times[:k] + [v.times[k] + step] + v.times[k + 1 :]
+            trials.append(solve(v.points, moved, v.speed))
+    if None in trials:
+        return None
+    return max(distance(solved, trial) for trial in trials)
+
+
+def locate(d):
+    v = read_input(d)
+    size, count = len(v.points[0]), len(v.names)
+    impossible, reasons = impossible_pairs(v)
     out = dict.fromkeys(["position_m", "residuals_s", *(n for _, n, *_ in LIMITS)])
     if count < size + 2:
         reasons.append(f"too few sensors: {count} given, {size + 2} needed in {size}-D")
     elif impossible:
         reasons.append("no position is solved while an arrival-time pair is impossible")
-    elif (solved := solve(points, times, speed)) is None:
-        reasons.append(f"{ILL}: the position is not fixed")
+    elif (solved := solve(v.points, v.times, v.speed)) is None:
+        reasons.append(f"{ILL_CONDITIONED}: the position is not fixed")
     else:
-        out["position_m"] = [float(v) for v in solved]
-        ranges = [distance(solved, point) for point in points]
+        out["position_m"] = [float(x) for x in solved]
+        ranges = [distance(solved, point) for point in v.points]
         out["residuals_s"] = {
-            name: float(time - times[0]) - (far - ranges[0]) / float(speed)
-            for name, time, far in list(zip(names, times, ranges))[1:]
+            name: float(time - v.times[0]) - (far - ranges[0]) / float(v.speed)
+            for name, time, far in list(zip(v.names, v.times, ranges))[1:]
         }
         out["worst_residual_s"] = max(abs(r) for r in out["residuals_s"].values())
-        # Move the sound speed, then each arrival time, up and down by its
-        # uncertainty, one at a time, and solve again.
-        trials = [solve(points, times, speed + sign * speed_error) for sign in (1, -1)]
-        for k in range(count):
-            for step in (time_error, -time_error):
-                moved = times[:k] + [times[k] + step] + times[k + 1 :]
-                trials.append(solve(points, moved, speed))
-        if None in trials:
-            reasons.append(f"{ILL} when an input is moved by its uncertainty")
-        else:
-            out["largest_position_shift_m"] = max(distance(solved, t) for t in trials)
+        shift = out["largest_position_shift_m"] = largest_shift(v, solved)
+        if shift is None:
+            moved = "when an input is moved by its uncertainty"
+            reasons.append(f"{ILL_CONDITIONED} {moved}")
     finding = bool(impossible)
     for key, name, label, unit, places in LIMITS:
-        if limits[key] is None:
+        if v.limits[key] is None:
             reasons.append(f"{key} is not declared, so the {label} was not judged")
-        elif out[name] is not None and out[name] > limits[key]:
+        elif out[name] is not None and out[name] > v.limits[key]:
             finding = True
-            value, limit = (f"{x:.{places}f}" for x in (out[name], limits[key]))
+            value, limit = (f"{x:.{places}f}" for x in (out[name], v.limits[key]))
             reasons.append(f"{label} {value} {unit} exceeds {key} {limit}")
     outcome = "finding" if finding else "undetermined" if reasons else "pass"
-    head = dict(outcome=outcome, reasons=reasons, reference_sensor=names[0])
+    head = dict(outcome=outcome, reasons=reasons, reference_sensor=v.names[0])
     return dict(head, impossible_pairs=impossible, **out)
 
 

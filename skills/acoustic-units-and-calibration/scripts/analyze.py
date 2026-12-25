@@ -1,8 +1,9 @@
-"""Turn fractions of digital full scale into sound levels with their references."""
+"""Convert digital full-scale levels to calibrated sound levels with explicit references, or name the missing calibration constant."""
 
 import json
 import math
 import sys
+from collections import namedtuple
 from pathlib import Path
 
 # For each medium: the reference pressure in micropascals, then the reference
@@ -15,9 +16,26 @@ UNITS = ("dB re 1 V/µPa", "dB re 1 V/Pa", "mV/Pa")
 # By how much the declared full-scale voltage exceeds the zero-to-peak one.
 CONVENTIONS = {"zero-to-peak": 1, "peak-to-peak": 2}
 # Without any one of these no level can be stated.
-NEEDED = ("adc_full_scale_v", "full_scale_convention", "gain_db", "sensitivity")
-NEEDED += ("averaging_window_s", "band_hz")
+NEEDED = (
+    "adc_full_scale_v",
+    "full_scale_convention",
+    "gain_db",
+    "sensitivity",
+    "averaging_window_s",
+    "band_hz",
+)
 UNCERTAINTY = ("uncertainties_db", "max_uncertainty_db")
+# A range for a number: what the error says, and the test.
+POSITIVE = ("must be above zero", lambda x: x > 0)
+NOT_NEGATIVE = ("must not be negative", lambda x: x >= 0)
+# The validated input. A value that is not available is None. wrong_sign is
+# the sensitivity as text when its sign is implausible, and combined is the
+# root sum of squares of uncertainties_db.
+Input = namedtuple(
+    "Input",
+    "medium rms peak volts convention gain sensitivity wrong_sign window band "
+    "clipped combined limit",
+)
 
 
 def check(ok, message):
@@ -30,8 +48,9 @@ def number(x, name, rule=None):
     # The largest float is the bound, so an integer beyond a float fails too.
     ok = type(x) in (float, int) and abs(x) <= sys.float_info.max
     check(ok, f"{name} must be a finite number")
-    check(rule != "positive" or x > 0, f"{name} must be above zero")
-    check(rule != "not negative" or x >= 0, f"{name} must not be negative")
+    if rule is not None:
+        text, holds = rule
+        check(holds(x), f"{name} {text}")
     return float(x)
 
 
@@ -50,7 +69,7 @@ def read_sensitivity(s):
     unit = s["unit"].replace("\u03bc", "\u00b5")  # Greek mu to the micro sign.
     check(unit in UNITS, f"the sensitivity unit must be one of: {', '.join(UNITS)}")
     if unit == "mV/Pa":
-        value = number(s["value"], "a sensitivity in mV/Pa", "positive")
+        value = number(s["value"], "a sensitivity in mV/Pa", POSITIVE)
         return 20 * (math.log10(value) - 3) - 120, None
     value = number(s["value"], "the sensitivity value")
     # 1 Pa is 10^6 µPa, so the same sensitivity is 120 dB lower re 1 V/µPa.
@@ -58,16 +77,17 @@ def read_sensitivity(s):
     return in_db, (f"{value:.6f} {unit}" if value > 0 else None)
 
 
-def analyze(d):
+def read_input(d):
+    """Check every key of the input and return its values as an Input."""
     check(isinstance(d, dict), "the input must be a JSON object")
     medium = d["medium"]
     check(isinstance(medium, str) and medium in MEDIA, "medium must be air or water")
-    rms = number(d["rms_fraction_fs"], "rms_fraction_fs", "positive")
-    peak = number(d["peak_fraction_fs"], "peak_fraction_fs", "positive")
+    rms = number(d["rms_fraction_fs"], "rms_fraction_fs", POSITIVE)
+    peak = number(d["peak_fraction_fs"], "peak_fraction_fs", POSITIVE)
     check(rms <= peak, "rms_fraction_fs must not be above peak_fraction_fs")
     check(peak <= 1, "peak_fraction_fs must not be above 1, which is full scale")
 
-    volts = optional(d, "adc_full_scale_v", "positive")
+    volts = optional(d, "adc_full_scale_v", POSITIVE)
     convention = d.get("full_scale_convention")
     ok = convention is None or isinstance(convention, str) and convention in CONVENTIONS
     check(ok, f"full_scale_convention must be one of: {', '.join(CONVENTIONS)}")
@@ -75,12 +95,12 @@ def analyze(d):
     sensitivity = wrong_sign = None
     if d.get("sensitivity") is not None:
         sensitivity, wrong_sign = read_sensitivity(d["sensitivity"])
-    window = optional(d, "averaging_window_s", "positive")
+    window = optional(d, "averaging_window_s", POSITIVE)
     band = d.get("band_hz")
     if band is not None:
         ok = isinstance(band, list) and len(band) == 2
         check(ok, "band_hz must be [low_hz, high_hz]")
-        band = [number(f, "each frequency of band_hz", "not negative") for f in band]
+        band = [number(f, "each frequency of band_hz", NOT_NEGATIVE) for f in band]
         check(band[0] < band[1], "band_hz must have its low frequency below its high")
     clipped = d.get("clipped_samples")
     ok = clipped is None or type(clipped) is int and clipped >= 0
@@ -90,40 +110,64 @@ def analyze(d):
         ok = isinstance(parts, list) and parts
         check(ok, "uncertainties_db must be a list that is not empty")
         name = "each value of uncertainties_db"
-        combined = math.hypot(*(number(u, name, "not negative") for u in parts))
+        combined = math.hypot(*(number(u, name, NOT_NEGATIVE) for u in parts))
         check(combined < math.inf, "uncertainties_db is too large to combine")
-    limit = optional(d, "max_uncertainty_db", "not negative")
+    limit = optional(d, "max_uncertainty_db", NOT_NEGATIVE)
+    return Input(
+        medium,
+        rms,
+        peak,
+        volts,
+        convention,
+        gain,
+        sensitivity,
+        wrong_sign,
+        window,
+        band,
+        clipped,
+        combined,
+        limit,
+    )
 
-    reference_upa, pressure_reference, exposure_reference = MEDIA[medium]
+
+def sound_levels(v):
+    """Return the RMS, zero-to-peak and exposure levels, to six decimals."""
+    # Zero-to-peak volts at full scale over the reference pressure in µPa,
+    # in decibels, less the sensitivity and the gain.
+    divisor = CONVENTIONS[v.convention] * MEDIA[v.medium][0]
+    scale = 20 * (math.log10(v.volts) - math.log10(divisor)) - v.sensitivity - v.gain
+    levels = [20 * math.log10(x) + scale for x in (v.rms, v.peak)]
+    levels.append(levels[0] + 10 * math.log10(v.window))
+    check(all(map(math.isfinite, levels)), "the levels are too large to report")
+    return [round(level, 6) for level in levels]
+
+
+def analyze(d):
+    v = read_input(d)
+    _, pressure_reference, exposure_reference = MEDIA[v.medium]
     missing = [key for key in NEEDED if d.get(key) is None]
     levels = [None, None, None]
-    if not missing and not wrong_sign:
-        # Zero-to-peak volts at full scale over the reference pressure in µPa,
-        # in decibels, less the sensitivity and the gain.
-        divisor = CONVENTIONS[convention] * reference_upa
-        scale = 20 * (math.log10(volts) - math.log10(divisor)) - sensitivity - gain
-        levels = [20 * math.log10(x) + scale for x in (rms, peak)]
-        levels.append(levels[0] + 10 * math.log10(window))
-        check(all(map(math.isfinite, levels)), "the levels are too large to report")
-        levels = [round(level, 6) for level in levels]
+    if not missing and not v.wrong_sign:
+        levels = sound_levels(v)
 
     findings = []
-    if wrong_sign:
+    if v.wrong_sign:
         text = "is positive, which is implausible for this unit: no level computed"
-        findings.append(f"sensitivity {wrong_sign} {text}")
-    if clipped:
-        findings.append(f"clipped_samples is {clipped}: clipping distorts the signal")
-    if None not in (combined, limit) and combined > limit:
-        text = f"combined uncertainty {combined:.6f} dB exceeds max_uncertainty_db"
-        findings.append(f"{text} {limit:.6f} dB")
+        findings.append(f"sensitivity {v.wrong_sign} {text}")
+    if v.clipped:
+        findings.append(f"clipped_samples is {v.clipped}: clipping distorts the signal")
+    if None not in (v.combined, v.limit) and v.combined > v.limit:
+        text = f"combined uncertainty {v.combined:.6f} dB exceeds max_uncertainty_db"
+        findings.append(f"{text} {v.limit:.6f} dB")
     reasons = findings + [
         f"{key} is not available, so no level was computed" for key in missing
     ]
-    if clipped is None:
+    if v.clipped is None:
         reasons.append("clipped_samples is not available, so clipping was not checked")
     undeclared = " and ".join(key for key in UNCERTAINTY if d.get(key) is None)
     if undeclared:
         reasons.append(f"{undeclared} not declared, so the uncertainty was not judged")
+    combined = None if v.combined is None else round(v.combined, 6)
     return dict(
         outcome="finding" if findings else "undetermined" if reasons else "pass",
         reasons=reasons,
@@ -133,9 +177,9 @@ def analyze(d):
         spl_zero_to_peak_reference=pressure_reference,
         sel_db=levels[2],
         sel_reference=exposure_reference,
-        averaging_window_s=window,
-        band_hz=band,
-        combined_uncertainty_db=None if combined is None else round(combined, 6),
+        averaging_window_s=v.window,
+        band_hz=v.band,
+        combined_uncertainty_db=combined,
     )
 
 
@@ -144,7 +188,9 @@ if __name__ == "__main__":
         sys.exit("Usage: python3 analyze.py INPUT.json")
     try:
         payload = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+        sys.stdout.reconfigure(encoding="utf-8")  # The references hold µ and ².
         result = analyze(payload)
+        print(json.dumps(result, indent=2, ensure_ascii=False, allow_nan=False))
     except (
         OSError,
         ValueError,
@@ -155,5 +201,3 @@ if __name__ == "__main__":
         IndexError,
     ) as error:
         sys.exit(f"Input error: {error}")
-    sys.stdout.reconfigure(encoding="utf-8")  # The references hold µ and ².
-    print(json.dumps(result, indent=2, ensure_ascii=False, allow_nan=False))

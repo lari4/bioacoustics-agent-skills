@@ -1,4 +1,4 @@
-"""Fit the probability that a detection is correct from its score."""
+"""Fit a per-species score threshold for a target probability that a detection is correct."""
 
 import json
 import math
@@ -6,9 +6,13 @@ import sys
 from pathlib import Path
 
 MAX_ITERATIONS, MAX_HALVINGS, TOLERANCE = 100, 30, 1e-10
-SPLIT = "every {} detection scores at or below every {} one"
+# The decimals of the fitted numbers in the output. The sign of the slope and
+# the place of the threshold in the validated range are decided at the same
+# number of decimals, so that the outcome agrees with the numbers reported.
+DECIMALS = 9
+SEPARATED = "every {} detection scores at or below every {} one"
 NO_USE = "the score does not predict correctness"
-GAP = "not reached within the validated range"
+NOT_REACHED = "not reached within the validated range"
 
 
 def check(ok, message):
@@ -70,7 +74,8 @@ def fit(right, wrong):
     """Return intercept, slope and its standard error by Newton steps, or Nones."""
     mean = (sum(right) + sum(wrong)) / (len(right) + len(wrong))
     points = [(x - mean, 1) for x in right] + [(x - mean, 0) for x in wrong]
-    a, b, done = 0.0, 0.0, False
+    a, b = 0.0, 0.0
+    done = False
     for _ in range(MAX_ITERATIONS):
         # Each row: score less the mean, residual y - p and weight p * (1 - p).
         ps = [(x, y, sigmoid(a + b * x)) for x, y in points]
@@ -108,48 +113,55 @@ def analyze(d):
     check(0 < target < 1, "target_probability must be above 0 and below 1")
     right, wrong = read_validated(d["validated"], d["scale"])
     low, high = min(right + wrong), max(right + wrong)
-    findings, unknown, result, threshold, at_lowest = [], [], (None,) * 3, None, None
+    findings, unknown = [], []
+    result = (None,) * 3  # Intercept, slope and standard error of the slope.
+    threshold = at_lowest = None
     if not right or not wrong:
         only = "correct" if right else "incorrect"
         unknown.append(f"every validated detection is {only}: no fit with one outcome")
     if low == high:
         unknown.append(f"every validated score is {low:.6f}: no fit with one score")
     if not unknown and max(wrong) <= min(right):
-        unknown.append(f"{SPLIT.format('incorrect', 'correct')}: no finite fit exists")
+        split = SEPARATED.format("incorrect", "correct")
+        unknown.append(f"{split}: no finite fit exists")
     elif not unknown and max(right) <= min(wrong):
-        findings.append(f"{SPLIT.format('correct', 'incorrect')}: {NO_USE}")
+        findings.append(f"{SEPARATED.format('correct', 'incorrect')}: {NO_USE}")
     elif not unknown:
         intercept, slope, error = result = fit(right, wrong)
         if slope is None:
             unknown.append("the fit did not converge, so no threshold can be given")
-        elif (shown := round(slope, 9) + 0.0) <= 0:  # The slope as it is reported.
+        elif (shown := round(slope, DECIMALS) + 0.0) <= 0:  # The slope as reported.
             findings.append(f"slope {shown:.6f} is at or below zero: {NO_USE}")
         else:
             # The score that the line gives, against the validated scores at the
-            # nine decimals reported: a difference smaller than that is none.
+            # decimals reported: a difference smaller than that is none.
             wanted = (math.log(target / (1 - target)) - intercept) / slope
-            if round(wanted - high, 9) > 0:
+            if round(wanted - high, DECIMALS) > 0:
                 top = f"fitted probability {sigmoid(intercept + slope * high):.6f}"
-                top = f"{top} at the highest validated score {high:.6f}: {GAP}"
+                top = f"{top} at the highest validated score {high:.6f}: {NOT_REACHED}"
                 findings.append(f"target_probability {target:.6f} is above the {top}")
             else:
                 threshold = min(max(wanted, low), high)
-                at_lowest = round(wanted - low, 9) <= 0
-    # Nine decimals; adding 0.0 turns a rounded -0.0 into 0.0.
-    fitted = [v if v is None else round(v, 9) + 0.0 for v in (*result, threshold)]
-    return {
-        "outcome": "finding" if findings else "undetermined" if unknown else "pass",
-        "reasons": findings + unknown,
-        "model": model,
-        "species": species,
-        "scale": d["scale"],
-        "target_probability": target,
-        "counts": {"correct": len(right), "incorrect": len(wrong)},
-        "score_range": [low, high],
-        **dict(zip(("intercept", "slope", "slope_standard_error"), fitted)),
-        "threshold_score": fitted[3],
-        "target_met_at_lowest_score": at_lowest,
-    }
+                at_lowest = round(wanted - low, DECIMALS) <= 0
+    # Adding 0.0 turns a rounded -0.0 into 0.0.
+    intercept, slope, error, threshold = (
+        v if v is None else round(v, DECIMALS) + 0.0 for v in (*result, threshold)
+    )
+    return dict(
+        outcome="finding" if findings else "undetermined" if unknown else "pass",
+        reasons=findings + unknown,
+        model=model,
+        species=species,
+        scale=d["scale"],
+        target_probability=target,
+        counts={"correct": len(right), "incorrect": len(wrong)},
+        score_range=[low, high],
+        intercept=intercept,
+        slope=slope,
+        slope_standard_error=error,
+        threshold_score=threshold,
+        target_met_at_lowest_score=at_lowest,
+    )
 
 
 if __name__ == "__main__":

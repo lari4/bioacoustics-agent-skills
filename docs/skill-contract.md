@@ -351,7 +351,8 @@ in review).
 returns a dict. As a command it takes one JSON file and prints the result as
 JSON. The command block at the end of
 [an existing helper](../skills/turn-taking-analysis/scripts/analyze.py) can be
-copied.
+copied. The module docstring of a new helper is the summary of the skill, word
+for word (checked in review).
 
 The helper must run on every Python version in the CI matrix, currently 3.11 and
 3.13. The suite runs it from the skill directory as

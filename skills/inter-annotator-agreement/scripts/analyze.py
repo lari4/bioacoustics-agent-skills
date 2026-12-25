@@ -1,4 +1,4 @@
-"""Measure how well annotators agree on the labels of the same items."""
+"""Measure how far annotators agree on the labels of the same items with Krippendorff's alpha and Cohen's kappa."""
 
 import json
 import sys
@@ -101,20 +101,20 @@ def analyze(d):
         reasons.append(f"alpha {alpha:.6f} is below minimum_alpha {minimum:.6f}")
     if minimum is None:
         reasons.append("minimum_alpha is not declared, so alpha has no limit to meet")
-    return {
-        "outcome": "finding" if finding else "undetermined" if reasons else "pass",
-        "reasons": reasons,
-        "alpha": alpha,
-        "cohen_kappa": kappa,
-        "cohen_kappa_reason": kappa_reason,
-        "observed_agreement": agreement,
-        "disagreeing_pairs": [
+    return dict(
+        outcome="finding" if finding else "undetermined" if reasons else "pass",
+        reasons=reasons,
+        alpha=alpha,
+        cohen_kappa=kappa,
+        cohen_kappa_reason=kappa_reason,
+        observed_agreement=agreement,
+        disagreeing_pairs=[
             [a, b, count]
             for (a, b), count in sorted(pairs.items(), key=lambda x: (-x[1], x[0]))
         ],
-        "items_used": len(used),
-        "items_dropped": len(items) - len(used),
-    }
+        items_used=len(used),
+        items_dropped=len(items) - len(used),
+    )
 
 
 if __name__ == "__main__":

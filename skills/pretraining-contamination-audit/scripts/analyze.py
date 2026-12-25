@@ -1,4 +1,4 @@
-"""Classify evaluation recordings by whether a pretrained model may have seen them."""
+"""Classify evaluation recordings by whether a pretrained model may have seen them in training."""
 
 import json
 import re
@@ -18,10 +18,10 @@ show = partial(json.dumps, ensure_ascii=False)  # A name as it is written in JSO
 BEFORE = "uploaded on or before a cutoff of the archive"
 NOT_LISTED = "the archive is not in training_sources and sources_complete is not true"
 NO_DATE = "uploaded is null, so there is no date to compare"
-OPEN = "a cutoff of the archive is null and none is on or after the upload date"
+NO_CUTOFF = "a cutoff of the archive is null and none is on or after the upload date"
 # Why an item is not cleared, with the class it then has. The reasons are listed
 # in this order: the finding first.
-CAUSES = {BEFORE: SEEN, NOT_LISTED: UNKNOWN, NO_DATE: UNKNOWN, OPEN: UNKNOWN}
+CAUSES = {BEFORE: SEEN, NOT_LISTED: UNKNOWN, NO_DATE: UNKNOWN, NO_CUTOFF: UNKNOWN}
 
 
 def check(ok, message):
@@ -34,7 +34,7 @@ def text(value, name):
     return value
 
 
-def fold(value, name):
+def archive_key(value, name):
     """Return an archive name in lower case, without spaces and punctuation."""
     folded = "".join(ch for ch in text(value, name).casefold() if ch.isalnum())
     check(folded, f"{name} must hold a letter or a digit")
@@ -70,7 +70,7 @@ def classify(uploaded, cutoffs, complete):
         return SEEN, BEFORE
     if uploaded is None:
         return UNKNOWN, NO_DATE
-    return (UNKNOWN, OPEN) if None in cutoffs else (AFTER, None)
+    return (UNKNOWN, NO_CUTOFF) if None in cutoffs else (AFTER, None)
 
 
 def analyze(d):
@@ -86,7 +86,7 @@ def analyze(d):
     cutoffs = {}  # The cutoffs of every training source, by folded archive name.
     for number, row in enumerate(rows(d, "training_sources"), 1):
         where = f"training_sources {number}"
-        archive = fold(row["archive"], f"{where}: archive")
+        archive = archive_key(row["archive"], f"{where}: archive")
         cutoffs.setdefault(archive, []).append(day(row["cutoff"], f"{where}: cutoff"))
     evaluation = rows(d, "evaluation")
     items = []
@@ -94,7 +94,7 @@ def analyze(d):
     named, tally = {why: {} for why in CAUSES}, dict.fromkeys(CAUSES, 0)
     for number, row in enumerate(evaluation, 1):
         where = f"evaluation {number}"
-        archive = fold(row["archive"], f"{where}: archive")
+        archive = archive_key(row["archive"], f"{where}: archive")
         catalog_id = row["catalog_id"]
         if type(catalog_id) is not int:
             text(catalog_id, f"{where}: catalog_id")
@@ -112,13 +112,13 @@ def analyze(d):
             archives = ", ".join(named[why].values())
             reasons.append(f"{found}, {share}: {why}: {archives}")
     counts = {key: sum(item["class"] == key for item in items) for key in CLASSES}
-    return {
-        "outcome": "finding" if counts[SEEN] else "undetermined" if reasons else "pass",
-        "reasons": reasons,
-        "model": {"name": name, "version": version},
-        "counts": counts,
-        "items": items,
-    }
+    return dict(
+        outcome="finding" if counts[SEEN] else "undetermined" if reasons else "pass",
+        reasons=reasons,
+        model={"name": name, "version": version},
+        counts=counts,
+        items=items,
+    )
 
 
 if __name__ == "__main__":

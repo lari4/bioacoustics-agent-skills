@@ -1,4 +1,4 @@
-"""Fit the offset and drift between two recorder clocks from shared sync events."""
+"""Estimate the offset and drift between two recorder clocks from shared sync events."""
 
 import json
 import math

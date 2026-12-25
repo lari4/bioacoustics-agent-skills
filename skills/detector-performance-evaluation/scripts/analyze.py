@@ -1,17 +1,18 @@
-"""Score a detector against reference annotations, event by event."""
+"""Score a detector against reference annotations with event-level precision, recall, F1 and average precision."""
 
 import json
 import math
 import sys
 from bisect import bisect_left, bisect_right
+from collections import namedtuple
 from fractions import Fraction
 from itertools import groupby
 from pathlib import Path
 from statistics import NormalDist
 
-COUNTS = ["true_positives", "false_positives", "false_negatives"]
-KEYS = COUNTS + "precision recall f1".split()
-KEYS += "precision_interval recall_interval average_precision".split()
+# An event as the helper reads it. The times and the score are fractions, and
+# a reference event has no score.
+Event = namedtuple("Event", "recording label start end score")
 UNIT = ("above 0 and at most 1", lambda x: 0 < x <= 1)
 INSIDE = ("above 0 and below 1", lambda x: 0 < x < 1)
 NOT_NEGATIVE = ("0 or more", lambda x: x >= 0)
@@ -30,7 +31,7 @@ def number(value, name, rule="finite", ok=lambda x: True):
 
 
 def read_events(events, name, scored):
-    """Yield (recording, label, start, end, score) for each event of a list."""
+    """Yield an Event for each event of a list."""
     check(isinstance(events, list), f"{name} must be a list of events")
     for n, item in enumerate(events, 1):
         check(isinstance(item, dict), f"{name} {n} must be an object")
@@ -40,13 +41,13 @@ def read_events(events, name, scored):
         start, end = (number(item[k], f"{name} {n}: {k}") for k in ("start_s", "end_s"))
         check(start < end, f"{name} {n}: start_s must be below end_s")
         score = number(item["score"], f"{name} {n}: score") if scored else None
-        yield item["recording"], item["label"], start, end, score
+        yield Event(item["recording"], item["label"], start, end, score)
 
 
 def iou(a, b):
     """Return the time two events share, divided by the time either covers."""
-    shared = min(a[3], b[3]) - max(a[2], b[2])
-    return max(shared, 0) / (max(a[3], b[3]) - min(a[2], b[2]))
+    shared = min(a.end, b.end) - max(a.start, b.start)
+    return max(shared, 0) / (max(a.end, b.end) - min(a.start, b.start))
 
 
 def read_match(match):
@@ -60,7 +61,7 @@ def read_match(match):
     onset, offset = (number(match[k], f"match.{k}", *NOT_NEGATIVE) for k in keys)
 
     def within(d, r):
-        return abs(d[2] - r[2]) <= onset and abs(d[3] - r[3]) <= offset
+        return abs(d.start - r.start) <= onset and abs(d.end - r.end) <= offset
 
     return within, onset
 
@@ -72,15 +73,17 @@ def match_events(reference, detections, matches, onset):
     # few events near a detection are found without trying every pair.
     groups, longest = {}, {}
     for j, r in enumerate(reference):
-        groups.setdefault(r[:2], []).append((r[2], j))
-        longest[r[:2]] = max(longest.get(r[:2], 0), r[3] - r[2])
+        key = (r.recording, r.label)
+        groups.setdefault(key, []).append((r.start, j))
+        longest[key] = max(longest.get(key, 0), r.end - r.start)
     for group in groups.values():
         group.sort()
     taken, hits = set(), [False] * len(detections)
     # Highest score first; sorted() keeps the input order of equal scores.
-    for i in sorted(range(len(detections)), key=lambda i: -detections[i][4]):
+    for i in sorted(range(len(detections)), key=lambda i: -detections[i].score):
         d = detections[i]
-        group = groups.get(d[:2], [])
+        key = (d.recording, d.label)
+        group = groups.get(key, [])
         # How much earlier and later than the detection a matching event can
         # start: by the onset tolerance, where there is one. Under the IoU rule
         # the two share time, so each starts before the other ends: no earlier
@@ -88,9 +91,9 @@ def match_events(reference, detections, matches, onset):
         # ends.
         early = late = onset
         if onset is None:
-            early, late = longest.get(d[:2], 0), d[3] - d[2]
-        first = bisect_left(group, (d[2] - early,))
-        last = bisect_right(group, (d[2] + late, len(reference)))
+            early, late = longest.get(key, 0), d.end - d.start
+        first = bisect_left(group, (d.start - early,))
+        last = bisect_right(group, (d.start + late, len(reference)))
         # The free events in reach that match, in input order.
         free = sorted(j for _, j in group[first:last] if j not in taken)
         free = [j for j in free if matches(d, reference[j])]
@@ -98,7 +101,7 @@ def match_events(reference, detections, matches, onset):
             # Of those the one with the largest overlap; of equal ones the first.
             taken.add(max(free, key=lambda j: iou(d, reference[j])))
             hits[i] = True
-    return [(d[4], hit) for d, hit in zip(detections, hits)]
+    return [(d.score, hit) for d, hit in zip(detections, hits)]
 
 
 def wilson(hits, n, z):
@@ -110,9 +113,13 @@ def wilson(hits, n, z):
 
 
 def counts(scored, total, threshold):
-    """Return the true positives, false positives and false negatives."""
+    """Return the counts at a score threshold, by name."""
     kept = [hit for score, hit in scored if score >= threshold]
-    return sum(kept), len(kept) - sum(kept), total - sum(kept)
+    return dict(
+        true_positives=sum(kept),
+        false_positives=len(kept) - sum(kept),
+        false_negatives=total - sum(kept),
+    )
 
 
 def average_precision(scored, total):
@@ -130,28 +137,40 @@ def average_precision(scored, total):
 
 def metrics(scored, total, threshold, z):
     """Return the results for (score, hit) pairs and a number of reference events."""
-    tp, fp, fn = counts(scored, total, threshold)
+    found = counts(scored, total, threshold)
+    tp, fp = found["true_positives"], found["false_positives"]
+    fn = found["false_negatives"]
     precision = tp / (tp + fp) if tp + fp else None
     recall, average = None, None
     if total:
         recall, average = tp / total, average_precision(scored, total)
     f1 = None if None in (precision, recall) else 2 * tp / (2 * tp + fp + fn)
-    spans = [wilson(tp, n, z) if n else None for n in (tp + fp, total)]
-    return dict(zip(KEYS, (tp, fp, fn, precision, recall, f1, *spans, average)))
+    return dict(
+        found,
+        precision=precision,
+        recall=recall,
+        f1=f1,
+        precision_interval=wilson(tp, tp + fp, z) if tp + fp else None,
+        recall_interval=wilson(tp, total, z) if total else None,
+        average_precision=average,
+    )
 
 
-def by_name(index, reference, detections, scored):
-    """Return (name, [pairs, events]) for each recording (index 0) or label (1).
+def by_name(field, reference, detections, scored):
+    """Return (name, pairs, events) for each value of a field of the events.
 
-    The pairs are the (score, hit) of its detections, and events is the number
-    of its reference events. The names are in sorted order.
+    The field is "recording" or "label". The pairs are the (score, hit) of its
+    detections, and events is the number of its reference events. The names
+    are in sorted order.
     """
-    groups = {}
+    pairs, events = {}, {}
     for event in reference:
-        groups.setdefault(event[index], [[], 0])[1] += 1
+        name = getattr(event, field)
+        events[name] = events.get(name, 0) + 1
     for event, pair in zip(detections, scored):
-        groups.setdefault(event[index], [[], 0])[0].append(pair)
-    return sorted(groups.items())
+        pairs.setdefault(getattr(event, field), []).append(pair)
+    names = sorted({*pairs, *events})
+    return [(name, pairs.get(name, []), events.get(name, 0)) for name in names]
 
 
 def analyze(d):
@@ -164,7 +183,7 @@ def analyze(d):
     z = NormalDist().inv_cdf((1 + float(level)) / 2)
     labels = {
         name: metrics(own, total, threshold, z)
-        for name, (own, total) in by_name(1, reference, detections, scored)
+        for name, own, total in by_name("label", reference, detections, scored)
     }
     findings, unknown = [], []
     for metric in ("precision", "recall"):
@@ -181,16 +200,16 @@ def analyze(d):
                 findings.append(f"{about} {value:.6f} is below {key} {limit:.6f}")
     if not labels:
         unknown.append("reference and detections are both empty: no label to evaluate")
-    return {
-        "outcome": "finding" if findings else "undetermined" if unknown else "pass",
-        "reasons": findings + unknown,
-        "labels": labels,
-        "pooled": metrics(scored, len(reference), threshold, z),
-        "recordings": {
-            name: dict(zip(COUNTS, counts(own, total, threshold)))
-            for name, (own, total) in by_name(0, reference, detections, scored)
+    recordings = by_name("recording", reference, detections, scored)
+    return dict(
+        outcome="finding" if findings else "undetermined" if unknown else "pass",
+        reasons=findings + unknown,
+        labels=labels,
+        pooled=metrics(scored, len(reference), threshold, z),
+        recordings={
+            name: counts(own, total, threshold) for name, own, total in recordings
         },
-    }
+    )
 
 
 if __name__ == "__main__":

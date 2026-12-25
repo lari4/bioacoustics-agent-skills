@@ -1,21 +1,25 @@
-"""Convert a Raven, Audacity or BirdNET annotation table to the shared event format."""
+"""Convert Raven, Audacity or BirdNET annotation tables to one event format and flag rows that cannot be right."""
 
 import csv
 import json
 import math
 import re
 import sys
+from collections import namedtuple
 from fractions import Fraction
 from pathlib import Path
 
 BEGIN, END, OFFSET = "Begin Time (s)", "End Time (s)", "File Offset (s)"
 LOW, HIGH, FILES = "Low Freq (Hz)", "High Freq (Hz)", ("Begin File", "Begin Path")
-RAVEN = (OFFSET, LOW, HIGH, "Selection", "Channel", *FILES)  # Read when present.
+SELECTION, CHANNEL = "Selection", "Channel"
+RAVEN = (OFFSET, LOW, HIGH, SELECTION, CHANNEL, *FILES)  # Read when present.
 BIRDNET = ("Start (s)", "End (s)", "Confidence", "File", "Scientific name")
 KEYS = "recording start_s end_s low_hz high_hz label channel score source_row".split()
-# What a reader returns after its reasons when the table cannot be converted:
-# no events, no columns that were not carried, no rows collapsed, no findings.
-NO_TABLE = (None, None, None, [])
+FORMATS = ("raven", "audacity", "birdnet")
+READ = 3  # An Audacity label line is read by position: start, end and label.
+# What a reader returns: why the table cannot be converted, then its events, the
+# columns that were not carried, the number of rows collapsed and the findings.
+Table = namedtuple("Table", "reasons events not_carried collapsed findings")
 
 
 def check(ok, message):
@@ -29,10 +33,24 @@ def number(text, row, name, blank=False):
         return None
     try:
         value = float(text)
-        check(math.isfinite(value) and "_" not in text, "")
     except ValueError:
-        raise ValueError(f"row {row}: {name} is not a number: {text!r}") from None
+        value = math.nan
+    ok = math.isfinite(value) and "_" not in text  # float() reads 1_000 as 1000.
+    check(ok, f"row {row}: {name} is not a number: {text!r}")
     return value
+
+
+def refused(reasons):
+    """Return what a reader gives for a table that it cannot convert."""
+    return Table(reasons, None, None, None, [])
+
+
+def tab_cells(line):
+    return line.split("\t")
+
+
+def csv_cells(line):
+    return next(csv.reader([line]))
 
 
 def event(row, recording, start, end, **more):
@@ -41,7 +59,7 @@ def event(row, recording, start, end, **more):
     return {**dict.fromkeys(KEYS), **given, "source_row": row}
 
 
-def table_rows(lines, needed, optional=(), split=lambda line: line.split("\t")):
+def table_rows(lines, needed, optional=(), split=tab_cells):
     """Return the header, the data rows by header name and two lists of faults.
 
     The first says what the header lacks. The second names each row that has a
@@ -61,35 +79,36 @@ def table_rows(lines, needed, optional=(), split=lambda line: line.split("\t")):
     return header, rows, wrong, long
 
 
-def read_raven(lines, d, name):
+def read_raven(lines, files, label, name):
     """Read a selection table by header and collapse the views of one selection."""
-    label = d.get("label_column") or None
     needed = [BEGIN, END] + ([label] if label else [])
     header, rows, wrong, found = table_rows(lines, needed, RAVEN)
     file = next((c for c in FILES if c in header), None)
     named = {row[file].strip() for _, row in rows} - {""} if file else set()
     # Without a file offset the times count from the start of the first file.
-    if d["source_files"] > 1 and (file is None or OFFSET not in header):
+    if files > 1 and (file is None or OFFSET not in header):
         wrong.append(f"source_files is above 1 without {FILES[0]} and {OFFSET}")
     elif len(named) > 1 and OFFSET not in header:
         wrong.append(f"{file} names {len(named)} files and the table has no {OFFSET}")
     if wrong:
-        return wrong, *NO_TABLE
-    used = (BEGIN, END, OFFSET, LOW, HIGH, "Selection", "Channel", label, file)
-    events, seen, collapsed = [], {}, 0
+        return refused(wrong)
+    used = (BEGIN, END, OFFSET, LOW, HIGH, SELECTION, CHANNEL, label, file)
+    events = []
+    seen = {}  # The row and the values of the first view of each selection.
+    collapsed = 0
     for n, row in rows:
         begin, end = (number(row[c], n, c) for c in (BEGIN, END))
         offset = number(row[OFFSET], n, OFFSET) if OFFSET in row else None
         low, high = (number(row.get(c, ""), n, c, True) for c in (LOW, HIGH))
-        channel = number(row.get("Channel", ""), n, "Channel", True)
+        channel = number(row.get(CHANNEL, ""), n, CHANNEL, True)
         if channel is not None:
             whole = channel == int(channel)
-            check(whole, f"row {n}: Channel is not a whole number: {row['Channel']!r}")
+            check(whole, f"row {n}: Channel is not a whole number: {row[CHANNEL]!r}")
             channel = int(channel)
         recording = (row[file].strip() or None) if file else name
         text = (row[label].strip() or None) if label else None
         values = (begin, end, offset, low, high, text)
-        key = (row.get("Selection", "").strip(), channel, recording)
+        key = (row.get(SELECTION, "").strip(), channel, recording)
         if key[0] and key in seen:
             collapsed += 1
             if seen[key][1] != values:
@@ -108,16 +127,20 @@ def read_raven(lines, d, name):
                 raise ValueError(f"row {n}: the end is too large to report") from None
         more = {"low_hz": low, "high_hz": high, "label": text, "channel": channel}
         events.append(event(n, recording, start, stop, **more))
-    return [], events, [c for c in header if c not in used], collapsed, found
+    return Table([], events, [c for c in header if c not in used], collapsed, found)
 
 
-def read_audacity(lines, d, name):
+def read_audacity(lines, files, name):
     """Read a label file by position; a backslash line holds a label's frequencies."""
-    if d["source_files"] > 1:
-        return ["source_files is above 1 and labels name no file"], *NO_TABLE
-    events, extra, after_label = [], 0, False
+    if files > 1:
+        return refused(["source_files is above 1 and labels name no file"])
+    events = []
+    extra = 0  # The most cells that a label line has after those that are read.
+    after_label = False
     for n, line in lines:
-        cells = line.split("\t") + ["", ""]  # A label may be left out.
+        cells = line.split("\t")
+        spare = len(cells) - READ  # The cells after those that are read.
+        cells += ["", ""]  # A label may be left out.
         frequencies = cells[0].strip() == "\\"
         if frequencies:
             check(after_label, f"row {n}: frequencies without a label line before them")
@@ -127,24 +150,24 @@ def read_audacity(lines, d, name):
         else:
             start, end = (number(cell, n, "a time") for cell in cells[:2])
             events.append(event(n, name, start, end, label=cells[2].strip() or None))
-            extra = max(extra, len(cells) - 5)
+            extra = max(extra, spare)
         after_label = not frequencies
-    return [], events, [f"column {i + 4}" for i in range(extra)], 0, []
+    # The cells that no line names, by their place in the line.
+    return Table([], events, [f"column {READ + 1 + i}" for i in range(extra)], 0, [])
 
 
-def read_birdnet(lines, d, name):
+def read_birdnet(lines):
     """Read a BirdNET-Analyzer csv result by header."""
     check(max(len(s) for _, s in lines) < csv.field_size_limit(), "a row is too long")
-    cells = lambda line: next(csv.reader([line]))  # noqa: E731
-    header, rows, wrong, found = table_rows(lines, BIRDNET, split=cells)
+    header, rows, wrong, found = table_rows(lines, BIRDNET, split=csv_cells)
     if wrong:
-        return wrong, *NO_TABLE
+        return refused(wrong)
     events = []
     for n, row in rows:
         start, end, score = (number(row[c], n, c) for c in BIRDNET[:3])
         file, label = (row[c].strip() or None for c in BIRDNET[3:])
         events.append(event(n, file, start, end, label=label, score=score))
-    return [], events, [c for c in header if c not in BIRDNET], 0, found
+    return Table([], events, [c for c in header if c not in BIRDNET], 0, found)
 
 
 def row_findings(e, duration, rate):
@@ -171,8 +194,7 @@ def row_findings(e, duration, rate):
 def analyze(d):
     check(isinstance(d, dict), "the input must be a JSON object")
     fmt, table, files = d["format"], d["table"], d["source_files"]
-    readers = {"raven": read_raven, "audacity": read_audacity, "birdnet": read_birdnet}
-    check(isinstance(fmt, str) and fmt in readers, f"unknown format: {fmt!r}")
+    check(isinstance(fmt, str) and fmt in FORMATS, f"unknown format: {fmt!r}")
     check(isinstance(table, str) and table.strip(), "table must be a string, not blank")
     check(type(files) is int and files > 0, "source_files must be a positive integer")
     label = d.get("label_column")
@@ -187,7 +209,13 @@ def analyze(d):
     # Line ends only: str.splitlines() also splits at a form feed inside a label.
     split = enumerate(re.split(r"\r\n|\r|\n", table), 1)
     lines = [(n, line) for n, line in split if line.strip()]
-    reasons, events, unused, collapsed, findings = readers[fmt](lines, d, name)
+    if fmt == "raven":
+        read = read_raven(lines, files, label or None, name)
+    elif fmt == "audacity":
+        read = read_audacity(lines, files, name)
+    else:
+        read = read_birdnet(lines)
+    reasons, events, findings = read.reasons, read.events, read.findings
     for e in events or []:
         findings += row_findings(e, duration, rate)
     named = {e["recording"] for e in events or []} - {None}
@@ -201,13 +229,13 @@ def analyze(d):
     bounds = [e[key] for e in events or [] for key in ("low_hz", "high_hz")]
     if rate is None and any(f is not None for f in bounds):
         reasons.append("recording.sample_rate_hz is not given: no frequency checked")
-    return {
-        "outcome": "finding" if findings else "undetermined" if reasons else "pass",
-        "reasons": findings + reasons,
-        "events": events,
-        "columns_not_carried": unused,
-        "rows_collapsed": collapsed,
-    }
+    return dict(
+        outcome="finding" if findings else "undetermined" if reasons else "pass",
+        reasons=findings + reasons,
+        events=events,
+        columns_not_carried=read.not_carried,
+        rows_collapsed=read.collapsed,
+    )
 
 
 if __name__ == "__main__":
