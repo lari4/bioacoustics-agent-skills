@@ -278,21 +278,34 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
 - Input: `format` (`raven`, `audacity` or `birdnet`), `table` (the file content
   as a string), `source_files` (how many recordings the table covers, declared
   by the caller), `recording` (`name`, `duration_s`, `sample_rate_hz`; each
-  optional).
+  optional), `label_column` (optional, Raven only: the header of the annotation
+  column that holds the class; the Raven manual shows that such a column has
+  the name its user gave it, so no fixed header can be read).
 - Computes: events in the shared event format; a list of source columns that
-  were not carried over; the number of Raven rows collapsed.
+  were not carried over; the number of Raven rows collapsed. All three are
+  `null` when the table could not be converted.
 - Reading rules: Raven and BirdNET columns are read by header name, never by
   position. Audacity label files have no header and are read by position,
-  including the optional frequency line, as its manual defines.
+  including the optional frequency line, as its manual defines. `birdnet` is
+  the csv result of BirdNET-Analyzer; its default output is a Raven selection
+  table and is read as `raven`.
 - Raven rows that share `Selection` and `Channel` across `View` are collapsed
   to the first row and counted. This is normal export behaviour and is not a
-  finding.
+  finding. Where the table names a file, the rows must share the file too.
+- Where a Raven table has `File Offset (s)`, the start of an event is that
+  offset and its end the offset plus end less begin. The file is read from
+  `Begin File`, or from `Begin Path`, which is the column BirdNET-Analyzer
+  writes.
 - `finding`: collapsed Raven rows that disagree in time or frequency;
   `start >= end`; an event beyond `duration_s`; a frequency above half the
   sample rate.
-- `undetermined`: a required column is missing; `source_files` is above one and
-  the Raven table lacks `Begin File` and `File Offset (s)` (those columns are
-  optional in Raven and must not be assumed); `duration_s` is not available, so
+- `undetermined`: a required column is missing (in a BirdNET csv result all of
+  `Start (s)`, `End (s)`, `Scientific name`, `Confidence` and `File`; in a
+  Raven table the two time columns and the column `label_column` names);
+  `source_files` is above one and the Raven table lacks `Begin File` and
+  `File Offset (s)` (those columns are optional in Raven and must not be
+  assumed), or the table is an Audacity label file, which names no file;
+  `duration_s` is not available, so
   the duration check was skipped; `sample_rate_hz` is not available and at least
   one event has a frequency, so the frequency check was skipped; the table has a
   header row and no data rows, so there was no event to check. The list of events
@@ -302,6 +315,8 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   table without frequencies can pass without `sample_rate_hz`.
 - Malformed: unknown format, a `table` that is an empty or blank string (in every
   format), a time or frequency that is not a number (the error names the row).
+  The same holds for a channel, a file offset and a score. A number with a
+  decimal comma is not a number.
 
 **`inter-annotator-agreement`**
 - Input: `labels` as a map of rater to a list aligned by item, `null` for a
@@ -673,7 +688,7 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
 - Modify: `tests/test_input_checks.py`
 - Regenerate: `README.md`, `skills/catalog.json`
 
-- [ ] verify column names, units, optional columns and view duplication for each
+- [x] verify column names, units, optional columns and view duplication for each
       format from its own documentation: Raven selection tables (start from
       https://www.ravensoundsoftware.com/knowledge-base/error-opening-selection-table/
       ), Audacity label export, including the absence of a header and the
@@ -682,29 +697,51 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
       ), BirdNET-Analyzer output
       (https://birdnet-team.github.io/BirdNET-Analyzer/stable/usage/cli.html );
       record the software version each description applies to
-- [ ] write the example as a small invented Raven table with two views of the
+      ⚠️ confirmed. Raven: the knowledge-base article gives the seven default
+      columns and the minimum of two; it has no date or version and still
+      holds placeholder text. Units, one row per view and channel, the file
+      measurements and the concatenation of a file sequence come from the
+      Raven Pro 1.4 manual (2010); the header spelling `File Offset (s)` comes
+      from Rraven 1.0.16 and from BirdNET-Analyzer. No description of what
+      Raven Pro 1.5, 1.6 or Raven Workbench writes was found. Audacity: the
+      manual page (development manual of 2026-09-02) and the export code,
+      which also shows that -1 is an undefined frequency and that Audacity
+      always writes a decimal point. BirdNET: the documentation page names the
+      output formats and no column, so the columns were read in the code of
+      v3.0.0 and v2.4.0. Not confirmed: which decimal separator Raven writes
+      under a locale with a decimal comma. That row is `no`, and so are two
+      rules of the helper that no source states (rows of one selection that
+      disagree; a point without extent). The skill is `sources-pending`
+      ⚠️ the sources changed the scope block above: Raven has no fixed label
+      column, so `label_column` was added; BirdNET-Analyzer writes `Begin Path`
+      and not `Begin File` in its Raven table, so both are read
+- [x] write the example as a small invented Raven table with two views of the
       same selections, and derive the expected events by hand
-- [ ] write tests per format: Raven and BirdNET columns read by header in a
+- [x] write tests per format: Raven and BirdNET columns read by header in a
       shuffled order; Audacity read by position with and without the frequency
       line; BirdNET `score` and file carried into the event; `pass` for each, and
       for a table without frequencies when `sample_rate_hz` is `null`
-- [ ] write tests: collapsed Raven rows are counted without a finding; `finding`
+- [x] write tests: collapsed Raven rows are counted without a finding; `finding`
       when collapsed rows disagree, for `start >= end`, for an event past the
       duration and for a frequency above half the sample rate
-- [ ] write tests: `undetermined` for a missing required column, for
+- [x] write tests: `undetermined` for a missing required column, for
       `source_files` above one without the two Raven columns, for a duration both
       absent and `null`, for a sample rate both absent and `null` when an event
       has a frequency, and for a table with only a header row; precedence for a
       bad event with a `null` duration
-- [ ] write tests for malformed input: unknown format, an empty and a blank
+- [x] write tests for malformed input: unknown format, an empty and a blank
       `table`, a non-numeric time
-- [ ] implement `scripts/analyze.py` with one small reader per format
-- [ ] write `SKILL.md`; Related skills: `bird-vocalization-segmentation`,
+- [x] implement `scripts/analyze.py` with one small reader per format
+      ⚠️ the helper is 150 lines, at the limit. To stay there, the score of a
+      Raven table written by BirdNET-Analyzer is not carried over and one
+      duration serves every recording of a table; both are under
+      Post-Completion
+- [x] write `SKILL.md`; Related skills: `bird-vocalization-segmentation`,
       `birdnet-analysis`; Gotchas: cumulative against file-relative time;
       double counting across views; decimal commas from localized exports;
       Raven Pro being succeeded by Raven Workbench
-- [ ] add the `tests/cases.json` entry, run `python3 tools/catalog.py`
-- [ ] run tests - must pass before task 6
+- [x] add the `tests/cases.json` entry, run `python3 tools/catalog.py`
+- [x] run tests - must pass before task 6
 
 ### Task 6: Add `inter-annotator-agreement`
 
@@ -1071,7 +1108,13 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   triples the code and cannot catch an error made the same way in reader and
   writer); Kaleidoscope (its column registry can be overridden per project and
   needs its own design); Xeno-canto (it supplies recording metadata, not event
-  annotations).
+  annotations); a score column for Raven tables, so the `Confidence` of the
+  selection table that BirdNET-Analyzer writes by default is listed as not
+  carried over (the helper is at 150 lines, and the csv result carries the
+  score); a duration and a sample rate for each recording of a table that
+  covers several (one of each is declared, so an event can pass although it
+  ends after its own, shorter recording); checks that a start is not negative
+  and that a low frequency is not above the high one (not in the scope block).
 - `score-threshold-calibration`: a threshold for the precision of the retained
   set (it needs the scores of all detections, not only the verified ones, and
   its source was read only as a thesis chapter); conversion between score

@@ -1,0 +1,44 @@
+{
+  "outcome": "pass",
+  "reasons": [],
+  "events": [
+    {
+      "recording": "meadow-01.wav",
+      "start_s": 1.25,
+      "end_s": 1.75,
+      "low_hz": 2000.0,
+      "high_hz": 6000.0,
+      "label": "song",
+      "channel": 1,
+      "score": null,
+      "source_row": 2
+    },
+    {
+      "recording": "meadow-01.wav",
+      "start_s": 4.5,
+      "end_s": 5.0,
+      "low_hz": 1500.0,
+      "high_hz": 4500.0,
+      "label": "call",
+      "channel": 1,
+      "score": null,
+      "source_row": 4
+    },
+    {
+      "recording": "meadow-01.wav",
+      "start_s": 8.0,
+      "end_s": 9.5,
+      "low_hz": 3000.0,
+      "high_hz": 8000.0,
+      "label": "song",
+      "channel": 1,
+      "score": null,
+      "source_row": 6
+    }
+  ],
+  "columns_not_carried": [
+    "View",
+    "Delta Time (s)"
+  ],
+  "rows_collapsed": 3
+}

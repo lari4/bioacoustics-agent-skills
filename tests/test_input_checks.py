@@ -1751,3 +1751,700 @@ class AcousticUnitsAndCalibrationTests(InputCheckTests):
         self.assertNotEqual(result.returncode, 0)
         self.assertEqual(result.stdout, "")
         self.assertTrue(result.stderr.startswith("Input error: "), result.stderr)
+
+
+class AnnotationFormatConversionTests(InputCheckTests):
+    """Annotation tables of three programs turned into the shared event format.
+
+    Every expected event is read off an invented table by hand. A value is the
+    cell it was copied from. Only the end of an event in a table that covers
+    several files is computed: the file offset plus the end less the begin.
+    """
+
+    NAME = "annotation-format-conversion"
+    OUTPUT_KEYS = "outcome reasons events columns_not_carried rows_collapsed".split()
+    RECORDING = {"name": "meadow-01.wav", "duration_s": 60, "sample_rate_hz": 48000}
+    HEADER = (
+        "Selection",
+        "View",
+        "Channel",
+        "Begin Time (s)",
+        "End Time (s)",
+        "Low Freq (Hz)",
+        "High Freq (Hz)",
+        "Delta Time (s)",
+        "Call type",
+    )
+    # The worked example: three selections, each listed once for the waveform
+    # view and once for the spectrogram view. The table lines are numbered from
+    # 1 and the header is line 1, so the selections start on lines 2, 4 and 6.
+    SELECTIONS = (
+        ("1", "1", "1.25", "1.75", "2000.0", "6000.0", "0.5", "song"),
+        ("2", "1", "4.5", "5.0", "1500.0", "4500.0", "0.5", "call"),
+        ("3", "1", "8.0", "9.5", "3000.0", "8000.0", "1.5", "song"),
+    )
+    TIMES = ("Begin Time (s)", "End Time (s)")
+    BIRDNET_HEADER = "Start (s),End (s),Scientific name,Common name,Confidence,File"
+    # One detection of a csv result, on line 2 under the header.
+    DETECTION = "\n0.0,3.0,Parus major,Great Tit,0.5,a.wav\n"
+
+    @staticmethod
+    def tsv(*rows):
+        """Return rows of cells as tab-separated lines."""
+        return "".join("\t".join(row) + "\n" for row in rows)
+
+    def table(self):
+        """Return the selection table of the worked example."""
+        rows = [self.HEADER]
+        for selection, *rest in self.SELECTIONS:
+            for view in ("Waveform 1", "Spectrogram 1"):
+                rows.append((selection, view, *rest))
+        return self.tsv(*rows)
+
+    def case(self, **changes):
+        """Return the input of the worked example."""
+        data = {
+            "format": "raven",
+            "table": self.table(),
+            "source_files": 1,
+            "label_column": "Call type",
+            "recording": dict(self.RECORDING),
+        }
+        data.update(changes)
+        return data
+
+    def convert(self, fmt, table, **changes):
+        """Convert a table of one recording without a label column."""
+        data = {"format": fmt, "table": table, "source_files": 1}
+        data["recording"] = dict(self.RECORDING)
+        data.update(changes)
+        return run(self.NAME, **data)
+
+    @staticmethod
+    def event(
+        row,
+        start,
+        end,
+        low=None,
+        high=None,
+        label=None,
+        score=None,
+        recording="meadow-01.wav",
+        channel=None,
+    ):
+        """Return an event read from a line of a table, with null where unsaid."""
+        values = (recording, start, end, low, high, label, channel, score, row)
+        return dict(zip(EVENT_KEYS, values))
+
+    def assert_events(self, output, events, not_carried=(), collapsed=0):
+        self.assertEqual(list(output), self.OUTPUT_KEYS)
+        self.assertEqual(output["events"], events)
+        for event in output["events"]:
+            self.assertEqual(list(event), list(EVENT_KEYS))
+        self.assertEqual(output["columns_not_carried"], list(not_carried))
+        self.assertEqual(output["rows_collapsed"], collapsed)
+
+    def assert_not_read(self, output, *reasons):
+        """Check an output for a table that could not be converted."""
+        self.assert_outcome(output, "undetermined", *reasons)
+        self.assertEqual(list(output), self.OUTPUT_KEYS)
+        for key in self.OUTPUT_KEYS[2:]:
+            self.assertIsNone(output[key])
+
+    def example_events(self):
+        # By hand: the first row of each selection, with its line number. The
+        # second row of each, three rows in all, is the same selection in the
+        # other view.
+        return [
+            self.event(2, 1.25, 1.75, 2000.0, 6000.0, "song", channel=1),
+            self.event(4, 4.5, 5.0, 1500.0, 4500.0, "call", channel=1),
+            self.event(6, 8.0, 9.5, 3000.0, 8000.0, "song", channel=1),
+        ]
+
+    def test_worked_example(self):
+        example = SKILLS / self.NAME / "examples"
+        data = json.loads(read_utf8(example / "input.json"))
+        self.assertEqual(data, self.case())
+        output = run(self.NAME, **data)
+        self.assert_outcome(output, "pass")
+        # View is never read. Delta Time is a measurement with no event key.
+        self.assert_events(
+            output, self.example_events(), ["View", "Delta Time (s)"], collapsed=3
+        )
+        # The committed output was written from the same reading of the table.
+        self.assertEqual(json.loads(read_utf8(example / "output.json")), output)
+
+    def test_raven_columns_in_a_shuffled_order(self):
+        # The same table with its columns reversed, so that the label and a
+        # measurement stand to the left of the times. The events do not change.
+        rows = [line.split("\t") for line in self.table().splitlines()]
+        table = self.tsv(*(row[::-1] for row in rows))
+        self.assertTrue(table.startswith("Call type\tDelta Time (s)\tHigh Freq (Hz)"))
+        output = run(self.NAME, **self.case(table=table))
+        self.assert_outcome(output, "pass")
+        self.assert_events(
+            output, self.example_events(), ["Delta Time (s)", "View"], collapsed=3
+        )
+
+    def test_raven_table_without_frequencies(self):
+        # The two columns a selection table cannot do without. No event has a
+        # frequency, so the sample rate is not needed for a pass.
+        table = self.tsv(self.TIMES, ("1.25", "1.75"), ("4.5", "5"))
+        expected = [self.event(2, 1.25, 1.75), self.event(3, 4.5, 5.0)]
+        for label, recording in [
+            ("no sample rate", {"name": "meadow-01.wav", "duration_s": 60}),
+            ("a null sample rate", dict(self.RECORDING, sample_rate_hz=None)),
+        ]:
+            with self.subTest(label):
+                output = self.convert("raven", table, recording=recording)
+                self.assert_outcome(output, "pass")
+                self.assert_events(output, expected)
+
+    def test_raven_label_column_is_optional(self):
+        # Without label_column, or with null, the labels are null and the
+        # annotation column is among those not carried over.
+        for label, data in [
+            ("absent", {"table": self.table()}),
+            ("null", {"table": self.table(), "label_column": None}),
+        ]:
+            with self.subTest(label):
+                output = self.convert("raven", **data)
+                self.assert_outcome(output, "pass")
+                self.assertEqual({e["label"] for e in output["events"]}, {None})
+                not_carried = ["View", "Delta Time (s)", "Call type"]
+                self.assertEqual(output["columns_not_carried"], not_carried)
+
+    def test_raven_blank_cells_and_blank_lines(self):
+        # A blank frequency, channel or label cell is null. A blank line is not
+        # a row, and it still counts in the line numbers: the second selection
+        # is on line 4. Windows line ends change nothing.
+        header = ("Selection", "Channel", *self.TIMES)
+        header += ("Low Freq (Hz)", "High Freq (Hz)", "Call type")
+        first = ("1", "", "1.25", "1.75", "", "6000", "")
+        table = self.tsv(header, first, (), ("2", "2", "4.5", "5"))
+        expected = [
+            self.event(2, 1.25, 1.75, None, 6000.0),
+            self.event(4, 4.5, 5.0, channel=2),
+        ]
+        for label, text in [("unix", table), ("windows", table.replace("\n", "\r\n"))]:
+            with self.subTest(label):
+                output = self.convert("raven", text, label_column="Call type")
+                self.assert_outcome(output, "pass")
+                self.assert_events(output, expected)
+
+    def test_byte_order_mark(self):
+        # In front of a header row the mark is dropped, so the first column is
+        # still found. A label file has no header: its first time is then not
+        # a number, and the error names line 1.
+        output = run(self.NAME, **self.case(table="\ufeff" + self.table()))
+        self.assert_outcome(output, "pass")
+        self.assert_events(
+            output, self.example_events(), ["View", "Delta Time (s)"], collapsed=3
+        )
+        table = "\ufeff" + self.BIRDNET_HEADER + self.DETECTION
+        self.assert_outcome(self.convert("birdnet", table), "pass")
+        with self.assertRaises(ValueError) as caught:
+            self.convert("audacity", "\ufeff1\t2\tsong\n")
+        self.assertIn("row 1:", str(caught.exception))
+
+    def test_raven_rows_of_another_channel_are_not_collapsed(self):
+        # Selection 1 is listed for two views on each of two channels: four
+        # rows, two events, two rows collapsed.
+        rows = [
+            ("1", "Waveform 1", "1", "1.25", "1.75"),
+            ("1", "Waveform 1", "2", "1.25", "1.75"),
+            ("1", "Spectrogram 1", "1", "1.25", "1.75"),
+            ("1", "Spectrogram 1", "2", "1.25", "1.75"),
+        ]
+        header = ("Selection", "View", "Channel", *self.TIMES)
+        output = self.convert("raven", self.tsv(header, *rows))
+        self.assert_outcome(output, "pass")
+        expected = [
+            self.event(2, 1.25, 1.75, channel=1),
+            self.event(3, 1.25, 1.75, channel=2),
+        ]
+        self.assert_events(output, expected, ["View"], collapsed=2)
+
+    def test_raven_rows_without_a_selection_number_are_not_collapsed(self):
+        # Without a Selection column nothing says that two rows are one
+        # selection, so each row is an event.
+        table = self.tsv(self.TIMES, ("1.25", "1.75"), ("1.25", "1.75"))
+        output = self.convert("raven", table)
+        self.assert_outcome(output, "pass")
+        expected = [self.event(2, 1.25, 1.75), self.event(3, 1.25, 1.75)]
+        self.assert_events(output, expected)
+
+    def test_raven_table_of_several_files(self):
+        # A table over two files of 3600 s each. Begin Time counts from the
+        # start of the first file and File Offset from the start of the file
+        # that holds the selection. By hand: the first event keeps 10.25 to 11.
+        # The second starts at its offset 1.5 and lasts 3603 - 3601.5 = 1.5 s,
+        # so it ends at 3.
+        header = ("Selection", "View", "Channel", *self.TIMES)
+        rows = [
+            ("1", "Spectrogram 1", "1", "10.25", "11", "a.wav", "10.25"),
+            ("2", "Spectrogram 1", "1", "3601.5", "3603", "b.wav", "1.5"),
+        ]
+        recording = {"duration_s": 3600, "sample_rate_hz": 48000}
+        for column in ("Begin File", "Begin Path"):
+            with self.subTest(column):
+                table = self.tsv((*header, column, "File Offset (s)"), *rows)
+                output = self.convert(
+                    "raven", table, source_files=2, recording=recording
+                )
+                self.assert_outcome(output, "pass")
+                expected = [
+                    self.event(2, 10.25, 11.0, channel=1, recording="a.wav"),
+                    self.event(3, 1.5, 3.0, channel=1, recording="b.wav"),
+                ]
+                self.assert_events(output, expected, ["View"])
+
+    def test_raven_table_written_by_birdnet(self):
+        # The columns of the selection table that BirdNET-Analyzer 3.0.0
+        # writes, over two files of 60 s. By hand: the detection in the second
+        # file starts at its offset 3 and lasts 66 - 63 = 3 s, so it ends at 6.
+        header = ("Selection", *self.TIMES, "Common Name", "Scientific Name")
+        header += ("Species Code", "Confidence", "View", "Channel", "File Offset (s)")
+        header += ("Low Freq (Hz)", "High Freq (Hz)", "Begin Path")
+        name = ("Great Tit", "Parus major", "code-a", "0.9123", "Spectrogram 1", "1")
+        table = self.tsv(
+            header,
+            ("1", "0.0", "3.0", *name, "0.0", "0", "15000", "/data/a.wav"),
+            ("2", "63.0", "66.0", *name, "3.0", "0", "15000", "/data/b.wav"),
+        )
+        output = self.convert(
+            "raven", table, source_files=2, label_column="Scientific Name"
+        )
+        self.assert_outcome(output, "pass")
+        tit = "Parus major"
+        expected = [
+            self.event(2, 0.0, 3.0, 0.0, 15000.0, tit, None, "/data/a.wav", 1),
+            self.event(3, 3.0, 6.0, 0.0, 15000.0, tit, None, "/data/b.wav", 1),
+        ]
+        not_carried = ["Common Name", "Species Code", "Confidence", "View"]
+        self.assert_events(output, expected, not_carried)
+
+    def test_raven_selection_numbers_restart_in_each_file(self):
+        # Two tables joined into one: selection 1 of a.wav and selection 1 of
+        # b.wav are two selections, not two views of one.
+        table = self.tsv(
+            ("Selection", *self.TIMES, "Begin File", "File Offset (s)"),
+            ("1", "10.25", "11", "a.wav", "10.25"),
+            ("1", "3601.5", "3603", "b.wav", "1.5"),
+        )
+        output = self.convert("raven", table, source_files=2)
+        self.assert_outcome(output, "pass")
+        self.assertEqual(output["rows_collapsed"], 0)
+        files = [event["recording"] for event in output["events"]]
+        self.assertEqual(files, ["a.wav", "b.wav"])
+
+    def test_birdnet_columns_in_a_shuffled_order(self):
+        # A csv result with its columns in another order, one more column, and
+        # a quoted common name that holds a comma. The score and the file of
+        # each row go into the event; a detection has no frequency, so the
+        # null sample rate does not stand in the way of a pass.
+        table = (
+            "week,File,Confidence,Common name,End (s),Scientific name,Start (s)\n"
+            'x,a.wav,0.9123,"Tit, Great",3.0,Parus major,0.0\n'
+            "x,b.wav,0.25,Blue Tit,9.0,Cyanistes caeruleus,6.0\n"
+        )
+        recording = {"duration_s": 60, "sample_rate_hz": None}
+        output = self.convert("birdnet", table, source_files=2, recording=recording)
+        self.assert_outcome(output, "pass")
+        blue = "Cyanistes caeruleus"
+        expected = [
+            self.event(2, 0.0, 3.0, None, None, "Parus major", 0.9123, "a.wav"),
+            self.event(3, 6.0, 9.0, None, None, blue, 0.25, "b.wav"),
+        ]
+        self.assert_events(output, expected, ["week", "Common name"])
+
+    def test_birdnet_columns_in_the_documented_order(self):
+        output = self.convert("birdnet", self.BIRDNET_HEADER + self.DETECTION)
+        self.assert_outcome(output, "pass")
+        expected = [self.event(2, 0.0, 3.0, None, None, "Parus major", 0.5, "a.wav")]
+        self.assert_events(output, expected, ["Common name"])
+
+    def test_audacity_by_position_without_frequency_lines(self):
+        # No header: the first line is a label. The third column is the label
+        # text and may be left out. No label has a frequency, so the sample
+        # rate is not needed for a pass.
+        table = "2.15\t3.5\tsong\n3.4\t6.1\n7\t8\tcall one\n"
+        expected = [
+            self.event(1, 2.15, 3.5, label="song"),
+            self.event(2, 3.4, 6.1),
+            self.event(3, 7.0, 8.0, label="call one"),
+        ]
+        for label, recording in [
+            ("no sample rate", {"name": "meadow-01.wav", "duration_s": 60}),
+            ("a null sample rate", dict(self.RECORDING, sample_rate_hz=None)),
+        ]:
+            with self.subTest(label):
+                output = self.convert("audacity", table, recording=recording)
+                self.assert_outcome(output, "pass")
+                self.assert_events(output, expected)
+
+    def test_audacity_with_frequency_lines(self):
+        # A line that starts with a backslash holds the low and the high
+        # frequency of the label above it, and -1 where one is undefined. The
+        # label on line 5 has no such line. The events keep the line number of
+        # the label line.
+        table = (
+            "2\t2.5\tsong\n"
+            "\\\t1484.669312\t2969.338523\n"
+            "3\t3.5\tlow undefined\n"
+            "\\\t-1.000000\t6334.588867\n"
+            "4\t4.5\tno frequencies\n"
+            "5\t5.5\thigh undefined\n"
+            "\\\t8908.015625\t-1.000000\n"
+        )
+        output = self.convert("audacity", table)
+        self.assert_outcome(output, "pass")
+        expected = [
+            self.event(1, 2.0, 2.5, 1484.669312, 2969.338523, "song"),
+            self.event(3, 3.0, 3.5, None, 6334.588867, "low undefined"),
+            self.event(5, 4.0, 4.5, label="no frequencies"),
+            self.event(6, 5.0, 5.5, 8908.015625, None, "high undefined"),
+        ]
+        self.assert_events(output, expected)
+
+    def test_audacity_columns_past_the_third_are_not_carried(self):
+        # A label file with a fourth and a fifth column, which the label format
+        # does not define.
+        table = "0.0\t3.0\tParus major\t0.9123\tx\n1\t2\tb\n"
+        output = self.convert("audacity", table)
+        self.assert_outcome(output, "pass")
+        expected = [
+            self.event(1, 0.0, 3.0, label="Parus major"),
+            self.event(2, 1.0, 2.0, label="b"),
+        ]
+        self.assert_events(output, expected, ["column 4", "column 5"])
+
+    def test_recording_name_is_optional(self):
+        # Without a name, a table that names no file gives events whose
+        # recording is null.
+        for label, recording in [
+            ("absent", {"duration_s": 60}),
+            ("null", {"name": None, "duration_s": 60}),
+        ]:
+            with self.subTest(label):
+                output = self.convert("audacity", "1\t2\tsong\n", recording=recording)
+                self.assert_outcome(output, "pass")
+                expected = [self.event(1, 1.0, 2.0, label="song", recording=None)]
+                self.assertEqual(output["events"], expected)
+
+    def test_events_at_the_limits_pass(self):
+        # An event that ends with the recording and reaches half the sample
+        # rate is inside both limits.
+        header = (*self.TIMES, "Low Freq (Hz)", "High Freq (Hz)")
+        table = self.tsv(header, ("58.5", "60", "1000", "24000"))
+        output = self.convert("raven", table)
+        self.assert_outcome(output, "pass")
+        self.assert_events(output, [self.event(2, 58.5, 60.0, 1000.0, 24000.0)])
+
+    def test_finding_when_collapsed_rows_disagree(self):
+        # The spectrogram row of selection 2, on line 5, is changed. The first
+        # row is still the one that is kept.
+        for label, column, value in [
+            ("in the begin time", 3, "4.25"),
+            ("in the end time", 4, "5.5"),
+            ("in the low frequency", 5, "1000.0"),
+            ("in the high frequency", 6, "5000.0"),
+        ]:
+            with self.subTest(label):
+                rows = [line.split("\t") for line in self.table().splitlines()]
+                rows[4][column] = value
+                output = run(self.NAME, **self.case(table=self.tsv(*rows)))
+                self.assert_outcome(output, "finding", "rows 4 and 5")
+                self.assertEqual(len(output["reasons"]), 1)
+                self.assert_events(
+                    output, self.example_events(), ["View", "Delta Time (s)"], 3
+                )
+
+    def test_finding_for_a_start_at_or_after_the_end(self):
+        for label, start, end in [("a point", "4.5", "4.5"), ("reversed", "5", "4.5")]:
+            with self.subTest(label):
+                table = f"1\t2\tsong\n{start}\t{end}\tcall\n"
+                output = self.convert("audacity", table)
+                self.assert_outcome(output, "finding", "row 2: start")
+                self.assertEqual(len(output["reasons"]), 1)
+                self.assertEqual(len(output["events"]), 2)
+
+    def test_finding_for_an_event_past_the_duration(self):
+        # The recording lasts 60 s and the detection on line 3 ends at 60.5 s.
+        late = "57.5,60.5,Parus major,Great Tit,0.5,a.wav\n"
+        output = self.convert("birdnet", self.BIRDNET_HEADER + self.DETECTION + late)
+        self.assert_outcome(output, "finding", "row 3: end 60.5 s is past the duration")
+        self.assertEqual(len(output["reasons"]), 1)
+
+    def test_finding_for_a_frequency_above_half_the_sample_rate(self):
+        # Half of 48000 Hz is 24000 Hz.
+        header = (*self.TIMES, "Low Freq (Hz)", "High Freq (Hz)")
+        for label, low, high, named in [
+            ("the high frequency", "1000", "24000.5", "24000.5 Hz"),
+            ("the low frequency alone", "30000", "", "30000.0 Hz"),
+        ]:
+            with self.subTest(label):
+                rows = [("1", "2", "1000", "2000"), ("3", "4", low, high)]
+                output = self.convert("raven", self.tsv(header, *rows))
+                self.assert_outcome(output, "finding", f"row 3: {named} is above half")
+                self.assertEqual(len(output["reasons"]), 1)
+        output = self.convert("audacity", "1\t2\tsong\n\\\t1000\t24000.5\n")
+        self.assert_outcome(output, "finding", "row 1: 24000.5 Hz is above half")
+
+    def test_every_finding_is_named(self):
+        # Line 3 disagrees with line 2, line 4 is a point past the duration,
+        # and line 2 reaches above half the sample rate.
+        first, second = ("1", "1", "2", "30000"), ("1", "1", "3", "30000")
+        header = ("Selection", *self.TIMES, "High Freq (Hz)")
+        table = self.tsv(header, first, second, ("2", "61", "61", ""))
+        output = self.convert("raven", table)
+        self.assert_outcome(
+            output,
+            "finding",
+            "rows 2 and 3",
+            "row 2: 30000.0 Hz is above half",
+            "row 4: start 61.0 s is not before end 61.0 s",
+            "row 4: end 61.0 s is past the duration 60 s",
+        )
+        self.assertEqual(len(output["reasons"]), 4)
+
+    def test_undetermined_for_a_missing_required_column(self):
+        for label, table, named in [
+            ("no end time", "Begin Time (s)\n1\n", "End Time (s)"),
+            ("no begin time", "End Time (s)\n1\n", "Begin Time (s)"),
+            ("no header", "1\t2\n3\t4\n", "Begin Time (s)"),
+        ]:
+            with self.subTest(label):
+                output = self.convert("raven", table)
+                self.assert_not_read(output, f"missing column {named!r}")
+        # The column that label_column names is required as well.
+        table = self.tsv(self.TIMES, ("1", "2"))
+        output = self.convert("raven", table, label_column="Call type")
+        self.assert_not_read(output, "missing column 'Call type'")
+        for named in self.BIRDNET_HEADER.split(","):
+            if named != "Common name":
+                with self.subTest(named):
+                    header = self.BIRDNET_HEADER.replace(named, "Other")
+                    output = self.convert("birdnet", header + self.DETECTION)
+                    self.assert_not_read(output, f"missing column {named!r}")
+                    self.assertEqual(len(output["reasons"]), 1)
+        # A selection table is not a csv result.
+        output = self.convert("birdnet", self.table())
+        self.assert_not_read(output, "missing column 'Start (s)'")
+
+    def test_every_missing_column_is_named(self):
+        output = self.convert("raven", "Selection\tView\n1\tWaveform 1\n")
+        self.assert_not_read(output, "'Begin Time (s)'", "'End Time (s)'")
+        self.assertEqual(len(output["reasons"]), 2)
+
+    def test_undetermined_for_several_files_without_the_file_columns(self):
+        # Without the file of each row and its offset in that file, the times
+        # of a table over several files cannot be counted from the start of
+        # each recording.
+        header = ("Selection", *self.TIMES)
+        row = ("1", "3601.5", "3603")
+        for label, more, cells in [
+            ("neither column", (), ()),
+            ("the file alone", ("Begin File",), ("b.wav",)),
+            ("the offset alone", ("File Offset (s)",), ("1.5",)),
+        ]:
+            with self.subTest(label):
+                table = self.tsv((*header, *more), (*row, *cells))
+                output = self.convert("raven", table, source_files=2)
+                self.assert_not_read(output, "source_files is above 1")
+                self.assertEqual(len(output["reasons"]), 1)
+                # The same table is read when it is declared to cover one file.
+                output = self.convert("raven", table, recording={"duration_s": 7200})
+                self.assert_outcome(output, "pass")
+        # A label file has no place for a file name.
+        output = self.convert("audacity", "1\t2\tsong\n", source_files=2)
+        self.assert_not_read(output, "source_files is above 1")
+
+    def test_undetermined_without_a_duration(self):
+        for label, recording in [
+            ("absent", {"name": "meadow-01.wav", "sample_rate_hz": 48000}),
+            ("null", dict(self.RECORDING, duration_s=None)),
+        ]:
+            with self.subTest(label):
+                output = run(self.NAME, **self.case(recording=recording))
+                self.assert_outcome(output, "undetermined", "recording.duration_s")
+                self.assertEqual(len(output["reasons"]), 1)
+                self.assert_events(
+                    output, self.example_events(), ["View", "Delta Time (s)"], 3
+                )
+        # Without the recording object nothing about the recording is declared.
+        data = {"format": "audacity", "table": "1\t2\tsong\n", "source_files": 1}
+        for label, more in [("no recording", {}), ("null", {"recording": None})]:
+            with self.subTest(recording=label):
+                output = run(self.NAME, **data, **more)
+                self.assert_outcome(output, "undetermined", "recording.duration_s")
+                self.assertEqual(len(output["reasons"]), 1)
+                expected = [self.event(1, 1.0, 2.0, label="song", recording=None)]
+                self.assert_events(output, expected)
+
+    def test_undetermined_without_a_sample_rate_for_a_frequency(self):
+        for label, recording in [
+            ("absent", {"name": "meadow-01.wav", "duration_s": 60}),
+            ("null", dict(self.RECORDING, sample_rate_hz=None)),
+        ]:
+            with self.subTest(label):
+                output = run(self.NAME, **self.case(recording=recording))
+                self.assert_outcome(output, "undetermined", "recording.sample_rate_hz")
+                self.assertEqual(len(output["reasons"]), 1)
+                self.assert_events(
+                    output, self.example_events(), ["View", "Delta Time (s)"], 3
+                )
+
+    def test_undetermined_for_a_table_with_only_a_header_row(self):
+        for label, fmt, table in [
+            ("raven", "raven", "\t".join(self.HEADER) + "\n"),
+            ("raven with blank lines", "raven", "\t".join(self.HEADER) + "\n\n  \n"),
+            ("birdnet", "birdnet", self.BIRDNET_HEADER + "\n"),
+        ]:
+            with self.subTest(label):
+                output = self.convert(fmt, table)
+                self.assert_outcome(output, "undetermined", "no data rows")
+                self.assertEqual(len(output["reasons"]), 1)
+                self.assertEqual(output["events"], [])
+                self.assertEqual(output["rows_collapsed"], 0)
+
+    def test_every_undetermined_check_is_named(self):
+        output = run(self.NAME, **self.case(recording=None))
+        self.assert_outcome(
+            output, "undetermined", "recording.duration_s", "recording.sample_rate_hz"
+        )
+        self.assertEqual(len(output["reasons"]), 2)
+
+    def test_finding_takes_precedence_over_a_null_duration(self):
+        # The event on line 2 ends before it starts, and no duration is given.
+        table = self.tsv(self.TIMES, ("5", "4.5"))
+        output = self.convert("raven", table, recording={"duration_s": None})
+        self.assert_outcome(output, "finding", "row 2: start", "recording.duration_s")
+        self.assertEqual(len(output["reasons"]), 2)
+        self.assertIn("row 2", output["reasons"][0])
+
+    def test_malformed_format_and_table(self):
+        for label, changes in [
+            ("an unknown format", {"format": "kaleidoscope"}),
+            ("a format in capitals", {"format": "Raven"}),
+            ("a null format", {"format": None}),
+            ("a format that is a list", {"format": ["raven"]}),
+            ("a null table", {"table": None}),
+            ("a table that is a list", {"table": ["Begin Time (s)\tEnd Time (s)"]}),
+        ]:
+            with self.subTest(label):
+                with self.assertRaises(ValueError):
+                    run(self.NAME, **self.case(**changes))
+        for fmt in ("raven", "audacity", "birdnet"):
+            for label, table in [("empty", ""), ("blank", " \n\t\n")]:
+                with self.subTest(format=fmt, table=label):
+                    with self.assertRaises(ValueError):
+                        self.convert(fmt, table)
+
+    def test_malformed_numbers_name_the_row(self):
+        # Each table has a good row on line 2 and the bad one on line 3.
+        header = (*self.TIMES, "Low Freq (Hz)", "Channel", "File Offset (s)")
+        good = ("1", "2", "100", "1", "1")
+        for label, bad in [
+            ("a word as a time", ("soon", "4")),
+            ("a decimal comma", ("3,5", "4")),
+            ("a blank time", ("", "4")),
+            ("a short row", ("3",)),
+            ("a time that is not finite", ("3", "inf")),
+            ("a time that is not a number", ("nan", "4")),
+            ("a time with an underscore", ("3", "4_0")),
+            ("a word as a frequency", ("3", "4", "low")),
+            ("a decimal comma in a frequency", ("3", "4", "100,5")),
+            ("a word as a channel", ("3", "4", "100", "left")),
+            ("a word as a file offset", ("3", "4", "100", "1", "x")),
+        ]:
+            with self.subTest(label):
+                with self.assertRaises(ValueError) as caught:
+                    self.convert("raven", self.tsv(header, good, bad))
+                self.assertIn("row 3:", str(caught.exception))
+        for label, table, row in [
+            ("a header row", "start\tend\tlabel\n1\t2\tsong\n", 1),
+            ("a decimal comma", "1\t2\tsong\n3,4\t5,6\tcall\n", 2),
+            ("a label line with one cell", "1\t2\tsong\n3\n", 2),
+            ("a word as a frequency", "1\t2\tsong\n\\\tlow\t2000\n", 2),
+            ("one frequency", "1\t2\tsong\n\\\t1000\n", 2),
+            ("frequencies before any label", "\\\t1000\t2000\n1\t2\tsong\n", 1),
+            ("two frequency lines", "1\t2\tsong\n\\\t1\t2\n\\\t1\t2\n", 3),
+        ]:
+            with self.subTest(label, format="audacity"):
+                with self.assertRaises(ValueError) as caught:
+                    self.convert("audacity", table)
+                self.assertIn(f"row {row}:", str(caught.exception))
+        for label, bad in [
+            ("a word as a time", "3.0,soon,Parus major,Great Tit,0.5,a.wav"),
+            ("a word as a score", "3.0,6.0,Parus major,Great Tit,high,a.wav"),
+            ("a blank score", "3.0,6.0,Parus major,Great Tit,,a.wav"),
+        ]:
+            with self.subTest(label, format="birdnet"):
+                table = self.BIRDNET_HEADER + self.DETECTION + bad + "\n"
+                with self.assertRaises(ValueError) as caught:
+                    self.convert("birdnet", table)
+                self.assertIn("row 3:", str(caught.exception))
+
+    def test_malformed_declarations(self):
+        for label, changes in [
+            ("no source file", {"source_files": 0}),
+            ("a fraction of a file", {"source_files": 1.5}),
+            ("a boolean count", {"source_files": True}),
+            ("a count as text", {"source_files": "1"}),
+            ("a null count", {"source_files": None}),
+            ("a recording that is a list", {"recording": []}),
+            ("a recording that is a name", {"recording": "meadow-01.wav"}),
+            ("a name that is a number", {"recording": {"name": 1}}),
+            ("a zero duration", {"recording": {"duration_s": 0}}),
+            ("a negative duration", {"recording": {"duration_s": -60}}),
+            ("a duration as text", {"recording": {"duration_s": "60"}}),
+            ("a boolean duration", {"recording": {"duration_s": True}}),
+            ("an infinite duration", {"recording": {"duration_s": math.inf}}),
+            ("a zero sample rate", {"recording": {"sample_rate_hz": 0}}),
+            ("a sample rate of nan", {"recording": {"sample_rate_hz": math.nan}}),
+            ("a sample rate as text", {"recording": {"sample_rate_hz": "48000"}}),
+            ("a label column that is a number", {"label_column": 9}),
+        ]:
+            with self.subTest(label):
+                with self.assertRaises(ValueError):
+                    run(self.NAME, **self.case(**changes))
+
+    def test_a_row_too_long_for_the_csv_reader(self):
+        table = self.BIRDNET_HEADER + "\n0.0,3.0," + "a" * 200000 + ",b,0.5,a.wav\n"
+        with self.assertRaises(ValueError):
+            self.convert("birdnet", table)
+
+    def test_missing_required_keys(self):
+        for key in ("format", "table", "source_files"):
+            with self.subTest(key):
+                data = self.case()
+                del data[key]
+                with self.assertRaises(KeyError):
+                    run(self.NAME, **data)
+        with self.assertRaises(KeyError):
+            run(self.NAME)
+
+    def test_input_that_is_not_an_object(self):
+        analyze = runpy.run_path(str(SKILLS / self.NAME / "scripts/analyze.py"))[
+            "analyze"
+        ]
+        for value in ([], None, "raven", 1):
+            with self.subTest(value=value):
+                with self.assertRaises(ValueError):
+                    analyze(value)
+
+    def test_command_reports_malformed_input(self):
+        data = self.case(table=self.table().replace("4.5", "4,5"))
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / "input.json"
+            file.write_text(json.dumps(data), encoding="utf-8")
+            result = subprocess.run(
+                [sys.executable, "-I", "scripts/analyze.py", str(file)],
+                cwd=SKILLS / self.NAME,
+                capture_output=True,
+                text=True,
+            )
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
+        self.assertTrue(result.stderr.startswith("Input error: row 4:"), result.stderr)

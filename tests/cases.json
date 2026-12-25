@@ -133,5 +133,9 @@
   "acoustic-units-and-calibration": [
     "outcome",
     "pass"
+  ],
+  "annotation-format-conversion": [
+    "outcome",
+    "pass"
   ]
 }

@@ -269,6 +269,15 @@
       "status": "sources-pending",
       "template": "2",
       "path": "skills/acoustic-units-and-calibration/SKILL.md"
+    },
+    {
+      "name": "annotation-format-conversion",
+      "summary": "Convert Raven, Audacity or BirdNET annotation tables to one event format and flag rows that cannot be right.",
+      "description": "Convert Raven, Audacity or BirdNET annotation tables to one event format and flag rows that cannot be right. Use when reading a Raven selection table, an Audacity label file or a BirdNET csv result, merging annotations from several tools, or checking events against the recording duration and sample rate. Not for filtering BirdNET detections by confidence (use birdnet-analysis).",
+      "category": "data-readiness",
+      "status": "sources-pending",
+      "template": "2",
+      "path": "skills/annotation-format-conversion/SKILL.md"
     }
   ]
 }
