@@ -153,5 +153,9 @@
   "model-input-contract-check": [
     "outcome",
     "finding"
+  ],
+  "pretraining-contamination-audit": [
+    "outcome",
+    "finding"
   ]
 }

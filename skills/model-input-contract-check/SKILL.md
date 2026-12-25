@@ -188,6 +188,8 @@ that states it.
   detections, after the inputs fit the model.
 - `perch-embeddings`: when extracting Perch embeddings or ranking clips by
   their similarity, after the inputs fit the model.
+- `pretraining-contamination-audit`: when asking whether the model may have
+  seen the evaluation recordings in training.
 
 ## Gotchas
 

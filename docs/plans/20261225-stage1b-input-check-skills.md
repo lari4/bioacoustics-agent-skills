@@ -462,8 +462,14 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   `archive` and `cutoff` as `YYYY-MM-DD` or `null`), optional `sources_complete`
   (true only when the model's documentation lists every training archive). The
   keys `uploaded` and `cutoff` are required and may be `null`.
+- `model` is an object with `name` and an optional `version`, as in
+  `model-input-contract-check`. Both are echoed and decide nothing. A
+  `catalog_id` is non-empty text or a whole number; it is echoed and not
+  compared, and the helper does not look for an item that is listed twice.
+  `sources_complete` is `true`, `false` or `null`; anything else is malformed.
 - Archive names are compared after lower-casing and removing spaces and
-  punctuation. The same archive may be listed more than once in
+  punctuation. A name must hold a letter or a digit. The same archive may be
+  listed more than once in
   `training_sources`, for instance once per training set. This is not malformed.
   Every entry whose name matches is a matching source of the item, and all of them
   count, in any order.
@@ -481,9 +487,18 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
 - `finding`: any `likely-seen` item.
 - `undetermined`: no `likely-seen` item and at least one `unknown`.
 - `pass`: every item is `after-cutoff` or `not-in-declared-sources`.
-- Dates are accepted only as `YYYY-MM-DD`, checked with a pattern. A cutoff
+- Dates are accepted only as `YYYY-MM-DD`, checked with a pattern. A day that
+  the calendar does not have, such as `2021-02-30`, is malformed too. A cutoff
   known only to the month is entered by the caller as the last day of that
   month.
+- `reasons` has at most four entries, however long the list is: one for the
+  `likely-seen` items and one for each cause of an `unknown` item (an archive
+  that is not listed, a `null` upload date, a `null` cutoff). Each gives the
+  number of items and names their archives. An item with a `null` upload date
+  and a `null` cutoff is counted under the upload date.
+- No source read states a rule for when a recording counts as seen. The
+  classes, the month rule and the name comparison are the helper's own, so the
+  skill ships as `sources-pending`.
 - The skill text states the limit plainly: an upload after the cutoff does not
   rule out the same recordist, site or a re-upload. It hands those to
   `data-leakage-audit`.
@@ -1110,37 +1125,66 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
 - Modify: `tests/test_input_checks.py`
 - Regenerate: `README.md`, `skills/catalog.json`
 
-- [ ] read what each model states about its training archives and data cutoffs:
+- [x] read what each model states about its training archives and data cutoffs:
       https://zenodo.org/records/24362980 and
       https://arxiv.org/html/2508.04665v2 ; record the statements and where they
       are silent
-- [ ] write the example with four invented items, one per class
-- [ ] write tests: each of the four classes; an upload date equal to the cutoff
+      ⚠️ both were read on 2026-12-25, the record through the Zenodo API and
+      the paper as HTML. The BirdNET+ 3.0.1 record gives a day for each of
+      five public archives and adds non-public collections that it does not
+      name, so its list is not complete. The Perch 2.0 paper names four
+      datasets, gives a month for three of them and no date for FSD50K.
+      Neither says whether the recordings of its evaluation sets were kept
+      out of training. Two more pages were read for the gotchas: the Zenodo
+      record of BirdNET 2.4, which names no training archive and no date,
+      and the Xeno-canto API page, which defines `uploaded` apart from the
+      day of recording
+      ⚠️ four rows are `no`, so the skill is `sources-pending`: the rule that
+      an upload on or before a cutoff is `likely-seen`; a month entered as
+      its last day; what a `null` date and an unlisted archive lead to; the
+      comparison of archive names
+- [x] write the example with four invented items, one per class
+- [x] write tests: each of the four classes; an upload date equal to the cutoff
       counts as `likely-seen`; archive names that differ only in case or
       punctuation match; counts per class
-- [ ] write tests for an archive listed twice under two spellings, each in both
+      ⚠️ a further test compares the helper with an independent calculation
+      on date objects over every combination of an upload date and up to
+      three sources of an archive
+- [x] write tests for an archive listed twice under two spellings, each in both
       orders of the list: cutoffs before and after the upload date give
       `likely-seen`; a cutoff before it and a `null` cutoff give `unknown`; a
       cutoff after it and a `null` cutoff give `likely-seen`; two cutoffs before it
       give `after-cutoff`
-- [ ] write tests: `pass` only when every item is cleared; `finding` with one
+- [x] write tests: `pass` only when every item is cleared; `finding` with one
       `likely-seen` item; `undetermined` when an archive is not among the
       declared sources and `sources_complete` is false, absent or `null`, when an
       item with a matching source has a `null` upload date, and when a matching
       source has a `null` cutoff and no matching cutoff is on or after the upload
       date; precedence for one `likely-seen` and one `unknown`
-- [ ] write tests for malformed input: a date that is not `YYYY-MM-DD` (including
+- [x] write tests for malformed input: a date that is not `YYYY-MM-DD` (including
       `20210701`), a missing archive, an empty evaluation list, an empty
       `training_sources`
-- [ ] implement `scripts/analyze.py`
-- [ ] write `SKILL.md`; Related skills: `model-input-contract-check`,
+- [x] implement `scripts/analyze.py`
+      ⚠️ the helper is 130 lines. The scope block above was made precise: the
+      form of `model` and of `catalog_id`; a day the calendar does not have;
+      an archive name without a letter or a digit; the reasons, one for each
+      cause and not one for each item
+- [x] write `SKILL.md`; Related skills: `model-input-contract-check`,
       `data-leakage-audit`, `perch-embeddings`; Gotchas: re-uploads and
       mirrors; the same recordist or site after the cutoff; models that publish
       no cutoff; an incomplete source list
-- [ ] add `pretraining-contamination-audit` to the Related skills of
+      ⚠️ the skill text states what the two sources say about BirdNET+ 3.0.1
+      and Perch 2.0, with the date they were read, so that a caller can fill
+      in `training_sources` for them. The gotcha on mirrors rests on one case
+      that was read: the Perch paper took its iNaturalist recordings from
+      GBIF. No source read describes a re-upload, so that gotcha states only
+      what follows from the rule
+      ⚠️ the worked example has the outcome `finding`, so that it shows a
+      reason for a `likely-seen` and for an `unknown` item
+- [x] add `pretraining-contamination-audit` to the Related skills of
       `model-input-contract-check`
-- [ ] add the `tests/cases.json` entry, run `python3 tools/catalog.py`
-- [ ] run tests - must pass before task 11
+- [x] add the `tests/cases.json` entry, run `python3 tools/catalog.py`
+- [x] run tests - must pass before task 11
 
 ### Task 11: Add `creative-commons-license-propagation`
 
@@ -1310,6 +1354,11 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   `perch_v2_cpu` of Perch 2.0 (its page was not read); the number of classes
   as a contract field (not in the scope block; it would let the two models
   whose pages name no label scheme be checked on their labels).
+- `pretraining-contamination-audit`: a shipped list of the training sources
+  of each model (those of two models are stated in the skill text; a data file
+  needs the schema and the upkeep of the model registry); a check for one
+  recording that is listed twice or under two archives (it needs a rule for
+  which catalogue numbers name the same recording).
 - `creative-commons-license-propagation`: the share of records held by the
   largest recordists and the check of received against expected count (neither
   is a licence question).

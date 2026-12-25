@@ -1,0 +1,241 @@
+---
+name: pretraining-contamination-audit
+description: "Classify evaluation recordings by whether a pretrained model may have seen them in training. Use when checking whether test recordings from Xeno-canto, iNaturalist or another archive were uploaded before the training data cutoff of BirdNET, Perch or another model. Not for recordings shared between train and test splits (use data-leakage-audit) or for model inputs (use model-input-contract-check)."
+license: MIT
+metadata:
+  category: data-readiness
+  status: sources-pending
+  template: "2"
+---
+
+# Pretraining contamination audit
+
+Classify evaluation recordings by whether a pretrained model may have seen them
+in training.
+
+## Input contract
+
+Supply three required keys. None may be `null`:
+
+- `model`: an object with `name`, non-empty text, and optionally `version`,
+  non-empty text. Both are echoed and decide nothing. Other keys of `model`
+  are ignored.
+- `evaluation`: the recordings you evaluate the model on, as a list of
+  objects. An empty list is malformed. Each object has three required keys:
+  - `archive`: the archive the recording was published in, as text with at
+    least one letter or digit.
+  - `catalog_id`: its catalogue number in that archive, as non-empty text or
+    as a whole number. It is echoed and not compared.
+  - `uploaded`: the day the recording was uploaded to the archive, as
+    `YYYY-MM-DD`. Give `null` when you do not know it. The key itself must be
+    there.
+- `training_sources`: what the documentation of the model says it was trained
+  on, as a list of objects. An empty list is malformed. Each object has two
+  required keys:
+  - `archive`: the name of a training archive, as above.
+  - `cutoff`: the last day on which data were collected from that archive
+    for training, as `YYYY-MM-DD`. Give `null` when the documentation states
+    no date. The key itself must be there. Where the documentation gives only
+    a month, enter the last day of that month.
+
+  The same archive may be listed more than once, for instance once for each
+  training set that draws on it. Every entry of an archive counts, in any
+  order.
+
+One key is optional:
+
+- `sources_complete`: `true` only when the documentation of the model lists
+  every training archive. `false`, `null` and leaving the key out all mean
+  that the list is not known to be complete.
+
+Archive names are compared in lower case and without spaces and punctuation,
+so `Xeno-canto`, `xeno canto` and `XenoCanto` are one archive. Nothing else is
+taken for the same: `xeno-canto.org` is another name, and so is the second
+name of an archive that has two.
+
+A date is accepted only as `YYYY-MM-DD`. These are malformed: `20210701`,
+`2021-7-1`, `2021-07`, a date with a time, and a day the calendar does not
+have, such as `2021-02-30`. Also malformed: an item or a source that is not an
+object or lacks a key; an archive name that is blank, not text or made of
+punctuation only; a `catalog_id` that is neither non-empty text nor a whole
+number; a `sources_complete` that is not `true`, `false` or `null`; a `model`
+that is not an object or has no `name`; a blank name or version.
+
+The helper does not look for a recording that is listed twice. Each entry of
+`evaluation` is classified and counted.
+
+Follow `examples/input.json`.
+
+## Procedure
+
+1. Name the model and its full version. The training data change from one
+   version to the next.
+2. Open the documentation of that version and list every archive it names as
+   a training source, with the day its data were collected up to. Enter `null`
+   where the documentation gives no date. Do not fill in a date from memory.
+3. Set `sources_complete` to `true` only if the documentation says that the
+   list is the whole training data.
+4. For each evaluation recording, look up the archive it was published in,
+   its catalogue number there and the day it was uploaded. Take the day of
+   upload, not the day of recording. Write each archive the way you wrote it
+   in `training_sources`.
+5. Run the local check.
+6. Take the `likely-seen` recordings out of the evaluation set, or report the
+   result with and without them.
+7. Resolve each `unknown` recording by finding the missing date, or treat it
+   as `likely-seen`.
+8. Hand the `after-cutoff` recordings to `data-leakage-audit` with their
+   recordists and sites. An upload date cannot show those.
+
+What two model sources stated when they were read on 2026-12-25:
+
+- BirdNET+ 3.0.1, from its Zenodo record. Data from five public archives were
+  collected up to these days: Macaulay Library 2026-03-17, iNaturalist
+  2026-01-12, Xeno-canto 2026-01-06, Animal Sound Archive Berlin
+  (Tierstimmenarchiv) 2025-04-23 and Observation.org 2024-12-28. The record
+  adds that the training data also included non-public collections, which it
+  does not name. The list is therefore not complete.
+- Perch 2.0, from its paper. The model was trained on four datasets:
+  Xeno-canto and iNaturalist, both downloaded in March 2025; the
+  Tierstimmenarchiv, collected in April 2025; and FSD50K, for which the paper
+  gives no date. Entered by the rule above, the cutoffs are 2025-03-31,
+  2025-03-31, 2025-04-30 and `null`. The paper names these four datasets and
+  no other.
+
+Read the documentation again for any other version, and for these two if they
+have been revised since that date. Every statement above and every rule of the
+helper has a row in `references/sources.md`.
+
+## Local check
+
+From this skill directory, run the standard-library Python 3.11+ helper:
+
+```sh
+python3 scripts/analyze.py examples/input.json
+```
+
+The result in `examples/output.json` has `outcome` equal to `finding`. In that
+invented example a model was trained on one archive up to 2024-06-30 and on a
+second archive without a stated date, and the list is declared complete. Of
+four evaluation recordings, one was uploaded to the first archive before the
+cutoff, one after it, one comes from the second archive and one from an
+archive that is not a training source. Each gets another class.
+
+The helper gives every item exactly one class, the first of these that
+applies:
+
+1. `not-in-declared-sources`: no training source names the archive of the
+   item, and `sources_complete` is `true`.
+2. `unknown`: no training source names the archive.
+3. `likely-seen`: `uploaded` is a date, and at least one training source of
+   the archive has a cutoff on or after it. An upload on the day of the cutoff
+   counts.
+4. `unknown`: `uploaded` is `null`, or at least one training source of the
+   archive has a `null` cutoff.
+5. `after-cutoff`: what remains. The item was uploaded later than the cutoff
+   of every training source of its archive.
+
+The output holds:
+
+- `model`: the `name` and `version` as given; `version` is `null` when it was
+  not given.
+- `counts`: the number of items in each of the four classes. All four keys are
+  always there.
+- `items`: one object for each entry of `evaluation`, in the same order, with
+  `archive`, `catalog_id` and `uploaded` as given and its `class`.
+
+The outcomes are:
+
+- `finding`: at least one item is `likely-seen`.
+- `undetermined`: no item is `likely-seen` and at least one is `unknown`.
+- `pass`: every item is `after-cutoff` or `not-in-declared-sources`.
+
+`reasons` has at most four entries, in this order: one for the `likely-seen`
+items, and one for each cause of an `unknown` item, which are an archive that
+is not in `training_sources`, a `null` upload date, and a `null` cutoff. Each
+gives the number of items and names their archives, each once, as the first of
+those items wrote it. An item with a `null` upload date and a `null` cutoff is
+counted under the upload date.
+
+## Interpretation and handoff
+
+`likely-seen` says that the recording was in the archive when the training
+data were collected. It does not prove that the model was trained on it. The
+builders of Perch 2.0 took only research-grade recordings from iNaturalist and
+removed all bat recordings. Treat a `likely-seen` recording as seen unless the
+documentation shows that it was left out.
+
+`after-cutoff` says that the upload date is later than every stated cutoff of
+the archive, and nothing more. It does not rule out a recording by the same
+recordist or at the same site that was uploaded earlier, or an older recording
+that was uploaded again. Check those with `data-leakage-audit`.
+
+`not-in-declared-sources` rests on your statement that the list of training
+sources is complete. It is as good as the documentation behind that statement.
+
+`unknown` is a fact about the documentation of the model or about the metadata
+of the recording, not about the recording. An evaluation on `unknown`
+recordings is neither clean nor contaminated.
+
+A `pass` does not show that the evaluation is fair. It shows that no supplied
+upload date is on or before a supplied cutoff.
+
+Return the model name and full version, the page each training source and
+cutoff was read from and the day it was read, the statement that
+`sources_complete` rests on, the counts, and the `likely-seen` and `unknown`
+items by archive and catalogue number.
+
+## Related skills
+
+- `model-input-contract-check`: when checking sample rate, window, channels,
+  embedding size and label scheme against the exact version of the model, or
+  looking up its licences.
+- `data-leakage-audit`: when looking for recordists, sites, recordings or
+  animals shared between two sets of recordings, which an upload date cannot
+  show.
+- `perch-embeddings`: when extracting Perch embeddings or ranking clips by
+  their similarity, after the evaluation recordings are cleared.
+
+## Gotchas
+
+- Four rows of `references/sources.md` are marked `no`. No source read states
+  the rule that an upload on or before a cutoff makes a recording
+  `likely-seen`, the rule that a month stands for its last day, what a `null`
+  date or an unlisted archive leads to, or how archive names are compared.
+  These are the helper's own.
+- A recording that was uploaded again carries the later date and looks unseen.
+  The same holds for a copy in a second archive. Enter the archive and the
+  date of the first publication when you can find them.
+- An archive can reach a model through another one. The builders of Perch 2.0
+  took their iNaturalist recordings from GBIF. A recording you downloaded from
+  GBIF may be an iNaturalist recording, so name the archive it was published
+  in.
+- One archive goes by two names. The BirdNET+ record writes "Animal Sound
+  Archive Berlin (Tierstimmenarchiv)" and the Perch paper "The
+  Tierstimmenarchiv (Animal Sound Archive)". The helper takes two names for
+  two archives, so use one spelling in both lists.
+- A recording by the same recordist or at the same site as a training
+  recording is `after-cutoff` when it was uploaded later. This check does not
+  see that tie. `data-leakage-audit` does, when you give it recordist and site
+  as grouping keys.
+- Some models publish no cutoff. The Zenodo record of BirdNET 2.4 names no
+  training archive and no date. The Perch paper gives no date for FSD50K, and
+  the BirdNET+ record gives none for its non-public collections. Enter `null`
+  and accept `unknown`. Do not put the release date of the model in its place
+  without saying so.
+- A list of sources that is not complete cannot clear an archive. With
+  BirdNET+ 3.0.1 a recording from an archive outside the five named ones is
+  `unknown`, because the non-public collections are not named.
+- Neither model source says whether the recordings of its evaluation sets
+  were kept out of the training data. The BirdNET+ record reports results on
+  the WABAD soundscapes and the Perch paper on BirdSet and BEANS, and both are
+  silent on overlap with the training archives.
+- The day of upload is not the day of recording. Xeno-canto gives both, as
+  `uploaded` and `date`, and in the example of its API page they are four days
+  apart. A recording made years before the cutoff and uploaded after it is
+  `after-cutoff`.
+- A month given as its last day counts every upload of that month as possibly
+  collected. That is the cautious reading, and it can mark a recording
+  `likely-seen` that was uploaded after the download.
+- The helper knows no model. It compares the dates you typed, so a cutoff
+  copied from the wrong version gives a confident wrong answer.

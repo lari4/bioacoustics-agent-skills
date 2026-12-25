@@ -314,6 +314,15 @@
       "status": "sources-pending",
       "template": "2",
       "path": "skills/model-input-contract-check/SKILL.md"
+    },
+    {
+      "name": "pretraining-contamination-audit",
+      "summary": "Classify evaluation recordings by whether a pretrained model may have seen them in training.",
+      "description": "Classify evaluation recordings by whether a pretrained model may have seen them in training. Use when checking whether test recordings from Xeno-canto, iNaturalist or another archive were uploaded before the training data cutoff of BirdNET, Perch or another model. Not for recordings shared between train and test splits (use data-leakage-audit) or for model inputs (use model-input-contract-check).",
+      "category": "data-readiness",
+      "status": "sources-pending",
+      "template": "2",
+      "path": "skills/pretraining-contamination-audit/SKILL.md"
     }
   ]
 }
