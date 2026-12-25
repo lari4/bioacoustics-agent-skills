@@ -29,6 +29,7 @@ from checks import (  # noqa: E402
     check_sources,
     check_template_rules,
     rendered_lines,
+    section_lines,
 )
 
 NAMES = {"demo", "other", "third"}
@@ -52,6 +53,17 @@ SOURCES = """# Sources
 ROW = "| level = 20 log10(p / p0) | Author 2001, eq. 2 | 2026-01-31 | yes |\n"
 PENDING = "| p0 | Author 2002 | 2026-01-31 | no: not in the open copy |\n"
 LIST_MARKERS = ("- ", "* ", "+ ", "1. ", "1) ", "  - ", "- 1. ", "-\t")
+# Each skill written before the data-readiness category, and the input check that
+# its description points to.
+INPUT_CHECKS = {
+    "turn-taking-analysis": "recorder-clock-alignment",
+    "birdnet-analysis": "score-threshold-calibration",
+    "perch-embeddings": "model-input-contract-check",
+    "data-leakage-audit": "pretraining-contamination-audit",
+    "bioacoustic-analysis": "acoustic-units-and-calibration",
+    "sequence-grammar-analysis": "inter-annotator-agreement",
+    "bird-vocalization-segmentation": "annotation-format-conversion",
+}
 
 
 class ProblemTests(unittest.TestCase):
@@ -857,6 +869,30 @@ class RepositoryTests(unittest.TestCase):
         for skill in self.skills:
             names.setdefault(skill["summary"], []).append(skill["name"])
         self.assertEqual([group for group in names.values() if len(group) > 1], [])
+
+    def named_skills(self, skill):
+        """Return the skills that the pointers and the Related skills name."""
+        names = set(re.findall(r" \(use ([^()]*)\)", skill["description"]))
+        lines, _ = rendered_lines(read_utf8(ROOT / skill["path"]))
+        for _, line in section_lines(lines, "Related skills"):
+            names.update(re.findall(r"^- `([^`]+)`: ", line))
+        return names
+
+    def test_every_input_check_is_named_by_another_skill(self):
+        named = set()
+        for skill in self.skills:
+            named |= self.named_skills(skill) - {skill["name"]}
+        checks = [s["name"] for s in self.skills if s["category"] == "data-readiness"]
+        self.assertTrue(checks)
+        self.assertEqual([name for name in checks if name not in named], [])
+
+    def test_existing_skills_point_to_input_checks(self):
+        skills = {skill["name"]: skill for skill in self.skills}
+        for name, check in INPUT_CHECKS.items():
+            with self.subTest(skill=name):
+                self.assertNotEqual(skills[name]["category"], "data-readiness")
+                self.assertIn(f" (use {check})", skills[name]["description"])
+                self.assertEqual(skills[check]["category"], "data-readiness")
 
 
 class ContractTests(ProblemTests):

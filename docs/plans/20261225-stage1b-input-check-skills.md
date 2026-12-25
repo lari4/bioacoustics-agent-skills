@@ -1309,13 +1309,13 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
 - Modify: `README.md` (the whale example; the tables are generated)
 - Regenerate: `skills/catalog.json`
 
-- [ ] write a test that every skill in the `data-readiness` category is named in
+- [x] write a test that every skill in the `data-readiness` category is named in
       the description or the Related skills section of at least one other
       skill; run it and see it fail for `acoustic-units-and-calibration`, which
       no skill names yet
-- [ ] write a test that each of the seven existing skills listed above names the
+- [x] write a test that each of the seven existing skills listed above names the
       new skill given here in its description; run it and see it fail
-- [ ] add a pointer to each description, keeping the pointers it already has and
+- [x] add a pointer to each description, keeping the pointers it already has and
       joining the new one with ` or `:
       `turn-taking-analysis` to `recorder-clock-alignment`;
       `birdnet-analysis` to `score-threshold-calibration`;
@@ -1324,7 +1324,7 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
       `bioacoustic-analysis` to `acoustic-units-and-calibration`;
       `sequence-grammar-analysis` to `inter-annotator-agreement`;
       `bird-vocalization-segmentation` to `annotation-format-conversion`
-- [ ] keep every description within 400 characters: shorten the trigger phrases or
+- [x] keep every description within 400 characters: shorten the trigger phrases or
       the existing case text to make room, and leave the summary (the text before
       ` Use when `) unchanged. After stage 1a the descriptions leave this many
       characters for the new case text, after ` or  (use <new skill>)` is added:
@@ -1332,11 +1332,11 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
       `sequence-grammar-analysis` 4, `bird-vocalization-segmentation` 10,
       `data-leakage-audit` 12, `bioacoustic-analysis` 36. At least the first five
       need shortening
-- [ ] change frontmatter only in those seven skills
-- [ ] in the README whale example, link "synchronizing" and "assigning callers"
+- [x] change frontmatter only in those seven skills
+- [x] in the README whale example, link "synchronizing" and "assigning callers"
       to the two skills that now do those steps
-- [ ] run `python3 tools/catalog.py`
-- [ ] run tests - must pass before task 13
+- [x] run `python3 tools/catalog.py`
+- [x] run tests - must pass before task 13
 
 ### Task 13: Verify acceptance criteria
 

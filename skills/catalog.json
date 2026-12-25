@@ -3,7 +3,7 @@
     {
       "name": "bioacoustic-analysis",
       "summary": "Audit recording quality before comparing animal calls or selecting field recordings.",
-      "description": "Audit recording quality before comparing animal calls or selecting field recordings. Use when checking field recordings for clipping, DC offset or low level, asking whether a recording is usable, or deciding which files to exclude. Not for measuring how far a call rises above background noise (use acoustic-noise-control).",
+      "description": "Audit recording quality before comparing animal calls or selecting field recordings. Use when checking field recordings for clipping, DC offset or low level, asking whether a recording is usable, or deciding which files to exclude. Not for measuring how far a call rises above background noise (use acoustic-noise-control) or for SPL and other calibrated levels (use acoustic-units-and-calibration).",
       "category": "bioacoustics",
       "status": "checked",
       "template": "1",
@@ -12,7 +12,7 @@
     {
       "name": "bird-vocalization-segmentation",
       "summary": "Segment bird calls, insect pulses or other animal signals from frame scores with hysteresis and minimum duration.",
-      "description": "Segment bird calls, insect pulses or other animal signals from frame scores with hysteresis and minimum duration. Use when turning frame-by-frame detector scores into call start and end times, setting onset and release thresholds, or dropping events that are too short. Not for filtering BirdNET detection windows by confidence (use birdnet-analysis).",
+      "description": "Segment bird calls, insect pulses or other animal signals from frame scores with hysteresis and minimum duration. Use when turning frame-by-frame detector scores into call start and end times, setting onset and release thresholds, or dropping short events. Not for filtering BirdNET detections by confidence (use birdnet-analysis) or for reading annotation tables (use annotation-format-conversion).",
       "category": "bioacoustics",
       "status": "cross-taxon-example",
       "template": "1",
@@ -39,7 +39,7 @@
     {
       "name": "birdnet-analysis",
       "summary": "Plan BirdNET inference and filter exported detection windows for manual review.",
-      "description": "Plan BirdNET inference and filter exported detection windows for manual review. Use when setting up a BirdNET run, filtering exported detections at a chosen confidence threshold or planning a manual check of detections. Not for finding clips similar to an example call (use perch-embeddings) or for call start and end times from frame scores (use bird-vocalization-segmentation).",
+      "description": "Plan BirdNET inference and filter exported detection windows for manual review. Use when setting up a BirdNET run, filtering exported detections at a chosen confidence threshold or planning manual checks. Not for clips similar to an example call (use perch-embeddings) or for call start and end times (use bird-vocalization-segmentation) or for choosing a threshold (use score-threshold-calibration).",
       "category": "bioacoustics",
       "status": "checked",
       "template": "1",
@@ -48,7 +48,7 @@
     {
       "name": "perch-embeddings",
       "summary": "Plan Perch embedding extraction and retrieve similar examples from exported vectors.",
-      "description": "Plan Perch embedding extraction and retrieve similar examples from exported vectors. Use when looking for clips that sound like an example call, ranking clips by embedding similarity, or planning how to extract Perch embeddings. Not for grouping unlabeled calls into candidate types (use unsupervised-unit-discovery) or for reviewing BirdNET species detections (use birdnet-analysis).",
+      "description": "Plan Perch embedding extraction and retrieve similar examples from exported vectors. Use when finding clips that sound like an example call, ranking clips by embedding similarity, or planning the extraction. Not for grouping unlabeled calls into types (use unsupervised-unit-discovery) or for BirdNET detections (use birdnet-analysis) or for checking model inputs (use model-input-contract-check).",
       "category": "bioacoustics",
       "status": "checked",
       "template": "1",
@@ -102,7 +102,7 @@
     {
       "name": "sequence-grammar-analysis",
       "summary": "Measure first-order transition probabilities within annotated vocal bouts.",
-      "description": "Measure first-order transition probabilities within annotated vocal bouts. Use when asking which call, note or syllable tends to follow which, or building a transition matrix from labeled songs or call sequences. Not for making shuffled sequences to compare against (use null-model-design) or for the timing of calls between animals (use turn-taking-analysis).",
+      "description": "Measure first-order transition probabilities within annotated vocal bouts. Use when asking which call, note or syllable tends to follow which, or building a transition matrix from labeled sequences. Not for shuffled sequences to compare against (use null-model-design) or for call timing between animals (use turn-taking-analysis) or for agreement between annotators (use inter-annotator-agreement).",
       "category": "animal-communication",
       "status": "checked",
       "template": "1",
@@ -111,7 +111,7 @@
     {
       "name": "turn-taking-analysis",
       "summary": "Quantify between-caller gaps and overlaps for adjacent vocalizations.",
-      "description": "Quantify between-caller gaps and overlaps for adjacent vocalizations. Use when measuring the silence between one animal's call and the next caller, or counting overlaps between consecutive calls of different animals. Not for whether responses are more frequent after a signal (use animal-communication-analysis) or for the order of call types (use sequence-grammar-analysis).",
+      "description": "Quantify between-caller gaps and overlaps for adjacent vocalizations. Use when measuring the silence between one animal's call and the next caller, or counting overlaps between callers. Not for response rates after a signal (use animal-communication-analysis) or for the order of call types (use sequence-grammar-analysis) or for recorder clock offset and drift (use recorder-clock-alignment).",
       "category": "animal-communication",
       "status": "cross-taxon-example",
       "template": "1",
@@ -192,7 +192,7 @@
     {
       "name": "data-leakage-audit",
       "summary": "Find recording, caller, session or content identifiers shared across evaluation splits.",
-      "description": "Find recording, caller, session or content identifiers shared across evaluation splits. Use when checking whether the same animal, recording or session is in both training and test data, or rechecking a split after regrouping it by animal or recording. Not for asking how well caller ID alone predicts the label (use individual-identity-control).",
+      "description": "Find recording, caller, session or content identifiers shared across evaluation splits. Use when checking whether the same animal, recording or session is in both training and test data, or rechecking a split after regrouping it. Not for how well caller ID alone predicts the label (use individual-identity-control) or for data a pretrained model may have seen (use pretraining-contamination-audit).",
       "category": "research-quality",
       "status": "checked",
       "template": "1",

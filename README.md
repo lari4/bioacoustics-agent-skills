@@ -11,8 +11,10 @@ chorus need different observation models even when the code accepts the same dat
 
 ## Try a whale example
 
-A pair of hydrophones picks up the same clicks. After synchronizing, deduplicating
-and assigning callers, how long are the gaps between consecutive animals?
+A pair of hydrophones picks up the same clicks. After
+[synchronizing](skills/recorder-clock-alignment/SKILL.md), deduplicating and
+[assigning callers](skills/tdoa-localization/SKILL.md), how long are the gaps
+between consecutive animals?
 You need Python 3.11+ and no other packages.
 
 ```sh
