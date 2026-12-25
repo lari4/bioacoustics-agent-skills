@@ -13,6 +13,7 @@ chorus need different observation models even when the code accepts the same dat
 
 A pair of hydrophones picks up the same clicks. After synchronizing, deduplicating
 and assigning callers, how long are the gaps between consecutive animals?
+You need Python 3.11+ and no other packages.
 
 ```sh
 git clone https://github.com/lari4/bioacoustics-agent-skills.git
@@ -52,7 +53,7 @@ or translation system is included.
 
 ## Bioacoustics · 8
 
-| Skill | When to use it |
+| Skill | What it does |
 | --- | --- |
 | [bioacoustic-analysis](skills/bioacoustic-analysis/SKILL.md) | Audit recording quality before comparing animal calls or selecting field recordings. |
 | [bird-vocalization-segmentation](skills/bird-vocalization-segmentation/SKILL.md) | Segment bird calls, insect pulses or other animal signals from frame scores with hysteresis and minimum duration. |
@@ -65,7 +66,7 @@ or translation system is included.
 
 ## Animal communication · 10
 
-| Skill | When to use it |
+| Skill | What it does |
 | --- | --- |
 | [animal-communication-analysis](skills/animal-communication-analysis/SKILL.md) | Compare responses after a focal signal against matched control opportunities. |
 | [vocal-repertoire-discovery](skills/vocal-repertoire-discovery/SKILL.md) | Estimate observed repertoire size and expected richness at equal sampling depth. |
@@ -80,7 +81,7 @@ or translation system is included.
 
 ## Research quality · 9
 
-| Skill | When to use it |
+| Skill | What it does |
 | --- | --- |
 | [hypothesis-falsification](skills/hypothesis-falsification/SKILL.md) | Evaluate a preregistered directional prediction against an interval for the target effect. |
 | [null-model-design](skills/null-model-design/SKILL.md) | Generate a seeded null sequence preserving label counts and length within each bout. |
@@ -107,6 +108,9 @@ The suite checks that:
 - every description says when to use the skill and names an existing alternative;
 - helper scripts import only an approved list of offline standard-library modules;
 - the Python version stated here and in the skills is the lowest one tested in CI.
+
+The tables above and the skill count are generated from the skill files by
+`python3 tools/catalog.py`. Do not edit them by hand.
 
 These checks establish software behavior. Scientific validation requires
 independent labeled data from the target species and recording conditions.
