@@ -1,0 +1,984 @@
+# Stage 1b: Ten Input-Check Skills
+
+## Overview
+
+Add ten skills that check the inputs the existing 27 skills take on trust.
+
+The README whale example begins "After synchronizing, deduplicating and
+assigning callers", yet no existing skill synchronizes recorders, assigns a
+source, checks annotations, calibrates levels or tests a detector. Every
+sequence, timing and information-theory result downstream inherits those
+unchecked steps. This plan closes that gap for the first users of the library:
+sperm whale and bird communication studies.
+
+| Skill | What it checks before analysis |
+| --- | --- |
+| `recorder-clock-alignment` | offset and drift between recorder clocks |
+| `tdoa-localization` | source position from arrival-time differences, and whether those differences are physically possible |
+| `acoustic-units-and-calibration` | conversion of samples to calibrated levels with the right reference |
+| `annotation-format-conversion` | conversion of Raven, Audacity and BirdNET tables to one event format without losing the time base |
+| `inter-annotator-agreement` | reliability of labels before they become ground truth |
+| `detector-performance-evaluation` | event-level precision and recall of a detector against reference annotations |
+| `score-threshold-calibration` | conversion of classifier scores to a probability and a per-species threshold |
+| `model-input-contract-check` | sample rate, window, channels, embedding size and licence against the chosen model version |
+| `pretraining-contamination-audit` | evaluation recordings a pretrained model may already have seen |
+| `creative-commons-license-propagation` | what a derived dataset may do given per-recording licences |
+
+Delivered as one pull request from branch `stage1b-input-check-skills`, started
+from `main` after stage 1a (`docs/plans/completed/20261225-stage1a-repo-foundation.md`
+once merged) is in. This plan uses the version 2 template, the linters, the
+catalog generator and the helper contract that stage 1a adds.
+
+## Context (from discovery)
+
+- **Files involved**: ten new directories under `skills/`, `tests/cases.json`,
+  new `tests/test_input_checks.py`, `tools/catalog.py` (one new category),
+  `docs/skill-contract.md`, generated `skills/catalog.json` and `README.md`,
+  frontmatter pointers in seven existing skills.
+- **Depends on stage 1a**: `docs/skill-contract.md`, `tools/checks.py`
+  (`check_offline`, `check_template_v2`, `check_sources`, `check_outcome`),
+  `tools/catalog.py`, Python 3.11 as the minimum.
+- **Helper pattern**: `scripts/analyze.py` exposes `analyze(d)`, reads one
+  prepared JSON file from the command line, prints JSON and uses only
+  allowlisted standard-library modules. Existing helpers are 46 to 83 lines, of
+  which about 45 are shared boilerplate.
+- **What the existing example test demands of every skill**: the helper exits 0
+  on `examples/input.json`; its whole output equals `examples/output.json`
+  (integers exactly, floats to nine places); calling `analyze` with an empty
+  dict raises; `LICENSE` equals the repository licence.
+- **Origin of the list**: the first group of the first wave in the research
+  report on new skills, with corrections from the source re-check (both local,
+  untracked, not part of this repository). Facts from the re-check that change
+  a skill are restated in that skill's block.
+
+## Development Approach
+
+- **Testing approach**: TDD. For every skill: sources first, then example and
+  tests with independently derived expectations, then the helper.
+- **Formulas only with a source.** Before writing a formula or a threshold,
+  open its primary source and record it in `references/sources.md`. Do not
+  write any formula from memory. If a source cannot be opened or does not state
+  what the helper needs, the row is marked `no`, the skill ships with
+  `status: sources-pending`, and the gap is named under Gotchas. **Every
+  formula, minimum and licence rule written in this plan is a working statement
+  to verify, not a verified fact.** Where the source says otherwise, the source
+  wins and this plan is updated.
+- **Independent expectations.** Expected numbers in `examples/output.json` and
+  in tests come from one of three routes, named in a comment next to the number:
+  1. derivation by hand;
+  2. a published worked example;
+  3. an independent exact calculation inside the test (for instance with
+     `fractions`), or a property that the result must satisfy.
+  Never obtain an expected number by running the helper.
+- **Keep the output small.** The example test compares every key, so every
+  field in `examples/output.json` needs its own independent expectation. Do not
+  add an output field that cannot be checked by one of the three routes.
+- **Helper size.** Aim for 150 lines or fewer. If a helper grows past that, cut
+  scope and record the cut under Post-Completion rather than grow the helper.
+- **No forward references.** A skill's Related skills section and description
+  may name only skills that already exist when its task is completed. The task
+  that adds the later skill also adds the pointer back from the earlier one.
+- Complete each task fully before moving to the next.
+- **CRITICAL: every task MUST include new/updated tests**, covering success and
+  error scenarios.
+- **CRITICAL: all tests must pass before starting the next task.**
+- **CRITICAL: update this plan file when scope changes during implementation.**
+- Run `python3 -m unittest discover -s tests -v` after each change, and
+  `python3 tools/catalog.py` after adding or changing any `SKILL.md`.
+- Skills stay self-contained: no imports from `tools/` or from another skill.
+  Small validation helpers are duplicated on purpose.
+- Use invented fixtures only. No recordings, weights, private locations or
+  third-party data. Take ideas from the cited collections, never their text.
+- Write everything in English.
+
+## Testing Strategy
+
+- **Per skill, six kinds of test** in `tests/test_input_checks.py`:
+  1. the worked example reproduces independently derived numbers;
+  2. a case that yields `pass`;
+  3. a case that yields `finding`;
+  4. a case that yields `undetermined`, including a skipped check and, where the
+     helper takes one, a missing limit;
+  5. precedence, where one input can trigger both a finding and an undetermined
+     check: the outcome is `finding` and `reasons` lists both;
+  6. malformed input raises `ValueError` or `KeyError` and nothing else.
+- **Generic tests from stage 1a apply automatically** once the skill is in
+  `tests/cases.json`: example output equals `examples/output.json`, licence
+  file matches, template 2 lint, sources lint, outcome lint, offline import
+  lint, catalog freshness.
+- **No e2e tests**: the project has no UI.
+
+## Progress Tracking
+
+- Mark completed items with `[x]` immediately when done.
+- Add newly discovered tasks with the ➕ prefix.
+- Document issues and blockers with the ⚠️ prefix.
+- Update the plan if implementation deviates from the original scope.
+
+## Solution Overview
+
+Each skill follows the version 2 template and helper contract in
+`docs/skill-contract.md` (directory layout, six body sections, sources table,
+three outcomes with precedence, missing key against `null`, exact-comparison
+rules).
+
+Design decisions:
+
+- **One new category**, `data-readiness`, titled "Data readiness" in the README.
+  All ten skills go there. They share one property: they run before analysis
+  and can stop it.
+- **Every skill block below states its `pass` condition.** A skill never
+  reaches `pass` because a check was skipped.
+- **One shared event format** for the three skills that exchange events
+  (conversion, agreement, detector evaluation), defined once in
+  `docs/skill-contract.md`.
+- **Each helper is scoped to a first version.** Items the research report
+  listed but this plan leaves out are named under Post-Completion with the
+  reason.
+- **Order**: the simplest numerical skill goes first and serves as the pilot for
+  the template; anything awkward found there is fixed in
+  `docs/skill-contract.md` before the other nine are written. After that the
+  order follows dependencies, so each skill can name its neighbours.
+
+## Technical Details
+
+### Shared output shape
+
+```json
+{
+  "outcome": "finding",
+  "reasons": ["worst residual 0.012000 s exceeds max_residual_s 0.005000"],
+  "...": "skill-specific numbers with units in the key names"
+}
+```
+
+Keys carry units as suffixes (`_s`, `_hz`, `_db`, `_ppm`, `_m`), as the existing
+helpers do.
+
+### Shared event format
+
+An event is an object with these keys; a value that the source does not supply
+is `null`:
+
+`recording`, `start_s`, `end_s`, `low_hz`, `high_hz`, `label`, `channel`,
+`score`, `source_row`.
+
+`start_s` and `end_s` are relative to the start of `recording`.
+
+### First-version scope of each helper
+
+**`recorder-clock-alignment`**
+- Input: `pairs`, a list of `[t_reference_s, t_other_s]` for the same sync
+  events as timed by each clock. The times must come from an electronic or GPS
+  sync, or be corrected for acoustic travel time before use. Optional
+  `max_residual_s`.
+- Computes: least-squares line `t_other = a + rate * t_reference`;
+  `offset_at_first_event_s` (fitted `t_other` minus `t_reference` at the first
+  reference time, so absolute timestamps give a meaningful number);
+  `drift_ppm` as `(rate - 1) * 1e6`, rounded to six decimals; `span_s` covered
+  by the sync events; RMS residual with the divisor stated in the source that
+  is cited; worst absolute residual.
+- `finding`: worst residual exceeds `max_residual_s`.
+- `undetermined`: fewer than three pairs (two points leave no residual); zero
+  time span; `max_residual_s` not declared.
+- `pass`: three or more pairs, a positive span, and the worst residual within
+  `max_residual_s`.
+
+**`tdoa-localization`**
+- Input: `sensors` (name to coordinates in metres, all 2-D or all 3-D),
+  `arrivals_s` (name to arrival time of the same call), `sound_speed_m_s`,
+  `sound_speed_uncertainty_m_s`, `timing_uncertainty_s`, optional
+  `max_residual_s` and `max_position_shift_m`.
+- Working statement to verify: with unknown emission time, the linear solution
+  needs at least four sensors in 2-D and five in 3-D.
+- Computes:
+  - pair feasibility with slack: an arrival-time difference is impossible when
+    it exceeds separation divided by (sound speed minus its uncertainty), plus
+    the combined timing uncertainty of the two arrivals;
+  - a linear least-squares position;
+  - arrival-time residuals in seconds: observed difference to the reference
+    sensor minus the difference implied by the solved position;
+  - the largest position shift when sound speed, then each arrival time, is
+    moved up and down by its stated uncertainty, one input at a time.
+- `finding`: an impossible pair, named in the reasons, in which case no
+  position is returned; worst residual above `max_residual_s`; largest shift
+  above `max_position_shift_m`.
+- `undetermined`: too few sensors for the requested dimension; an
+  ill-conditioned system, detected by a scaled pivot below a stated tolerance
+  (this covers collinear and coplanar layouts and a source on a symmetry axis
+  of the array); a limit not declared.
+- `pass`: all pairs feasible, a well-conditioned solution, residual and shift
+  within the declared limits.
+
+**`acoustic-units-and-calibration`**
+- Required keys (absent means malformed): `medium` (`air` or `water`),
+  `rms_fraction_fs`, `peak_fraction_fs`.
+- Calibration keys (may be `null`): `adc_full_scale_v` with
+  `full_scale_convention` (`zero-to-peak` or `peak-to-peak`), `gain_db`,
+  `sensitivity` as `{value, unit}` with the unit from a closed list
+  (`dB re 1 V/µPa`, `dB re 1 V/Pa`, `mV/Pa`), `averaging_window_s`, `band_hz`,
+  `clipped_samples` (a count supplied by the caller), `uncertainties_db` (a
+  list of component uncertainties), `max_uncertainty_db`.
+- Computes: RMS sound pressure level, zero-to-peak level and sound exposure
+  level over the window, each with its reference written out for the medium;
+  combined uncertainty as root sum of squares. The reference strings, including
+  the exposure reference in air, are taken from the verified source.
+- `finding`: a sensitivity whose sign is implausible for its stated unit;
+  `clipped_samples` above zero; combined uncertainty above `max_uncertainty_db`.
+- `undetermined`: any calibration constant, the window or the band is `null`,
+  in which case no level is returned and the missing items are listed;
+  `clipped_samples` is `null` (the clipping check was skipped); uncertainties
+  or `max_uncertainty_db` not declared. The helper never falls back to an
+  uncalibrated "dB" number.
+- `pass`: all constants present, no clipped samples, a plausible sign, and the
+  combined uncertainty within the declared limit.
+- Malformed: unknown medium or unit, RMS above peak, non-positive voltage, a
+  negative value in `mV/Pa`, a band with low at or above high.
+
+**`annotation-format-conversion`**
+- Input: `format` (`raven`, `audacity` or `birdnet`), `table` (the file content
+  as a string), `source_files` (how many recordings the table covers, declared
+  by the caller), `recording` (`name`, `duration_s`, `sample_rate_hz`; any may
+  be `null`).
+- Computes: events in the shared event format; a list of source columns that
+  were not carried over; the number of Raven rows collapsed.
+- Reading rules: Raven and BirdNET columns are read by header name, never by
+  position. Audacity label files have no header and are read by position,
+  including the optional frequency line, as its manual defines.
+- Raven rows that share `Selection` and `Channel` across `View` are collapsed
+  to the first row and counted. This is normal export behaviour and is not a
+  finding.
+- `finding`: collapsed Raven rows that disagree in time or frequency;
+  `start >= end`; an event beyond `duration_s`; a frequency above half the
+  sample rate.
+- `undetermined`: a required column is missing; `source_files` is above one and
+  the Raven table lacks `Begin File` and `File Offset (s)` (those columns are
+  optional in Raven and must not be assumed); `duration_s` or `sample_rate_hz`
+  is `null`, so the range checks were skipped.
+- `pass`: every applicable check ran and none failed.
+- Malformed: unknown format, empty table, a time or frequency that is not a
+  number (the error names the row).
+
+**`inter-annotator-agreement`**
+- Input: `labels` as a map of rater to a list aligned by item, `null` for a
+  missing rating; optional `minimum_alpha`.
+- Computes: Krippendorff's alpha for nominal data, which decides the outcome;
+  Cohen's kappa when exactly two raters rated every item, otherwise `null` with
+  the reason; observed agreement; the most frequent disagreeing label pairs;
+  the number of items used and the number dropped for having fewer than two
+  ratings.
+- `finding`: alpha below `minimum_alpha`.
+- `undetermined`: after dropping items with fewer than two ratings, no item
+  remains or only one label value is observed (chance-corrected agreement is
+  undefined); `minimum_alpha` not declared.
+- `pass`: alpha at or above `minimum_alpha`.
+
+**`detector-performance-evaluation`**
+- Input: `reference` and `detections` in the shared event format (`score` is
+  required for detections); `match` as either `{"method": "iou", "threshold":
+  ...}` or `{"method": "onset_offset", "onset_tolerance_s": ...,
+  "offset_tolerance_s": ...}`; `score_threshold`; `confidence_level`; optional
+  `minimum_precision` and `minimum_recall`.
+- Matching, done once: within each recording and label, detections are taken in
+  descending score order, ties in input order; each takes the unmatched
+  reference event with the largest overlap that satisfies the match rule.
+  Verify this against the cited source, and record any difference.
+- Computes, per label and pooled: true positives, false positives and false
+  negatives at `score_threshold`; precision, recall and F1; a Wilson interval
+  for precision and for recall at `confidence_level`; average precision as the
+  step sum over the score ranking, with all reference events of the label as
+  the denominator. Per recording: the three counts only.
+- Each metric is decided separately. With reference events and no detection at
+  or above the threshold, recall is zero and precision is `null`. With
+  detections and no reference events, precision is zero and recall is `null`.
+- `finding`: a defined metric below its declared minimum, naming the label.
+- `undetermined`: a declared minimum whose metric is `null`; a minimum not
+  declared.
+- `pass`: both minimums declared, and precision and recall defined and at or
+  above them for every label.
+
+**`score-threshold-calibration`**
+- Input: `model` (`name`, `version`, `settings`), `species`, `validated` as a
+  list of `[score, 0 or 1]`, `scale` (`logit` or `confidence`, naming the scale
+  of the supplied scores), `target_probability`.
+- The fit uses the scores exactly as supplied. The helper does not convert
+  between scales.
+- Computes: one-predictor logistic regression of the verified outcome on the
+  score, by Newton iterations with a cap and step halving; intercept, slope and
+  the slope's standard error; counts per class; the validated score range; the
+  score at which the fitted probability equals `target_probability`.
+- `finding`: a slope at or below zero, or reversed separation (every correct
+  detection scores at or below every incorrect one): the score does not predict
+  correctness; a target above the fitted probability at the highest validated
+  score: "not reached within the validated range", with no threshold returned.
+  The helper never clamps and never extrapolates.
+- `undetermined`: only one outcome class; all scores identical; separation in
+  the expected direction (every incorrect detection scores at or below every
+  correct one), where no finite fit exists.
+- `pass`: a finite fit with a positive slope and a threshold inside the
+  validated range. When the target is already met at the lowest validated
+  score, the threshold is that score and the output says so.
+- The slope's standard error is reported and not gated on.
+- Facts from the source re-check to carry into the skill text:
+  - Wood & Kahl 2024 gives no recommended validation sample size, so the skill
+    states that no published minimum exists and the helper refuses nothing on
+    sample size alone;
+  - the sensitivity implementation changed in BirdNET-Analyzer 2.0.0, so the
+    published back-transform does not carry over to current releases; the skill
+    records the model version and settings the calibration belongs to and
+    leaves conversion between scales to the user.
+
+**`model-input-contract-check`**
+- Input: `model` (`name`, full `version`); `declared` with
+  `model_input_sample_rate_hz` (the rate of the array handed to the model),
+  `window_s`, `channels`, `embedding_size`, `label_scheme`, each possibly
+  `null`; optional `recording_sample_rate_hz`; optional `checkpoint_versions`;
+  optional `registry`, which replaces the shipped registry and is what the
+  tests use.
+- Data: `references/model-registry.json`, shipped with the skill. One entry per
+  audio model and full version. Each field carries its source URL and the date
+  checked. Three licence fields (code, weights, training data). A field value
+  may be `not stated`; a licence field may also be `primary sources conflict`.
+  A model whose weights licence is not stated is kept in the registry with that
+  value.
+- Computes: the list of mismatches between `declared` and the registry entry;
+  the three licence fields, echoed; a flag when more than one checkpoint
+  version is listed; a note when the recording rate differs from the model
+  input rate.
+- `finding`: any mismatch; more than one checkpoint version.
+- `undetermined`: the model or the exact version is not in the registry, or
+  only a family name is given; a declared field is `null`; the registry field
+  is `not stated`. Each skipped comparison is listed.
+- `pass`: every contract field was compared and none mismatched, with one
+  checkpoint version.
+- Registry rule: an entry is added only after its fields are read from the
+  primary model page during implementation. A model whose page cannot be read
+  is left out, not filled in from the research notes.
+- The helper validates only the entry it looks up. A test validates the whole
+  shipped registry.
+
+**`pretraining-contamination-audit`**
+- Input: `evaluation` (list of `archive`, `catalog_id`, `uploaded` as
+  `YYYY-MM-DD` or `null`), `training_sources` (a non-empty list of `archive`
+  and `cutoff` as `YYYY-MM-DD` or `null`), `sources_complete` (true only when
+  the model's documentation lists every training archive), `model`.
+- Archive names are compared after lower-casing and removing spaces and
+  punctuation.
+- Computes: per item, one of
+  - `likely-seen`: the archive is a training source and the upload date is on
+    or before the cutoff;
+  - `after-cutoff`: the archive is a training source and the upload date is
+    after the cutoff;
+  - `unknown`: the archive is a training source but a date or the cutoff is
+    `null`, or the archive is not among the declared sources and
+    `sources_complete` is not true;
+  - `not-in-declared-sources`: the archive is not among the declared sources
+    and `sources_complete` is true;
+  and the count per class.
+- `finding`: any `likely-seen` item.
+- `undetermined`: no `likely-seen` item and at least one `unknown`.
+- `pass`: every item is `after-cutoff` or `not-in-declared-sources`.
+- Dates are accepted only as `YYYY-MM-DD`, checked with a pattern. A cutoff
+  known only to the month is entered by the caller as the last day of that
+  month.
+- The skill text states the limit plainly: an upload after the cutoff does not
+  rule out the same recordist, site or a re-upload. It hands those to
+  `data-leakage-audit`.
+
+**`creative-commons-license-propagation`**
+- Input: `records` (list of `id`, `license`, `recordist`; `license` and
+  `recordist` may be `null`), `intended_use` (`commercial`, `modify`,
+  `redistribute`, and `outbound_license`, which may be `null`).
+- Computes: licence counts by identifier and version; the combined conditions
+  (attribution, non-commercial, no-derivatives, share-alike); the list of
+  conflicts with the intended use.
+- Compatibility is an explicit table in the helper, one row per verified pair
+  of input licence and outbound licence. Anything not in the table is
+  `undetermined`.
+- Working statements to verify on creativecommons.org before they enter the
+  table:
+  - no-derivatives conflicts when a modified version is redistributed, and the
+    rule depends on the licence version;
+  - share-alike binds only when a modified version is redistributed;
+  - a non-commercial input conflicts with commercial use and with an outbound
+    licence that permits it;
+  - two different share-alike licences in one modified, redistributed set
+    conflict whatever the outbound licence is.
+- `finding`: any conflict from the table; attribution required and `recordist`
+  is `null`.
+- `undetermined`: a `null` licence; an unrecognized licence string or one
+  without a version; a combination not in the table; share-alike input with
+  modified redistribution and `outbound_license` `null`.
+- `pass`: every record is recognized and every condition is compatible with the
+  intended use.
+- Absence of a licence is never treated as permission.
+- The skill text states that the helper reports conditions and conflicts and is
+  not legal advice, and that whether clipping or resampling counts as an
+  adaptation is a legal question it flags but does not decide.
+
+## What Goes Where
+
+- **Implementation Steps**: the ten skills, their tests, the catalog update and
+  cross-links, all in this repository.
+- **Post-Completion**: review, scientific reading of the skills by someone with
+  field data, and items left for later stages.
+
+## Implementation Steps
+
+### Task 1: Add the data-readiness category, the event format and the test module
+
+**Files:**
+- Modify: `tools/catalog.py`
+- Modify: `tests/test_catalog.py`
+- Create: `tests/test_input_checks.py`
+- Modify: `docs/skill-contract.md`
+
+- [ ] write a test that `data-readiness` is an accepted category, that it
+      renders after the three existing sections under the title "Data
+      readiness" once a skill uses it, and that the committed README is
+      unchanged while no skill uses it
+- [ ] add the category to `CATEGORIES` in `tools/catalog.py`
+- [ ] create `tests/test_input_checks.py` with the loader used by the existing
+      suite (`runpy.run_path` on `scripts/analyze.py`) and an outcome assertion
+      that calls `check_outcome` from `tools/checks.py`
+- [ ] add the category and the shared event format to `docs/skill-contract.md`
+- [ ] run tests - must pass before task 2
+
+### Task 2: Add `recorder-clock-alignment` (template pilot)
+
+**Files:**
+- Create: `skills/recorder-clock-alignment/SKILL.md`
+- Create: `skills/recorder-clock-alignment/LICENSE`
+- Create: `skills/recorder-clock-alignment/scripts/analyze.py`
+- Create: `skills/recorder-clock-alignment/examples/input.json`
+- Create: `skills/recorder-clock-alignment/examples/output.json`
+- Create: `skills/recorder-clock-alignment/references/sources.md`
+- Modify: `tests/cases.json`
+- Modify: `tests/test_input_checks.py`
+
+- [ ] verify the least-squares line, its residuals and the residual RMS divisor
+      against a primary statistics reference, and how recorder documentation
+      states clock drift; record both in `references/sources.md`. Context
+      sources: https://biodcase.github.io/challenge2026/task1 and
+      https://opensoundscape.org/en/latest/
+- [ ] build the example from a chosen offset and drift with absolute timestamps,
+      so the expected values are exact by construction; write
+      `examples/input.json` and `examples/output.json` with the derivation in
+      the test comment
+- [ ] write tests: recovery of offset at the first event and of drift; `pass`
+      within the limit; `finding` for a case whose residuals are derived by
+      hand in the comment (a displaced pair does not have a residual equal to
+      its displacement)
+- [ ] write tests: `undetermined` for two pairs, for zero time span and for an
+      undeclared `max_residual_s`; precedence does not apply to this skill
+- [ ] write tests for malformed input: non-numeric times, a pair of the wrong
+      length, an empty list
+- [ ] implement `scripts/analyze.py`
+- [ ] write `SKILL.md` to template 2; Related skills: `turn-taking-analysis`;
+      Gotchas: acoustic sync events include travel time (about two thirds of a
+      second per kilometre in water, to verify) and must be corrected first;
+      three pairs barely reveal a mis-paired event; drift varies with
+      temperature; the clock may reset after a power cycle; do not extrapolate
+      beyond the span of the sync events
+- [ ] add the `tests/cases.json` entry with `outcome` as the compared key, run
+      `python3 tools/catalog.py`
+- [ ] record anything awkward about the template in `docs/skill-contract.md`
+      before starting the next skill
+- [ ] run tests - must pass before task 3
+
+### Task 3: Add `tdoa-localization`
+
+**Files:**
+- Create: `skills/tdoa-localization/SKILL.md`
+- Create: `skills/tdoa-localization/LICENSE`
+- Create: `skills/tdoa-localization/scripts/analyze.py`
+- Create: `skills/tdoa-localization/examples/input.json`
+- Create: `skills/tdoa-localization/examples/output.json`
+- Create: `skills/tdoa-localization/references/sources.md`
+- Modify: `skills/recorder-clock-alignment/SKILL.md`
+- Modify: `tests/cases.json`
+- Modify: `tests/test_input_checks.py`
+
+- [ ] verify the linear solution, the minimum number of sensors per dimension
+      and the treatment of timing and sound-speed error from Wahlberg et al.
+      2001 (https://doi.org/10.1121/1.1329619) and Spiesberger & Fristrup 1990
+      (https://doi.org/10.1086/285035)
+- [ ] build the example from a known source and an asymmetric sensor layout with
+      integer distances, so arrival times and position are exact. Candidate to
+      re-check: sensors at (3, 4), (-5, 12), (8, -15), (-24, -7) with the
+      source at the origin, distances 5, 13, 17, 25
+- [ ] write tests: recovery of the position in 2-D and in 3-D; residuals near
+      zero for consistent input; `pass` within both limits
+- [ ] write tests for the position shift by property and by independent
+      recomputation in the test, not by hand: zero uncertainty gives zero
+      shift, and the reported shift equals the largest of the recomputed ones
+- [ ] write tests: `finding` when one arrival is moved so a pair becomes
+      impossible, naming the pair and returning no position; a source in line
+      with a pair is not flagged; `finding` above each limit
+- [ ] write tests: `undetermined` for too few sensors, for collinear sensors,
+      for a four-sensor rectangle with the source on a symmetry axis, and for
+      an undeclared limit; precedence for two sensors with an impossible pair
+- [ ] write tests for malformed input: mixed 2-D and 3-D coordinates, an arrival
+      for an unknown sensor, non-positive sound speed
+- [ ] implement `scripts/analyze.py` with a small pure-Python linear solver
+- [ ] write `SKILL.md`; Related skills: `recorder-clock-alignment`,
+      `turn-taking-analysis`, `individual-identity-control`; Gotchas: sound
+      speed varies with temperature in air and with depth in water; a 2-D
+      solution is biased when source and sensors differ in depth or height;
+      poor geometry outside the array; the same call must be identified on
+      every sensor
+- [ ] add `tdoa-localization` to the Related skills of
+      `recorder-clock-alignment`
+- [ ] add the `tests/cases.json` entry, run `python3 tools/catalog.py`
+- [ ] run tests - must pass before task 4
+
+### Task 4: Add `acoustic-units-and-calibration`
+
+**Files:**
+- Create: `skills/acoustic-units-and-calibration/SKILL.md`
+- Create: `skills/acoustic-units-and-calibration/LICENSE`
+- Create: `skills/acoustic-units-and-calibration/scripts/analyze.py`
+- Create: `skills/acoustic-units-and-calibration/examples/input.json`
+- Create: `skills/acoustic-units-and-calibration/examples/output.json`
+- Create: `skills/acoustic-units-and-calibration/references/sources.md`
+- Modify: `tests/cases.json`
+- Modify: `tests/test_input_checks.py`
+
+- [ ] verify from primary sources: the level equation from sensitivity, gain and
+      ADC range, including how the full-scale voltage convention enters; the
+      reference quantities for air and water for each of the three levels; the
+      plausible sign of each sensitivity unit; the combination of
+      uncertainties. Start from https://scikit-maad.github.io/spl.html and
+      https://rtbecard.gitlab.io/papamv2/basic-use.html and trace each to the
+      standard or paper it cites
+- [ ] record which ISO 18405 definitions could be read in open form and which
+      could not; mark unconfirmed rows `no`
+- [ ] write the example and tests with round-number constants so each level is
+      derivable by hand, one case in water and one in air, and one for each
+      full-scale convention
+- [ ] write tests: `pass`; `finding` for an implausible sign, for clipped
+      samples and for uncertainty above the limit
+- [ ] write tests: `undetermined` for each `null` constant, window and band,
+      asserting that no level is returned; for `null` `clipped_samples`; for an
+      undeclared limit; precedence for clipped samples with a `null` constant
+- [ ] write tests for malformed input: each case listed in the scope block, and
+      an empty dict
+- [ ] implement `scripts/analyze.py`
+- [ ] write `SKILL.md`; Related skills: `bioacoustic-analysis`,
+      `acoustic-noise-control`; Gotchas: mixing air and water references; a
+      level without its window and band; frequency-dependent sensitivity;
+      recorders that publish an end-to-end figure with a different sign
+- [ ] add the `tests/cases.json` entry, run `python3 tools/catalog.py`
+- [ ] run tests - must pass before task 5
+
+### Task 5: Add `annotation-format-conversion`
+
+**Files:**
+- Create: `skills/annotation-format-conversion/SKILL.md`
+- Create: `skills/annotation-format-conversion/LICENSE`
+- Create: `skills/annotation-format-conversion/scripts/analyze.py`
+- Create: `skills/annotation-format-conversion/examples/input.json`
+- Create: `skills/annotation-format-conversion/examples/output.json`
+- Create: `skills/annotation-format-conversion/references/sources.md`
+- Modify: `tests/cases.json`
+- Modify: `tests/test_input_checks.py`
+
+- [ ] verify column names, units, optional columns and view duplication for each
+      format from its own documentation: Raven selection tables (start from
+      https://www.ravensoundsoftware.com/knowledge-base/error-opening-selection-table/
+      ), Audacity label export, including the absence of a header and the
+      frequency line
+      (https://manual.audacityteam.org/man/importing_and_exporting_labels.html
+      ), BirdNET-Analyzer output
+      (https://birdnet-team.github.io/BirdNET-Analyzer/stable/usage/cli.html );
+      record the software version each description applies to
+- [ ] write the example as a small invented Raven table with two views of the
+      same selections, and derive the expected events by hand
+- [ ] write tests per format: Raven and BirdNET columns read by header in a
+      shuffled order; Audacity read by position with and without the frequency
+      line; BirdNET `score` and file carried into the event; `pass` for each
+- [ ] write tests: collapsed Raven rows are counted without a finding; `finding`
+      when collapsed rows disagree, for `start >= end`, for an event past the
+      duration and for a frequency above half the sample rate
+- [ ] write tests: `undetermined` for a missing required column, for
+      `source_files` above one without the two Raven columns, and for a `null`
+      duration or sample rate; precedence for a bad event with a `null`
+      duration
+- [ ] write tests for malformed input: unknown format, empty table, a
+      non-numeric time
+- [ ] implement `scripts/analyze.py` with one small reader per format
+- [ ] write `SKILL.md`; Related skills: `bird-vocalization-segmentation`,
+      `birdnet-analysis`; Gotchas: cumulative against file-relative time;
+      double counting across views; decimal commas from localized exports;
+      Raven Pro being succeeded by Raven Workbench
+- [ ] add the `tests/cases.json` entry, run `python3 tools/catalog.py`
+- [ ] run tests - must pass before task 6
+
+### Task 6: Add `inter-annotator-agreement`
+
+**Files:**
+- Create: `skills/inter-annotator-agreement/SKILL.md`
+- Create: `skills/inter-annotator-agreement/LICENSE`
+- Create: `skills/inter-annotator-agreement/scripts/analyze.py`
+- Create: `skills/inter-annotator-agreement/examples/input.json`
+- Create: `skills/inter-annotator-agreement/examples/output.json`
+- Create: `skills/inter-annotator-agreement/references/sources.md`
+- Modify: `skills/annotation-format-conversion/SKILL.md`
+- Modify: `tests/cases.json`
+- Modify: `tests/test_input_checks.py`
+
+- [ ] verify both coefficients against their sources: Cohen 1960
+      (https://doi.org/10.1177/001316446002000104) and Hayes & Krippendorff
+      2007 (https://doi.org/10.1080/19312450709336664) for the nominal alpha
+      with missing data
+- [ ] reproduce one published worked example for alpha if a source gives one,
+      and compute a second small case exactly with `fractions` in the test
+- [ ] write tests: the expected values; perfect agreement gives 1; alpha with a
+      missing rating; Cohen's kappa is `null` with a reason for three raters
+      and for incomplete data; items with one rating are dropped and counted
+- [ ] write tests: `pass` at the minimum; `finding` below it; `undetermined` for
+      a single label value after dropping, for no remaining item and for an
+      undeclared minimum
+- [ ] write tests for malformed input: rater lists of unequal length, one rater,
+      an empty dict
+- [ ] implement `scripts/analyze.py`
+- [ ] write `SKILL.md`; Related skills: `annotation-format-conversion`,
+      `sequence-grammar-analysis`, `vocal-repertoire-discovery`; Gotchas: kappa
+      under skewed label prevalence; items from one recording are not
+      independent; conventional cut-offs are conventions and must be declared
+      by the caller
+- [ ] add `inter-annotator-agreement` to the Related skills of
+      `annotation-format-conversion`
+- [ ] add the `tests/cases.json` entry, run `python3 tools/catalog.py`
+- [ ] run tests - must pass before task 7
+
+### Task 7: Add `detector-performance-evaluation`
+
+**Files:**
+- Create: `skills/detector-performance-evaluation/SKILL.md`
+- Create: `skills/detector-performance-evaluation/LICENSE`
+- Create: `skills/detector-performance-evaluation/scripts/analyze.py`
+- Create: `skills/detector-performance-evaluation/examples/input.json`
+- Create: `skills/detector-performance-evaluation/examples/output.json`
+- Create: `skills/detector-performance-evaluation/references/sources.md`
+- Modify: `skills/annotation-format-conversion/SKILL.md`
+- Modify: `skills/inter-annotator-agreement/SKILL.md`
+- Modify: `tests/cases.json`
+- Modify: `tests/test_input_checks.py`
+
+- [ ] verify from primary sources: event-based matching with onset and offset
+      tolerances (Mesaros et al. 2016, https://doi.org/10.3390/app6060162); the
+      matching rule and the definition of average precision the helper uses;
+      the Wilson interval; the dependence of precision on prevalence (Knight et
+      al. 2017, https://doi.org/10.5751/ACE-01114-120214)
+- [ ] write the example with about five events where every match can be checked
+      by eye, and derive counts, precision, recall, F1 and average precision by
+      hand; compute the Wilson limits exactly in the test
+- [ ] write tests: both matching methods; a reference event matched at most
+      once; ties taken in input order; events in different recordings or with
+      different labels never match; results per label; counts per recording
+- [ ] write tests: `pass`; `finding` below a declared minimum, naming the label;
+      recall zero with no detection above the threshold is a `finding` when a
+      minimum recall is declared; precision zero with no reference events
+      likewise
+- [ ] write tests: `undetermined` for a declared minimum whose metric is `null`
+      and for an undeclared minimum; precedence for one label below its minimum
+      and another with a `null` metric
+- [ ] write tests for malformed input: `start_s` not below `end_s`, a detection
+      without `score`, an unknown matching method
+- [ ] implement `scripts/analyze.py`
+- [ ] write `SKILL.md`; Related skills: `annotation-format-conversion`,
+      `inter-annotator-agreement`, `birdnet-analysis`, `data-leakage-audit`;
+      Gotchas: precision measured on a curated test set does not transfer to
+      field prevalence; events cluster within recordings, so intervals are too
+      narrow; a threshold tuned on the test set; a detector export already cut
+      at a minimum confidence truncates the ranking
+- [ ] add `detector-performance-evaluation` to the Related skills of
+      `annotation-format-conversion` and `inter-annotator-agreement`
+- [ ] add the `tests/cases.json` entry, run `python3 tools/catalog.py`
+- [ ] run tests - must pass before task 8
+
+### Task 8: Add `score-threshold-calibration`
+
+**Files:**
+- Create: `skills/score-threshold-calibration/SKILL.md`
+- Create: `skills/score-threshold-calibration/LICENSE`
+- Create: `skills/score-threshold-calibration/scripts/analyze.py`
+- Create: `skills/score-threshold-calibration/examples/input.json`
+- Create: `skills/score-threshold-calibration/examples/output.json`
+- Create: `skills/score-threshold-calibration/references/sources.md`
+- Modify: `skills/detector-performance-evaluation/SKILL.md`
+- Modify: `tests/cases.json`
+- Modify: `tests/test_input_checks.py`
+
+- [ ] read Wood & Kahl 2024 (https://doi.org/10.1007/s10336-024-02144-5, author
+      copy at
+      https://connormwood.com/wp-content/uploads/2024/02/wood-kahl-2024-guidelines-for-birdnet-scores.pdf
+      ) and record the regression, the predictor scale and the per-detection
+      threshold exactly as published
+- [ ] confirm in the BirdNET-Analyzer release notes which versions the published
+      scale conversion applies to, and record it
+- [ ] write the example with two distinct score values, where the fit has a
+      closed form (for instance one correct of four at one score and three of
+      four at the other), and derive intercept, slope and threshold by hand
+- [ ] write a property test for a fit on more than two score values: the
+      residuals, and the residuals times the score, each sum to zero
+- [ ] write tests: `pass` with a threshold inside the range; the target already
+      met at the lowest score; the model version and settings are echoed
+- [ ] write tests: `finding` for a negative slope, for reversed separation and
+      for a target not reached, asserting that no threshold is returned;
+      `undetermined` for one class, for identical scores, and for complete and
+      quasi-complete separation in the expected direction
+- [ ] write tests for malformed input: an outcome that is not 0 or 1, a target
+      outside the open interval from 0 to 1, a missing model version
+- [ ] implement `scripts/analyze.py`
+- [ ] write `SKILL.md`; Related skills: `detector-performance-evaluation`,
+      `birdnet-analysis`, `perch-embeddings`; Gotchas: a threshold belongs to
+      one species, one model version and one set of settings; no published
+      minimum validation sample exists, so read the slope's standard error;
+      verified detections drawn only from high scores bias the fit; scores
+      supplied on another scale give another model
+- [ ] add `score-threshold-calibration` to the Related skills of
+      `detector-performance-evaluation`
+- [ ] add the `tests/cases.json` entry, run `python3 tools/catalog.py`
+- [ ] run tests - must pass before task 9
+
+### Task 9: Add `model-input-contract-check`
+
+**Files:**
+- Create: `skills/model-input-contract-check/SKILL.md`
+- Create: `skills/model-input-contract-check/LICENSE`
+- Create: `skills/model-input-contract-check/scripts/analyze.py`
+- Create: `skills/model-input-contract-check/examples/input.json`
+- Create: `skills/model-input-contract-check/examples/output.json`
+- Create: `skills/model-input-contract-check/references/sources.md`
+- Create: `skills/model-input-contract-check/references/model-registry.json`
+- Modify: `tests/cases.json`
+- Modify: `tests/test_input_checks.py`
+
+- [ ] read each candidate model's primary page and fill one registry entry per
+      full version: BirdNET acoustic models
+      (https://birdnet-team.github.io/BirdNET-Analyzer/stable/models.html ),
+      Perch 2.0 (https://arxiv.org/html/2508.04665v2 and its model card), and
+      the multispecies whale model from its own model page; leave out any
+      model whose page cannot be read
+- [ ] record three licence fields per entry, using `not stated` and
+      `primary sources conflict` where that is what the sources show
+- [ ] write a schema test for the shipped registry: every entry has a full
+      version, every field has a value, a source URL beginning with `https://`
+      and a date checked
+- [ ] write the example with an invented registry passed in `registry` and one
+      deliberate mismatch, so the example does not change when real entries do
+- [ ] write tests with the invented registry: `pass`; `finding` for each kind
+      of mismatch and for mixed checkpoints; the licence fields are echoed; the
+      resampling note
+- [ ] write tests: `undetermined` for an unknown model, an unknown version, a
+      family name without a version, a `null` declared field and a registry
+      field that is `not stated`; precedence for a mismatch with a `null` field
+- [ ] write tests for malformed input: a missing `model`, a non-numeric sample
+      rate, a looked-up registry entry that lacks a field
+- [ ] implement `scripts/analyze.py`; it reads the registry next to the skill
+      unless the input supplies one
+- [ ] write `SKILL.md` with the registry date stated and the instruction to
+      re-check the model page when the registry is older than the model's
+      latest release; Related skills: `birdnet-analysis`, `perch-embeddings`;
+      Gotchas: silent resampling by a wrapper; a model card whose example code
+      loads a different checkpoint; the licence of code against the licence of
+      weights
+- [ ] add the `tests/cases.json` entry, run `python3 tools/catalog.py`
+- [ ] run tests - must pass before task 10
+
+### Task 10: Add `pretraining-contamination-audit`
+
+**Files:**
+- Create: `skills/pretraining-contamination-audit/SKILL.md`
+- Create: `skills/pretraining-contamination-audit/LICENSE`
+- Create: `skills/pretraining-contamination-audit/scripts/analyze.py`
+- Create: `skills/pretraining-contamination-audit/examples/input.json`
+- Create: `skills/pretraining-contamination-audit/examples/output.json`
+- Create: `skills/pretraining-contamination-audit/references/sources.md`
+- Modify: `skills/model-input-contract-check/SKILL.md`
+- Modify: `tests/cases.json`
+- Modify: `tests/test_input_checks.py`
+
+- [ ] read what each model states about its training archives and data cutoffs:
+      https://zenodo.org/records/24362980 and
+      https://arxiv.org/html/2508.04665v2 ; record the statements and where they
+      are silent
+- [ ] write the example with four invented items, one per class
+- [ ] write tests: each of the four classes; an upload date equal to the cutoff
+      counts as `likely-seen`; archive names that differ only in case or
+      punctuation match; counts per class
+- [ ] write tests: `pass` only when every item is cleared; `finding` with one
+      `likely-seen` item; `undetermined` when an archive is not among the
+      declared sources and `sources_complete` is false, and when a date or
+      cutoff is `null`; precedence for one `likely-seen` and one `unknown`
+- [ ] write tests for malformed input: a date that is not `YYYY-MM-DD` (including
+      `20210701`), a missing archive, an empty evaluation list, an empty
+      `training_sources`
+- [ ] implement `scripts/analyze.py`
+- [ ] write `SKILL.md`; Related skills: `model-input-contract-check`,
+      `data-leakage-audit`, `perch-embeddings`; Gotchas: re-uploads and
+      mirrors; the same recordist or site after the cutoff; models that publish
+      no cutoff; an incomplete source list
+- [ ] add `pretraining-contamination-audit` to the Related skills of
+      `model-input-contract-check`
+- [ ] add the `tests/cases.json` entry, run `python3 tools/catalog.py`
+- [ ] run tests - must pass before task 11
+
+### Task 11: Add `creative-commons-license-propagation`
+
+**Files:**
+- Create: `skills/creative-commons-license-propagation/SKILL.md`
+- Create: `skills/creative-commons-license-propagation/LICENSE`
+- Create: `skills/creative-commons-license-propagation/scripts/analyze.py`
+- Create: `skills/creative-commons-license-propagation/examples/input.json`
+- Create: `skills/creative-commons-license-propagation/examples/output.json`
+- Create: `skills/creative-commons-license-propagation/references/sources.md`
+- Modify: `skills/pretraining-contamination-audit/SKILL.md`
+- Modify: `tests/cases.json`
+- Modify: `tests/test_input_checks.py`
+
+- [ ] verify on creativecommons.org each working statement in the scope block,
+      the conditions of each licence and version the table will hold, and the
+      distinction between a collection and an adaptation; read the archive
+      terms at https://xeno-canto.org/about/terms ; record one row per rule the
+      table encodes
+- [ ] write the example as an invented manifest with four recognized licences
+      and no unlicensed record, so its outcome is a single finding
+- [ ] write tests: licence strings in the identifier form and in the URL form
+      normalize to the same value; versions are kept apart; a public-domain
+      dedication carries no conditions; combined conditions; `pass`
+- [ ] write tests: `finding` for each verified conflict and for required
+      attribution with a `null` recordist
+- [ ] write tests: `undetermined` for a `null` licence, an unrecognized string,
+      a string without a version, a combination not in the table, and
+      share-alike with a `null` outbound licence; precedence for a conflict
+      together with a `null` licence
+- [ ] write tests for malformed input: duplicate record identifiers, a record
+      without the `license` key, a missing `intended_use`
+- [ ] implement `scripts/analyze.py`
+- [ ] write `SKILL.md` with the not-legal-advice statement; Related skills:
+      `pretraining-contamination-audit`, `data-leakage-audit`,
+      `scientific-claim-audit`; Gotchas: the licence is set per recording and
+      the uploader can change it; a mirror that drops the licence; attribution
+      lists for large derived sets
+- [ ] add `creative-commons-license-propagation` to the Related skills of
+      `pretraining-contamination-audit`
+- [ ] add the `tests/cases.json` entry, run `python3 tools/catalog.py`
+- [ ] run tests - must pass before task 12
+
+### Task 12: Link the new skills from the existing ones
+
+**Files:**
+- Modify: `tests/test_checks.py`
+- Modify: `skills/turn-taking-analysis/SKILL.md`
+- Modify: `skills/birdnet-analysis/SKILL.md`
+- Modify: `skills/perch-embeddings/SKILL.md`
+- Modify: `skills/data-leakage-audit/SKILL.md`
+- Modify: `skills/bioacoustic-analysis/SKILL.md`
+- Modify: `skills/sequence-grammar-analysis/SKILL.md`
+- Modify: `skills/bird-vocalization-segmentation/SKILL.md`
+- Modify: `README.md`
+
+- [ ] write a test that every skill in the `data-readiness` category is named in
+      the description or the Related skills section of at least one other
+      skill; run it and see it fail for `acoustic-units-and-calibration`, which
+      no skill names yet
+- [ ] write a test that each of the seven existing skills listed above names the
+      new skill given here in its description; run it and see it fail
+- [ ] add a pointer to each description, keeping the pointer it already has:
+      `turn-taking-analysis` to `recorder-clock-alignment`;
+      `birdnet-analysis` to `score-threshold-calibration`;
+      `perch-embeddings` to `model-input-contract-check`;
+      `data-leakage-audit` to `pretraining-contamination-audit`;
+      `bioacoustic-analysis` to `acoustic-units-and-calibration`;
+      `sequence-grammar-analysis` to `inter-annotator-agreement`;
+      `bird-vocalization-segmentation` to `annotation-format-conversion`
+- [ ] keep every description within 400 characters and change frontmatter only
+      in those seven skills
+- [ ] in the README whale example, link "synchronizing" and "assigning callers"
+      to the two skills that now do those steps
+- [ ] run `python3 tools/catalog.py`
+- [ ] run tests - must pass before task 13
+
+### Task 13: Verify acceptance criteria
+
+- [ ] `skills/catalog.json` lists 37 skills and the README headline says 37
+- [ ] each of the ten helpers runs from its own directory with
+      `python3 -I scripts/analyze.py examples/input.json` and prints the
+      committed `examples/output.json`
+- [ ] each of the ten skills has a test for `pass`, `finding`, `undetermined`
+      and malformed input, and a precedence test wherever its scope block allows
+      both a finding and an undetermined check
+- [ ] every expected number in the tests carries a comment naming its route: by
+      hand, published example, or independent calculation
+- [ ] no helper exceeds 150 lines, or the excess and the reason are recorded in
+      this plan
+- [ ] copy one new skill directory to a temporary location outside the
+      repository and run its helper there, to confirm it is self-contained
+- [ ] `git diff main --name-only -- skills/` shows no existing helper or example
+- [ ] run the full suite on both CI interpreters:
+      `mise exec python@3.11 -- python -m unittest discover -s tests -v` and
+      `mise exec python@3.13 -- python -m unittest discover -s tests -v`
+
+### Task 14: [Final] Update documentation and open the pull request
+
+- [ ] add a short "Before you analyse" paragraph to the README that names the
+      ten checks in the order a study would run them
+- [ ] add one cross-taxon scenario to `docs/field-guide.md` that chains two of
+      the new skills into an existing one
+- [ ] list in the pull request description every skill that ships as
+      `sources-pending` and which source is missing
+- [ ] move this plan to `docs/plans/completed/`
+- [ ] run the full suite once more after the documentation edits
+- [ ] push `stage1b-input-check-skills` and open a pull request against `main`
+
+## Post-Completion
+
+**Manual verification**:
+- Scientific reading of each skill by someone who works with the data. The
+  tests establish that the helper computes what the cited source defines. They
+  do not establish that the procedure is the right one for a given species or
+  recording system.
+- Try the skills closest to the first users on real metadata:
+  `recorder-clock-alignment` and `tdoa-localization` on a hydrophone array
+  deployment, `annotation-format-conversion` and `inter-annotator-agreement`
+  on a bird annotation set. If the available data lack sync events, sensor
+  coordinates or a second annotator, the helpers return `undetermined`, which
+  is the intended behaviour and also a finding about the dataset.
+
+**Left out of the first versions, with the reason**:
+- `annotation-format-conversion`: writing events back to the source format (it
+  triples the code and cannot catch an error made the same way in reader and
+  writer); Kaleidoscope (its column registry can be overridden per project and
+  needs its own design); Xeno-canto (it supplies recording metadata, not event
+  annotations).
+- `score-threshold-calibration`: a threshold for the precision of the retained
+  set (it needs the scores of all detections, not only the verified ones, and
+  its source was read only as a thesis chapter); conversion between score
+  scales (it depends on the model release); reliability bins, expected
+  calibration error and Brier score (computed on the points used for the fit
+  they look better than they are, and they come from neither paper).
+- `inter-annotator-agreement`: Fleiss' kappa (alpha covers the same case and
+  alone decides the outcome); agreement of boundaries (needs a pairing rule for
+  events that only one annotator marked); per-label agreement (needs a
+  definition and a source for more than two raters); a bootstrap interval
+  (resampling items needs a declared independent unit, which belongs with the
+  resampling skills of the next group).
+- `detector-performance-evaluation`: precision at a declared field prevalence
+  (needs window-level counts including true negatives, which event-based
+  evaluation does not produce).
+- `acoustic-units-and-calibration`: peak-to-peak level (not computable from one
+  peak amplitude unless the waveform is symmetric).
+- `model-input-contract-check`: BirdNET geomodels (they take place and date,
+  not audio, so the audio contract fields do not apply).
+- `creative-commons-license-propagation`: the share of records held by the
+  largest recordists and the check of received against expected count (neither
+  is a licence question).
+- `tdoa-localization`: assigning a localized call to a named individual (needs
+  animal positions from another data stream).
+
+**Next stages** (not planned here): the remaining 25 skills of the first wave
+in three groups (independent units, communication methods with their null
+models, research process), and the with-skill and without-skill task set.
