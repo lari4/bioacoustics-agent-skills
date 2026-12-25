@@ -36,7 +36,9 @@ catalog generator and the helper contract that stage 1a adds.
   `docs/skill-contract.md`, generated `skills/catalog.json` and `README.md`,
   frontmatter pointers in seven existing skills.
 - **Depends on stage 1a**: `docs/skill-contract.md`, `tools/checks.py`
-  (`check_offline`, `check_template_v2`, `check_sources`, `check_outcome`),
+  (`check_offline`, `check_sections_and_references`, `check_sources`,
+  `check_outcome`, and `check_template_rules`, which the example test calls to
+  run the last three),
   `tools/catalog.py`, Python 3.11 as the minimum.
 - **Helper pattern**: `scripts/analyze.py` exposes `analyze(d)`, reads one
   prepared JSON file from the command line, prints JSON and uses only
@@ -84,7 +86,9 @@ catalog generator and the helper contract that stage 1a adds.
 - **CRITICAL: all tests must pass before starting the next task.**
 - **CRITICAL: update this plan file when scope changes during implementation.**
 - Run `python3 -m unittest discover -s tests -v` after each change, and
-  `python3 tools/catalog.py` after adding or changing any `SKILL.md`.
+  `python3 tools/catalog.py` after adding or changing any `SKILL.md`. The
+  generator rewrites `README.md` and `skills/catalog.json`; commit both with the
+  task, because the suite fails while they are stale.
 - Skills stay self-contained: no imports from `tools/` or from another skill.
   Small validation helpers are duplicated on purpose.
 - Use invented fixtures only. No recordings, weights, private locations or
@@ -98,7 +102,7 @@ catalog generator and the helper contract that stage 1a adds.
   2. a case that yields `pass`;
   3. a case that yields `finding`;
   4. a case that yields `undetermined`, including a skipped check and, where the
-     helper takes one, a missing limit;
+     helper takes one, an undeclared limit, both absent and `null`;
   5. precedence, where one input can trigger both a finding and an undetermined
      check: the outcome is `finding` and `reasons` lists both;
   6. malformed input raises `ValueError` or `KeyError` and nothing else.
@@ -119,7 +123,7 @@ catalog generator and the helper contract that stage 1a adds.
 
 Each skill follows the version 2 template and helper contract in
 `docs/skill-contract.md` (directory layout, six body sections, sources table,
-three outcomes with precedence, missing key against `null`, exact-comparison
+three outcomes with precedence, required and optional keys, exact-comparison
 rules).
 
 Design decisions:
@@ -163,7 +167,23 @@ is `null`:
 `recording`, `start_s`, `end_s`, `low_hz`, `high_hz`, `label`, `channel`,
 `score`, `source_row`.
 
-`start_s` and `end_s` are relative to the start of `recording`.
+`start_s` and `end_s` are relative to the start of `recording`. A converter
+writes all nine keys. A helper that reads events requires `recording`, `start_s`,
+`end_s` and `label`, and treats the other keys as optional unless its scope block
+says otherwise.
+
+### Required and optional keys
+
+The rule is in `docs/skill-contract.md` and is the same for every helper:
+
+- a key marked "optional" below may be `null`, and leaving it out means the same
+  as `null`. An optional limit that is absent or `null` is "not declared" and
+  leads to `undetermined`;
+- every other key is required, and leaving it out is malformed;
+- a required key may be `null` only where the scope block says so. Any other
+  `null` is malformed;
+- an empty list never leads to a `pass` that checked nothing. The scope block says
+  whether it is malformed or `undetermined`.
 
 ### First-version scope of each helper
 
@@ -179,8 +199,8 @@ is `null`:
   by the sync events; RMS residual with the divisor stated in the source that
   is cited; worst absolute residual.
 - `finding`: worst residual exceeds `max_residual_s`.
-- `undetermined`: fewer than three pairs (two points leave no residual); zero
-  time span; `max_residual_s` not declared.
+- `undetermined`: one or two pairs (two points leave no residual); zero time
+  span; `max_residual_s` not declared. An empty list is malformed.
 - `pass`: three or more pairs, a positive span, and the worst residual within
   `max_residual_s`.
 
@@ -211,9 +231,9 @@ is `null`:
   within the declared limits.
 
 **`acoustic-units-and-calibration`**
-- Required keys (absent means malformed): `medium` (`air` or `water`),
+- Required keys: `medium` (`air` or `water`),
   `rms_fraction_fs`, `peak_fraction_fs`.
-- Calibration keys (may be `null`): `adc_full_scale_v` with
+- Calibration keys (each optional): `adc_full_scale_v` with
   `full_scale_convention` (`zero-to-peak` or `peak-to-peak`), `gain_db`,
   `sensitivity` as `{value, unit}` with the unit from a closed list
   (`dB re 1 V/µPa`, `dB re 1 V/Pa`, `mV/Pa`), `averaging_window_s`, `band_hz`,
@@ -223,23 +243,24 @@ is `null`:
   level over the window, each with its reference written out for the medium;
   combined uncertainty as root sum of squares. The reference strings, including
   the exposure reference in air, are taken from the verified source.
-- `finding`: a sensitivity whose sign is implausible for its stated unit;
+- `finding`: a sensitivity in decibels whose sign is implausible for its unit;
   `clipped_samples` above zero; combined uncertainty above `max_uncertainty_db`.
-- `undetermined`: any calibration constant, the window or the band is `null`,
-  in which case no level is returned and the missing items are listed;
-  `clipped_samples` is `null` (the clipping check was skipped); uncertainties
-  or `max_uncertainty_db` not declared. The helper never falls back to an
+- `undetermined`: any calibration constant, the window or the band is not
+  available, in which case no level is returned and the missing items are listed;
+  `clipped_samples` is not available (the clipping check was skipped);
+  uncertainties or `max_uncertainty_db` not declared. The helper never falls back to an
   uncalibrated "dB" number.
 - `pass`: all constants present, no clipped samples, a plausible sign, and the
   combined uncertainty within the declared limit.
 - Malformed: unknown medium or unit, RMS above peak, non-positive voltage, a
-  negative value in `mV/Pa`, a band with low at or above high.
+  negative value in `mV/Pa`, a band with low at or above high, an empty
+  `uncertainties_db` (a caller who has no component uncertainty gives `null`).
 
 **`annotation-format-conversion`**
 - Input: `format` (`raven`, `audacity` or `birdnet`), `table` (the file content
   as a string), `source_files` (how many recordings the table covers, declared
-  by the caller), `recording` (`name`, `duration_s`, `sample_rate_hz`; any may
-  be `null`).
+  by the caller), `recording` (`name`, `duration_s`, `sample_rate_hz`; each
+  optional).
 - Computes: events in the shared event format; a list of source columns that
   were not carried over; the number of Raven rows collapsed.
 - Reading rules: Raven and BirdNET columns are read by header name, never by
@@ -253,11 +274,16 @@ is `null`:
   sample rate.
 - `undetermined`: a required column is missing; `source_files` is above one and
   the Raven table lacks `Begin File` and `File Offset (s)` (those columns are
-  optional in Raven and must not be assumed); `duration_s` or `sample_rate_hz`
-  is `null`, so the range checks were skipped.
-- `pass`: every applicable check ran and none failed.
-- Malformed: unknown format, empty table, a time or frequency that is not a
-  number (the error names the row).
+  optional in Raven and must not be assumed); `duration_s` is not available, so
+  the duration check was skipped; `sample_rate_hz` is not available and at least
+  one event has a frequency, so the frequency check was skipped; the table has a
+  header row and no data rows, so there was no event to check. The list of events
+  is then empty.
+- `pass`: the table has at least one event, every applicable check ran and none
+  failed. The frequency check applies only when an event has a frequency, so a
+  table without frequencies can pass without `sample_rate_hz`.
+- Malformed: unknown format, a `table` that is an empty or blank string (in every
+  format), a time or frequency that is not a number (the error names the row).
 
 **`inter-annotator-agreement`**
 - Input: `labels` as a map of rater to a list aligned by item, `null` for a
@@ -293,24 +319,26 @@ is `null`:
   detections and no reference events, precision is zero and recall is `null`.
 - `finding`: a defined metric below its declared minimum, naming the label.
 - `undetermined`: a declared minimum whose metric is `null`; a minimum not
-  declared.
-- `pass`: both minimums declared, and precision and recall defined and at or
-  above them for every label.
+  declared; `reference` and `detections` both empty, so there is no label to
+  evaluate. Either list alone may be empty.
+- `pass`: both minimums declared, at least one label, and precision and recall
+  defined and at or above the minimums for every label.
 
 **`score-threshold-calibration`**
 - Input: `model` (`name`, `version`, `settings`), `species`, `validated` as a
   list of `[score, 0 or 1]`, `scale` (`logit` or `confidence`, naming the scale
   of the supplied scores), `target_probability`.
 - The fit uses the scores exactly as supplied. The helper does not convert
-  between scales.
+  between scales. An empty `validated` is malformed.
 - Computes: one-predictor logistic regression of the verified outcome on the
   score, by Newton iterations with a cap and step halving; intercept, slope and
   the slope's standard error; counts per class; the validated score range; the
   score at which the fitted probability equals `target_probability`.
-- `finding`: a slope at or below zero, or reversed separation (every correct
-  detection scores at or below every incorrect one): the score does not predict
-  correctness; a target above the fitted probability at the highest validated
-  score: "not reached within the validated range", with no threshold returned.
+- `finding`: a slope at or below zero, or reversed separation (both classes are
+  present, the scores are not all identical, and every correct detection scores
+  at or below every incorrect one): the score does not predict correctness; a
+  target above the fitted probability at the highest validated score: "not
+  reached within the validated range", with no threshold returned.
   The helper never clamps and never extrapolates.
 - `undetermined`: only one outcome class; all scores identical; separation in
   the expected direction (every incorrect detection scores at or below every
@@ -329,12 +357,15 @@ is `null`:
     leaves conversion between scales to the user.
 
 **`model-input-contract-check`**
-- Input: `model` (`name`, full `version`); `declared` with
-  `model_input_sample_rate_hz` (the rate of the array handed to the model),
-  `window_s`, `channels`, `embedding_size`, `label_scheme`, each possibly
-  `null`; optional `recording_sample_rate_hz`; optional `checkpoint_versions`;
+- Input: `model` (`name`, and optional full `version`, because users often know
+  only the family name); `declared` with `model_input_sample_rate_hz` (the rate
+  of the array handed to the model), `window_s`, `channels`, `embedding_size`,
+  `label_scheme`, each optional; these five are the contract fields;
+  optional `recording_sample_rate_hz`; optional `checkpoint_versions`;
   optional `registry`, which replaces the shipped registry and is what the
-  tests use.
+  tests use. The last three are not checks by themselves, so leaving them out
+  does not make the outcome `undetermined`. An empty `checkpoint_versions` is
+  malformed.
 - Data: `references/model-registry.json`, shipped with the skill. One entry per
   audio model and full version. Each field carries its source URL and the date
   checked. Three licence fields (code, weights, training data). A field value
@@ -342,15 +373,16 @@ is `null`:
   A model whose weights licence is not stated is kept in the registry with that
   value.
 - Computes: the list of mismatches between `declared` and the registry entry;
-  the three licence fields, echoed; a flag when more than one checkpoint
-  version is listed; a note when the recording rate differs from the model
-  input rate.
+  the three licence fields, echoed and never compared, so no licence value changes
+  the outcome; a flag when more than one checkpoint version is listed; a note when
+  the recording rate differs from the model input rate.
 - `finding`: any mismatch; more than one checkpoint version.
-- `undetermined`: the model or the exact version is not in the registry, or
-  only a family name is given; a declared field is `null`; the registry field
-  is `not stated`. Each skipped comparison is listed.
-- `pass`: every contract field was compared and none mismatched, with one
-  checkpoint version.
+- `undetermined`: the model or the exact version is not in the registry;
+  `version` is not available, so only a family name is given; a contract field is
+  not available in `declared`, or is `not stated` in the registry entry. Each
+  skipped comparison is listed.
+- `pass`: every contract field was compared and none mismatched, and
+  `checkpoint_versions` is not available or lists one version.
 - Registry rule: an entry is added only after its fields are read from the
   primary model page during implementation. A model whose page cannot be read
   is left out, not filled in from the research notes.
@@ -358,23 +390,27 @@ is `null`:
   shipped registry.
 
 **`pretraining-contamination-audit`**
-- Input: `evaluation` (list of `archive`, `catalog_id`, `uploaded` as
-  `YYYY-MM-DD` or `null`), `training_sources` (a non-empty list of `archive`
-  and `cutoff` as `YYYY-MM-DD` or `null`), `sources_complete` (true only when
-  the model's documentation lists every training archive), `model`.
+- Input: `model`, `evaluation` (a non-empty list of `archive`, `catalog_id`,
+  `uploaded` as `YYYY-MM-DD` or `null`), `training_sources` (a non-empty list of
+  `archive` and `cutoff` as `YYYY-MM-DD` or `null`), optional `sources_complete`
+  (true only when the model's documentation lists every training archive). The
+  keys `uploaded` and `cutoff` are required and may be `null`.
 - Archive names are compared after lower-casing and removing spaces and
-  punctuation.
-- Computes: per item, one of
-  - `likely-seen`: the archive is a training source and the upload date is on
-    or before the cutoff;
-  - `after-cutoff`: the archive is a training source and the upload date is
-    after the cutoff;
-  - `unknown`: the archive is a training source but a date or the cutoff is
-    `null`, or the archive is not among the declared sources and
-    `sources_complete` is not true;
-  - `not-in-declared-sources`: the archive is not among the declared sources
-    and `sources_complete` is true;
-  and the count per class.
+  punctuation. The same archive may be listed more than once in
+  `training_sources`, for instance once per training set. This is not malformed.
+  Every entry whose name matches is a matching source of the item, and all of them
+  count, in any order.
+- Computes: the class of each item and the count per class. The class is the first
+  of these that applies, so every item has exactly one:
+  1. `not-in-declared-sources`: there is no matching source and `sources_complete`
+     is true;
+  2. `unknown`: there is no matching source;
+  3. `likely-seen`: `uploaded` is a date, and at least one matching source has a
+     cutoff on or after it;
+  4. `unknown`: `uploaded` is `null`, or at least one matching source has a `null`
+     cutoff;
+  5. `after-cutoff`: what remains, which is an upload date later than the cutoff of
+     every matching source.
 - `finding`: any `likely-seen` item.
 - `undetermined`: no `likely-seen` item and at least one `unknown`.
 - `pass`: every item is `after-cutoff` or `not-in-declared-sources`.
@@ -386,9 +422,9 @@ is `null`:
   `data-leakage-audit`.
 
 **`creative-commons-license-propagation`**
-- Input: `records` (list of `id`, `license`, `recordist`; `license` and
-  `recordist` may be `null`), `intended_use` (`commercial`, `modify`,
-  `redistribute`, and `outbound_license`, which may be `null`).
+- Input: `records` (a non-empty list of `id`, `license`, `recordist`; `license`
+  and `recordist` are required and may be `null`), `intended_use` (`commercial`,
+  `modify`, `redistribute`, and optional `outbound_license`).
 - Computes: licence counts by identifier and version; the combined conditions
   (attribution, non-commercial, no-derivatives, share-alike); the list of
   conflicts with the intended use.
@@ -408,7 +444,7 @@ is `null`:
   is `null`.
 - `undetermined`: a `null` licence; an unrecognized licence string or one
   without a version; a combination not in the table; share-alike input with
-  modified redistribution and `outbound_license` `null`.
+  modified redistribution and no `outbound_license`.
 - `pass`: every record is recognized and every condition is compatible with the
   intended use.
 - Absence of a licence is never treated as permission.
@@ -435,13 +471,19 @@ is `null`:
 
 - [ ] write a test that `data-readiness` is an accepted category, that it
       renders after the three existing sections under the title "Data
-      readiness" once a skill uses it, and that the committed README is
-      unchanged while no skill uses it
-- [ ] add the category to `CATEGORIES` in `tools/catalog.py`
+      readiness" when a skill uses it, and that the title is absent when none
+      does. Use invented skills, as `GeneratorTests` does, not the committed
+      README, which gains the section in task 2
+- [ ] add the category to `CATEGORIES` in `tools/catalog.py` and its row to the
+      category table in `docs/skill-contract.md`; `ContractTests` in
+      `tests/test_checks.py` compares the two, so change both together
 - [ ] create `tests/test_input_checks.py` with the loader used by the existing
       suite (`runpy.run_path` on `scripts/analyze.py`) and an outcome assertion
-      that calls `check_outcome` from `tools/checks.py`
-- [ ] add the category and the shared event format to `docs/skill-contract.md`
+      that calls `check_outcome(output)` from `tools/checks.py`
+- [ ] add the shared event format to `docs/skill-contract.md` as its own `##`
+      section at the end of the page. Do not put its table between
+      `### Outcomes` and `### Worked example`: `ContractTests` reads every table
+      row there as an outcome
 - [ ] run tests - must pass before task 2
 
 ### Task 2: Add `recorder-clock-alignment` (template pilot)
@@ -455,6 +497,8 @@ is `null`:
 - Create: `skills/recorder-clock-alignment/references/sources.md`
 - Modify: `tests/cases.json`
 - Modify: `tests/test_input_checks.py`
+- Modify: `docs/skill-contract.md`
+- Regenerate: `README.md`, `skills/catalog.json`
 
 - [ ] verify the least-squares line, its residuals and the residual RMS divisor
       against a primary statistics reference, and how recorder documentation
@@ -464,13 +508,16 @@ is `null`:
 - [ ] build the example from a chosen offset and drift with absolute timestamps,
       so the expected values are exact by construction; write
       `examples/input.json` and `examples/output.json` with the derivation in
-      the test comment
+      the test comment. Keep every time a whole number of seconds, for instance
+      a drift of 1 s per 20000 s: a float cannot hold an epoch time with a
+      fraction such as `.05` exactly, and the error shows in the drift
 - [ ] write tests: recovery of offset at the first event and of drift; `pass`
       within the limit; `finding` for a case whose residuals are derived by
       hand in the comment (a displaced pair does not have a residual equal to
       its displacement)
-- [ ] write tests: `undetermined` for two pairs, for zero time span and for an
-      undeclared `max_residual_s`; precedence does not apply to this skill
+- [ ] write tests: `undetermined` for two pairs, for zero time span and for
+      `max_residual_s` both absent and `null`; precedence does not apply to this
+      skill
 - [ ] write tests for malformed input: non-numeric times, a pair of the wrong
       length, an empty list
 - [ ] implement `scripts/analyze.py`
@@ -498,6 +545,7 @@ is `null`:
 - Modify: `skills/recorder-clock-alignment/SKILL.md`
 - Modify: `tests/cases.json`
 - Modify: `tests/test_input_checks.py`
+- Regenerate: `README.md`, `skills/catalog.json`
 
 - [ ] verify the linear solution, the minimum number of sensors per dimension
       and the treatment of timing and sound-speed error from Wahlberg et al.
@@ -543,6 +591,7 @@ is `null`:
 - Create: `skills/acoustic-units-and-calibration/references/sources.md`
 - Modify: `tests/cases.json`
 - Modify: `tests/test_input_checks.py`
+- Regenerate: `README.md`, `skills/catalog.json`
 
 - [ ] verify from primary sources: the level equation from sensitivity, gain and
       ADC range, including how the full-scale voltage convention enters; the
@@ -558,11 +607,12 @@ is `null`:
       full-scale convention
 - [ ] write tests: `pass`; `finding` for an implausible sign, for clipped
       samples and for uncertainty above the limit
-- [ ] write tests: `undetermined` for each `null` constant, window and band,
-      asserting that no level is returned; for `null` `clipped_samples`; for an
-      undeclared limit; precedence for clipped samples with a `null` constant
-- [ ] write tests for malformed input: each case listed in the scope block, and
-      an empty dict
+- [ ] write tests: `undetermined` for each constant, window and band, absent and
+      `null`, asserting that no level is returned; for `clipped_samples` absent
+      and `null`; for an undeclared limit; precedence for clipped samples with a
+      missing constant
+- [ ] write tests for malformed input: each case listed in the scope block,
+      including an empty `uncertainties_db`, and an empty dict
 - [ ] implement `scripts/analyze.py`
 - [ ] write `SKILL.md`; Related skills: `bioacoustic-analysis`,
       `acoustic-noise-control`; Gotchas: mixing air and water references; a
@@ -582,6 +632,7 @@ is `null`:
 - Create: `skills/annotation-format-conversion/references/sources.md`
 - Modify: `tests/cases.json`
 - Modify: `tests/test_input_checks.py`
+- Regenerate: `README.md`, `skills/catalog.json`
 
 - [ ] verify column names, units, optional columns and view duplication for each
       format from its own documentation: Raven selection tables (start from
@@ -596,16 +647,18 @@ is `null`:
       same selections, and derive the expected events by hand
 - [ ] write tests per format: Raven and BirdNET columns read by header in a
       shuffled order; Audacity read by position with and without the frequency
-      line; BirdNET `score` and file carried into the event; `pass` for each
+      line; BirdNET `score` and file carried into the event; `pass` for each, and
+      for a table without frequencies when `sample_rate_hz` is `null`
 - [ ] write tests: collapsed Raven rows are counted without a finding; `finding`
       when collapsed rows disagree, for `start >= end`, for an event past the
       duration and for a frequency above half the sample rate
 - [ ] write tests: `undetermined` for a missing required column, for
-      `source_files` above one without the two Raven columns, and for a `null`
-      duration or sample rate; precedence for a bad event with a `null`
-      duration
-- [ ] write tests for malformed input: unknown format, empty table, a
-      non-numeric time
+      `source_files` above one without the two Raven columns, for a duration both
+      absent and `null`, for a sample rate both absent and `null` when an event
+      has a frequency, and for a table with only a header row; precedence for a
+      bad event with a `null` duration
+- [ ] write tests for malformed input: unknown format, an empty and a blank
+      `table`, a non-numeric time
 - [ ] implement `scripts/analyze.py` with one small reader per format
 - [ ] write `SKILL.md`; Related skills: `bird-vocalization-segmentation`,
       `birdnet-analysis`; Gotchas: cumulative against file-relative time;
@@ -626,6 +679,7 @@ is `null`:
 - Modify: `skills/annotation-format-conversion/SKILL.md`
 - Modify: `tests/cases.json`
 - Modify: `tests/test_input_checks.py`
+- Regenerate: `README.md`, `skills/catalog.json`
 
 - [ ] verify both coefficients against their sources: Cohen 1960
       (https://doi.org/10.1177/001316446002000104) and Hayes & Krippendorff
@@ -665,6 +719,7 @@ is `null`:
 - Modify: `skills/inter-annotator-agreement/SKILL.md`
 - Modify: `tests/cases.json`
 - Modify: `tests/test_input_checks.py`
+- Regenerate: `README.md`, `skills/catalog.json`
 
 - [ ] verify from primary sources: event-based matching with onset and offset
       tolerances (Mesaros et al. 2016, https://doi.org/10.3390/app6060162); the
@@ -681,9 +736,10 @@ is `null`:
       recall zero with no detection above the threshold is a `finding` when a
       minimum recall is declared; precision zero with no reference events
       likewise
-- [ ] write tests: `undetermined` for a declared minimum whose metric is `null`
-      and for an undeclared minimum; precedence for one label below its minimum
-      and another with a `null` metric
+- [ ] write tests: `undetermined` for a declared minimum whose metric is `null`,
+      for an undeclared minimum, and for `reference` and `detections` both empty
+      with both minimums declared; precedence for one label below its minimum and
+      another with a `null` metric
 - [ ] write tests for malformed input: `start_s` not below `end_s`, a detection
       without `score`, an unknown matching method
 - [ ] implement `scripts/analyze.py`
@@ -710,6 +766,7 @@ is `null`:
 - Modify: `skills/detector-performance-evaluation/SKILL.md`
 - Modify: `tests/cases.json`
 - Modify: `tests/test_input_checks.py`
+- Regenerate: `README.md`, `skills/catalog.json`
 
 - [ ] read Wood & Kahl 2024 (https://doi.org/10.1007/s10336-024-02144-5, author
       copy at
@@ -730,7 +787,8 @@ is `null`:
       `undetermined` for one class, for identical scores, and for complete and
       quasi-complete separation in the expected direction
 - [ ] write tests for malformed input: an outcome that is not 0 or 1, a target
-      outside the open interval from 0 to 1, a missing model version
+      outside the open interval from 0 to 1, a missing model version, an empty
+      `validated`
 - [ ] implement `scripts/analyze.py`
 - [ ] write `SKILL.md`; Related skills: `detector-performance-evaluation`,
       `birdnet-analysis`, `perch-embeddings`; Gotchas: a threshold belongs to
@@ -755,6 +813,7 @@ is `null`:
 - Create: `skills/model-input-contract-check/references/model-registry.json`
 - Modify: `tests/cases.json`
 - Modify: `tests/test_input_checks.py`
+- Regenerate: `README.md`, `skills/catalog.json`
 
 - [ ] read each candidate model's primary page and fill one registry entry per
       full version: BirdNET acoustic models
@@ -769,14 +828,16 @@ is `null`:
       and a date checked
 - [ ] write the example with an invented registry passed in `registry` and one
       deliberate mismatch, so the example does not change when real entries do
-- [ ] write tests with the invented registry: `pass`; `finding` for each kind
-      of mismatch and for mixed checkpoints; the licence fields are echoed; the
-      resampling note
+- [ ] write tests with the invented registry: `pass`, also when the weights
+      licence is `not stated`; `finding` for each kind of mismatch and for mixed
+      checkpoints; the licence fields are echoed; the resampling note
 - [ ] write tests: `undetermined` for an unknown model, an unknown version, a
-      family name without a version, a `null` declared field and a registry
-      field that is `not stated`; precedence for a mismatch with a `null` field
-- [ ] write tests for malformed input: a missing `model`, a non-numeric sample
-      rate, a looked-up registry entry that lacks a field
+      family name with `version` both absent and `null`, a contract field both
+      absent and `null` in `declared`, and a contract field that is `not stated`
+      in the registry entry; precedence for a mismatch with a `null` field
+- [ ] write tests for malformed input: a missing `model`, a `model` without
+      `name`, a non-numeric sample rate, an empty `checkpoint_versions`, a
+      looked-up registry entry that lacks a field
 - [ ] implement `scripts/analyze.py`; it reads the registry next to the skill
       unless the input supplies one
 - [ ] write `SKILL.md` with the registry date stated and the instruction to
@@ -800,6 +861,7 @@ is `null`:
 - Modify: `skills/model-input-contract-check/SKILL.md`
 - Modify: `tests/cases.json`
 - Modify: `tests/test_input_checks.py`
+- Regenerate: `README.md`, `skills/catalog.json`
 
 - [ ] read what each model states about its training archives and data cutoffs:
       https://zenodo.org/records/24362980 and
@@ -809,10 +871,17 @@ is `null`:
 - [ ] write tests: each of the four classes; an upload date equal to the cutoff
       counts as `likely-seen`; archive names that differ only in case or
       punctuation match; counts per class
+- [ ] write tests for an archive listed twice under two spellings, each in both
+      orders of the list: cutoffs before and after the upload date give
+      `likely-seen`; a cutoff before it and a `null` cutoff give `unknown`; a
+      cutoff after it and a `null` cutoff give `likely-seen`; two cutoffs before it
+      give `after-cutoff`
 - [ ] write tests: `pass` only when every item is cleared; `finding` with one
       `likely-seen` item; `undetermined` when an archive is not among the
-      declared sources and `sources_complete` is false, and when a date or
-      cutoff is `null`; precedence for one `likely-seen` and one `unknown`
+      declared sources and `sources_complete` is false, absent or `null`, when an
+      item with a matching source has a `null` upload date, and when a matching
+      source has a `null` cutoff and no matching cutoff is on or after the upload
+      date; precedence for one `likely-seen` and one `unknown`
 - [ ] write tests for malformed input: a date that is not `YYYY-MM-DD` (including
       `20210701`), a missing archive, an empty evaluation list, an empty
       `training_sources`
@@ -838,6 +907,7 @@ is `null`:
 - Modify: `skills/pretraining-contamination-audit/SKILL.md`
 - Modify: `tests/cases.json`
 - Modify: `tests/test_input_checks.py`
+- Regenerate: `README.md`, `skills/catalog.json`
 
 - [ ] verify on creativecommons.org each working statement in the scope block,
       the conditions of each licence and version the table will hold, and the
@@ -853,10 +923,10 @@ is `null`:
       attribution with a `null` recordist
 - [ ] write tests: `undetermined` for a `null` licence, an unrecognized string,
       a string without a version, a combination not in the table, and
-      share-alike with a `null` outbound licence; precedence for a conflict
+      share-alike with no outbound licence, absent and `null`; precedence for a conflict
       together with a `null` licence
-- [ ] write tests for malformed input: duplicate record identifiers, a record
-      without the `license` key, a missing `intended_use`
+- [ ] write tests for malformed input: an empty `records`, duplicate record
+      identifiers, a record without the `license` key, a missing `intended_use`
 - [ ] implement `scripts/analyze.py`
 - [ ] write `SKILL.md` with the not-legal-advice statement; Related skills:
       `pretraining-contamination-audit`, `data-leakage-audit`,
@@ -879,7 +949,8 @@ is `null`:
 - Modify: `skills/bioacoustic-analysis/SKILL.md`
 - Modify: `skills/sequence-grammar-analysis/SKILL.md`
 - Modify: `skills/bird-vocalization-segmentation/SKILL.md`
-- Modify: `README.md`
+- Modify: `README.md` (the whale example; the tables are generated)
+- Regenerate: `skills/catalog.json`
 
 - [ ] write a test that every skill in the `data-readiness` category is named in
       the description or the Related skills section of at least one other
@@ -887,7 +958,8 @@ is `null`:
       no skill names yet
 - [ ] write a test that each of the seven existing skills listed above names the
       new skill given here in its description; run it and see it fail
-- [ ] add a pointer to each description, keeping the pointer it already has:
+- [ ] add a pointer to each description, keeping the pointers it already has and
+      joining the new one with ` or `:
       `turn-taking-analysis` to `recorder-clock-alignment`;
       `birdnet-analysis` to `score-threshold-calibration`;
       `perch-embeddings` to `model-input-contract-check`;
@@ -895,8 +967,15 @@ is `null`:
       `bioacoustic-analysis` to `acoustic-units-and-calibration`;
       `sequence-grammar-analysis` to `inter-annotator-agreement`;
       `bird-vocalization-segmentation` to `annotation-format-conversion`
-- [ ] keep every description within 400 characters and change frontmatter only
-      in those seven skills
+- [ ] keep every description within 400 characters: shorten the trigger phrases or
+      the existing case text to make room, and leave the summary (the text before
+      ` Use when `) unchanged. After stage 1a the descriptions leave this many
+      characters for the new case text, after ` or  (use <new skill>)` is added:
+      `perch-embeddings` -21, `birdnet-analysis` -17, `turn-taking-analysis` -10,
+      `sequence-grammar-analysis` 4, `bird-vocalization-segmentation` 10,
+      `data-leakage-audit` 12, `bioacoustic-analysis` 36. At least the first five
+      need shortening
+- [ ] change frontmatter only in those seven skills
 - [ ] in the README whale example, link "synchronizing" and "assigning callers"
       to the two skills that now do those steps
 - [ ] run `python3 tools/catalog.py`

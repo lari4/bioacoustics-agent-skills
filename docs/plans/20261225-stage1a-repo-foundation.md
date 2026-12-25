@@ -163,7 +163,7 @@ metadata:
 
 `read_frontmatter(text) -> dict` returns top-level scalars as strings,
 `description` decoded with `json.loads`, and `metadata` as `dict[str, str]`
-(two-space indent; a value may be bare or JSON-quoted).
+(two-space indent; a value may be JSON-quoted, or bare if it is plain words).
 
 It raises `ValueError`, with a message that names the problem, for:
 
@@ -174,9 +174,10 @@ It raises `ValueError`, with a message that names the problem, for:
 - a line without a colon, a tab character, a comment line;
 - a `description` that is not a valid JSON string;
 - a nested level deeper than `metadata`, or an empty `metadata` block;
-- a bare metadata value that is a number, such as `template: 2`. Numbers must
-  be quoted, because the Agent Skills specification defines `metadata` as a map
-  of string to string.
+- a bare value that is not plain words, such as `template: 2`, `true` or
+  `MIT # note`. A YAML reader would reject it or read something other than that
+  string, and the Agent Skills specification defines `metadata` as a map of
+  string to string. Such a value must be quoted.
 
 Blank lines inside the frontmatter are ignored.
 
@@ -191,7 +192,9 @@ Blank lines inside the frontmatter are ignored.
 - Exactly one ` Use when ` and exactly one ` Not for ` after it.
 - The `Not for` part holds one or more `(use <skill-name>)` pointers. Each
   names an existing skill directory other than the skill itself.
-- At most 400 characters in total.
+- At most 400 characters in total, on one line, with single spaces.
+- The `Not for` part is one sentence, and a parenthesis that starts with `use`
+  or `used` is only a pointer in the exact form above.
 - Signature: `check_description(name, description, known_names) -> list[str]`.
 
 ### `skills/catalog.json`
@@ -220,8 +223,9 @@ trailing newline so the staleness test is a plain string comparison.
 
 - Everything between `<!-- catalog:start -->` and `<!-- catalog:end -->` is
   generated: one `## <Category title> · <n>` heading and one table per
-  category, columns `Skill` and `When to use it` (the summary, with `|`
-  escaped).
+  category, columns `Skill` and `What it does` (the summary, with `|`
+  escaped). The first version kept the old heading `When to use it`; review
+  changed it, because the summary no longer says when.
 - A category with no skills is omitted.
 - A skill with `status: sources-pending` gets ` (sources pending)` after its
   link, and one explanatory line is generated under the tables when at least
@@ -233,7 +237,8 @@ trailing newline so the staleness test is a plain string comparison.
 - `python3 tools/catalog.py` writes both outputs.
 - The generator raises `ValueError`, naming the skill or the marker, for: a
   skill missing from `tests/cases.json`, missing metadata, an unknown category,
-  a missing headline pattern, a missing, duplicated or reversed marker.
+  a missing headline pattern, a missing, duplicated or reversed marker, a
+  marker inside a summary. An error in the frontmatter names the skill too.
 - Expected one-time change to existing rows: the
   `bird-vocalization-segmentation` row takes the frontmatter sentence.
 
@@ -243,18 +248,20 @@ trailing newline so the staleness test is a plain string comparison.
 | --- | --- | --- |
 | `check_description` | skills with `metadata` | the format above |
 | `check_metadata` | skills with `metadata` | `category`, `status` and `template` present and in the closed vocabularies; `sources-pending` only with template `"2"` |
-| `check_offline` | every `*.py` under `skills/` | every imported top-level module is in the allowlist; no relative import; no call to the bare names `__import__`, `eval`, `exec` or `compile` |
-| `check_template_v2` | skills with `template: "2"` | sections and references as defined below |
+| `check_offline` | every `*.py` under `skills/` | every imported top-level module is in the allowlist; no relative import; no private or module name taken from an allowed module; no use of the bare names `__import__`, `eval`, `exec`, `compile` or `__builtins__` |
+| `check_sections_and_references` | skills with `template: "2"` | sections and references as defined below |
 | `check_sources` | skills with `template: "2"` | the sources table and its agreement with the status |
-| `check_outcome` | output of template 2 helpers | `outcome` is one of `pass`, `finding`, `undetermined`; `reasons` is a list of strings and is non-empty unless the outcome is `pass` |
+| `check_outcome` | output of template 2 helpers | `outcome` is one of `pass`, `finding`, `undetermined`; `reasons` is a list of non-empty strings and has at least one unless the outcome is `pass` |
+| `check_template_rules` | every skill | runs the three checks above when `template` is `"2"`, nothing otherwise |
 
 Import allowlist: `bisect`, `cmath`, `collections`, `csv`, `datetime`,
 `decimal`, `fractions`, `functools`, `heapq`, `io`, `itertools`, `json`,
 `math`, `operator`, `pathlib`, `random`, `re`, `statistics`, `string`, `sys`.
 Anything else, including `os`, `socket`, `urllib`, `http`, `subprocess` and
 `importlib`, fails with a message that names the module or builtin and the
-file. Attribute calls such as `re.compile(...)` are allowed. A file that does
-not parse is reported as a problem, not raised.
+file. Attributes such as `re.compile` are allowed and are not followed, so
+`random._os` is left to review. A file that does not parse is reported as a
+problem, not raised.
 
 ### Version 2 template
 
@@ -274,38 +281,47 @@ skills/<name>/
 `## Local check`, `## Interpretation and handoff`, `## Related skills`,
 `## Gotchas`.
 
-`check_template_v2` requires:
+`check_sections_and_references` requires:
 
-- all six sections present and in order;
+- all six sections present, once each and in order;
+- every code block closed by a fence indented exactly like the opening one, with no
+  line between them indented less, and a blank line above a block that opens on
+  the line of a list marker;
+- no line outside a code block that starts with `<` or contains `<!--`;
 - under `## Related skills`, only bullets of the form
-  `` - `skill-name`: when to use it instead ``; every named skill exists. Other
+  `` - `skill-name`: when to use it instead ``, at least one, without nested
+  bullets or numbered items; every named skill exists and is not the skill itself. Other
   backticked words elsewhere in the file are not treated as skill names;
 - `references/sources.md` exists, and every file under `references/` is named
-  in `SKILL.md` by its relative path, such as `references/sources.md`.
+  in `SKILL.md` by its relative path, such as `references/sources.md`. Hidden
+  files and `__pycache__` are ignored.
 
 `references/sources.md` holds one table with exactly this header:
 
 | Formula or threshold | Source | Checked | Confirmed |
 | --- | --- | --- | --- |
 
-`check_sources` requires: at least one row; `Checked` is a date as
-`YYYY-MM-DD`; `Confirmed` is `yes` or starts with `no`; a row starting with
-`no` exists if and only if the skill's status is `sources-pending`.
+`check_sources` requires: at least one row, on consecutive lines with the
+header; every cell filled; `Checked` is a date as `YYYY-MM-DD` and not in the
+future; `Confirmed` is `yes`, `no`, or `no` with a reason after a colon or comma,
+in lowercase (`not yet` fails); a `no` row exists if and only if the skill's
+status is `sources-pending`. Every line with a pipe outside a code block is read
+as a table row.
 
 ### Version 2 helper contract
 
 Malformed input raises `ValueError` or `KeyError` and nothing else. This is a
 new requirement for version 2, stricter than the existing helpers.
 
-A required key that is absent is malformed input. A key that is present with
-`null` means "not available" and leads to `undetermined` where the skill says
-so.
+A required key that is absent is malformed input. An optional key may be `null`,
+and leaving it out means the same: "not available", which leads to `undetermined`
+where the skill says so. A `null` in a key that may not be `null` is malformed.
 
 Three outcomes, never a pass by default:
 
 - `finding`: a check ran and found a problem.
 - `undetermined`: the input is well formed but a check could not be decided,
-  because a needed value is `null`, because an applicable check had to be
+  because a needed value is not available, because an applicable check had to be
   skipped, or because a numeric quality check has no limit declared by the
   caller. Computed numbers are still returned.
 - `pass`: every applicable check ran and none failed. For a numeric quality
@@ -561,7 +577,7 @@ Every formula and threshold is traced to a primary source in
 - Create: `docs/skill-contract.md`
 - Modify: `CONTRIBUTING.md`
 
-- [x] write tests for `check_template_v2` on synthetic skills: a complete
+- [x] write tests for `check_sections_and_references` on synthetic skills: a complete
       version 2 skill passes; a missing section, sections out of order, a
       related skill that does not exist, a field name in backticks outside
       Related skills that must not be flagged, a missing `references/sources.md`
@@ -573,9 +589,9 @@ Every formula and threshold is traced to a primary source in
 - [x] write tests for `check_outcome`: each valid outcome passes; an unknown
       outcome, a missing `reasons`, `reasons` as a string, a non-string item,
       and empty `reasons` with `finding` or `undetermined` fail
-- [x] implement `check_template_v2`, `check_sources` and `check_outcome`
+- [x] implement `check_sections_and_references`, `check_sources` and `check_outcome`
 - [x] extend the per-skill example test: when `metadata.template` is `"2"`, run
-      `check_template_v2` and `check_sources` on the directory and
+      `check_sections_and_references` and `check_sources` on the directory and
       `check_outcome` on the helper output (no skill uses it yet; the synthetic
       tests cover the code path)
 - [x] write `docs/skill-contract.md` from the Technical Details of this plan:
@@ -621,6 +637,34 @@ Every formula and threshold is traced to a primary source in
 - [x] push `stage1a-repo-foundation` and open a pull request against `main`
       (deferred to the orchestrator, after reviews)
 
+### Changes after review
+
+- ➕ The rules above are stricter than first implemented: bare frontmatter values,
+  single spaces and pointer spelling in descriptions, names taken from allowed
+  modules, unclosed code blocks, dates in the future, contiguous sources rows.
+- ➕ `ContractTests` in `tests/test_checks.py` checks the examples and lists in
+  `docs/skill-contract.md` against the code. It replaces the tests that repeated
+  the category list and the import allowlist.
+- ➕ `check_metadata`, `check_sources` and `check_outcome` no longer take the skill
+  name; their callers name the skill.
+- ➕ The separate test that all real `SKILL.md` files parse (task 3) was removed,
+  because the per-skill example test checks the same.
+- ➕ The generator rejects half of a surrogate pair in a quoted value, and replaces
+  the generated files only after both are written in full to drafts.
+- ➕ The reader of code blocks no longer follows Markdown's list rules. It has one
+  stricter indentation rule, stated under "Code blocks" in the contract, and
+  rejects HTML outside code blocks, not only comments.
+- ➕ A file that is not UTF-8 is reported with its name: by the generator as a
+  `ValueError` that names the skill, by the checks as a problem.
+- ➕ Seven descriptions were reworded where a trigger or a `Not for` case said more
+  than the helper does.
+- ➕ `check_sections_and_references` was first called `check_template_v2`. The new
+  name says what it checks and sets it apart from `check_template_rules`. The tasks
+  above use the new name.
+- ➕ Messages of the checks name the file or part, and the line where the fault has
+  one, and say what to change. The 1024 character limit of task 3 was removed,
+  because `check_description` enforces 400.
+
 ## Post-Completion
 
 **Manual verification**:
@@ -628,7 +672,10 @@ Every formula and threshold is traced to a primary source in
   shape, not whether the trigger phrases are ones a researcher would say or
   whether each `(use ...)` pointer names the right neighbour.
 - Check the rendered README on GitHub: marker comments are invisible, and the
-  tables look as before except for the one row named above.
+  tables look as before except for the one row named above and the column
+  heading `What it does`.
+- Say in the pull request description that the stated minimum Python rose from
+  3.9 to 3.11.
 
 **Deferred to later stages** (deliberately not in this plan):
 - A with-skill and without-skill task set that measures whether the skills
