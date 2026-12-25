@@ -73,11 +73,12 @@ class SkillTests(unittest.TestCase):
 
     def test_suite_imports_from_another_directory(self):
         # Discovery imports every test module; -k then runs one cheap test, so
-        # this test does not start itself again.
+        # this test does not start itself again. The pattern ends at the name:
+        # a bare word would also select every test whose name contains it.
         with tempfile.TemporaryDirectory() as folder:
             result = subprocess.run(
                 [sys.executable, "-m", "unittest", "discover"]
-                + ["-s", str(ROOT / "tests"), "-k", "test_inventory"],
+                + ["-s", str(ROOT / "tests"), "-k", "*.SkillTests.test_inventory"],
                 cwd=folder,
                 capture_output=True,
                 text=True,
@@ -157,12 +158,13 @@ class SkillTests(unittest.TestCase):
                 self.assertEqual(run(name, **data)[key], want)
 
     def test_cross_taxon_status_matches_field_examples(self):
-        claimed = [
+        claimed = {
             skill["name"]
             for skill in build_catalog(ROOT)
             if skill["status"] == "cross-taxon-example"
-        ]
-        self.assertEqual(sorted(claimed), sorted(row[0] for row in FIELD_EXAMPLES))
+        }
+        # A skill may have examples from several taxa, so the names are a set.
+        self.assertEqual(claimed, {row[0] for row in FIELD_EXAMPLES})
 
     def test_guards(self):
         for name, data in [

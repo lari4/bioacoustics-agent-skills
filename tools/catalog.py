@@ -69,7 +69,11 @@ def scalar(label, value):
     if not value:
         raise ValueError(f"frontmatter: missing value: {label}")
     if label == "description" or value.startswith('"'):
-        return json_string(label, value)
+        decoded = json_string(label, value)
+        # Quotes around nothing, or around spaces only, hold no value either.
+        if not decoded.strip():
+            raise ValueError(f"frontmatter: empty value: {label}")
+        return decoded
     if not PLAIN.fullmatch(value) or value.lower() in YAML_WORDS:
         raise ValueError(f"frontmatter: {label} must be quoted: {value}")
     return value

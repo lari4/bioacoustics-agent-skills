@@ -164,6 +164,31 @@ class FrontmatterTests(unittest.TestCase):
             ),
             ("no value", page("name:", *BASE[1:]), "missing value: name"),
             (
+                "quotes around nothing",
+                page(*BASE[:2], 'license: ""'),
+                "empty value: license",
+            ),
+            (
+                "quotes around nothing in metadata",
+                page(*meta, '  status: ""'),
+                "empty value: metadata.status",
+            ),
+            (
+                "quotes around spaces",
+                page(*meta, '  status: "  "'),
+                "empty value: metadata.status",
+            ),
+            (
+                "quotes around an escaped space",
+                page(*BASE[:2], r'license: "\t"'),
+                "empty value: license",
+            ),
+            (
+                "empty description",
+                page("name: demo", 'description: ""'),
+                "empty value: description",
+            ),
+            (
                 "open quote in metadata",
                 page(*meta, '  template: "1'),
                 "metadata.template is not a valid JSON string",

@@ -86,7 +86,7 @@ The reader accepts a small part of YAML and rejects everything else:
   `-`, starting with a letter, with single spaces between words. Everything else
   needs double quotes, as do the words `true`, `false`, `null`, `yes`, `no`,
   `on` and `off`. Write `template: "2"`, not `template: 2`. An empty value is
-  an error.
+  an error, and so are quotes around nothing or around spaces only.
 - `metadata` is a block of keys indented by two spaces, with nothing nested
   deeper.
 
@@ -246,7 +246,7 @@ The rules for the body:
 - `## Related skills` holds only bullets of the form
   `` - `skill-name`: when to use it instead ``, at least one. A long bullet may
   continue on indented lines, but it has no bullets or numbered items of its own.
-  Each skill named exists and is not this one.
+  The section has no code block. Each skill named exists and is not this one.
 - Words in backticks in other sections are not read as skill names.
 - If the file states a minimum Python version in the form used in the README
   (`Python 3.<n>+`), it must be the lowest version tested in CI.
@@ -300,7 +300,8 @@ rows below are invented:
 
 - The file holds one table with exactly these four column names, and at least
   one row. The rows are on consecutive lines. Every cell is filled, and every row
-  starts and ends with a pipe.
+  starts and ends with a pipe. No line of the table is indented by four or more
+  columns, where Markdown shows it as code.
 - `Checked` is the date you read the source, as `YYYY-MM-DD`. It is not in the
   future; one day ahead is accepted, for authors in an earlier time zone than the
   test machine.

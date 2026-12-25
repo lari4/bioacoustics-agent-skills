@@ -36,7 +36,7 @@ SOURCES_FILE = "references/sources.md"
 SOURCES_HEADER = ["Formula or threshold", "Source", "Checked", "Confirmed"]
 OUTCOMES = ("pass", "finding", "undetermined")
 
-HEADING = re.compile(r"## +(.+?) *")
+HEADING = re.compile(r"##[ \t]+(.+?)[ \t]*")
 LIST_MARKER = r"(?:[-*+]|[0-9]+[.)]) +"
 # The line that opens a fenced code block, with any list markers before the fence.
 # A backtick fence has no other backtick on its line; otherwise it is inline code.
@@ -169,7 +169,8 @@ def check_offline(path, source):
     """
     try:
         tree = ast.parse(source)
-    except SyntaxError as error:
+    # Python 3.11.0 to 3.11.3 raise ValueError for a null byte, not SyntaxError.
+    except (SyntaxError, ValueError) as error:
         return [f"{path}: does not parse: {error}"]
     return [
         f"{path}: line {node.lineno}: {problem}"
@@ -239,10 +240,23 @@ def section_lines(lines, title):
     return takewhile(lambda item: not HEADING.fullmatch(item[1]), numbered)
 
 
-def related_problems(name, lines, known_names):
+def related_problems(name, written, lines, known_names):
+    """Check the bullets of Related skills.
+
+    written holds the lines of the page as they are in the file, and lines the
+    same lines with fenced code blanked.
+    """
     bullets, above = [], ""
     for number, line in section_lines(lines, "Related skills"):
-        if above.strip() and CONTINUATION.match(line):
+        # Only a line of a code block differs from the line that was written.
+        if line != written[number - 1]:
+            problem = (
+                "a code block is not allowed in this section; "
+                "write its text as a bullet or move the block"
+            )
+            return [f"line {number}: Related skills: {problem}"]
+        # A tab after a list marker counts as the space that Markdown reads.
+        if above.strip() and CONTINUATION.match(line.expandtabs(4)):
             bullets[-1][1] += f" {line.strip()}"
         elif line.strip():
             bullets.append([number, line])
@@ -304,7 +318,8 @@ def check_sections_and_references(folder, known_names):
             f"{', '.join(SECTIONS)}; found: {', '.join(found)}"
         )
     if "Related skills" in found:
-        problems += related_problems(folder.name, lines, known_names)
+        written = text.split("\n")
+        problems += related_problems(folder.name, written, lines, known_names)
     return [
         *(f"SKILL.md: {problem}" for problem in problems),
         *reference_problems(folder, text),
@@ -350,6 +365,16 @@ def check_sources(text, status):
         return [f"sources.md: {problem}" for problem in problems]
     # Every line with a pipe belongs to the table, so no row is skipped unread.
     numbers = [number for number, line in enumerate(lines) if "|" in line]
+    # Markdown shows a line indented by four columns as code, not as a table row.
+    indented = [
+        number for number in numbers if lines[number].expandtabs(4).startswith("    ")
+    ]
+    if indented:
+        return [
+            f"sources.md: line {number + 1}: a table line must not be indented by "
+            "four or more columns, where Markdown shows it as code"
+            for number in indented
+        ]
     table = [table_cells(lines[number]) for number in numbers]
     if (
         len(table) < 2

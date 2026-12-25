@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from datetime import date, timedelta
 from pathlib import Path
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILLS = ROOT / "skills"
@@ -280,6 +281,13 @@ class OfflineTests(ProblemTests):
             with self.subTest(source=source):
                 self.assert_problem(self.check(source), "demo.py: does not parse")
 
+    def test_null_byte_before_python_3_11_4(self):
+        # Python 3.11.0 to 3.11.3 raise ValueError where later versions raise
+        # SyntaxError, so the old error is raised here on every version.
+        error = ValueError("source code string cannot contain null bytes")
+        with mock.patch("checks.ast.parse", side_effect=error):
+            self.assert_problem(self.check("x = 1\0"), "demo.py: does not parse")
+
 
 class TemplateTests(ProblemTests):
     def setUp(self):
@@ -326,15 +334,21 @@ class TemplateTests(ProblemTests):
         )
 
     def test_repeated_section(self):
-        self.assert_problem(
-            self.check(Gotchas="None.\n\n## Procedure\n\nAgain."),
-            "expected each section once",
-        )
+        for heading in ["## Procedure", "##\tProcedure"]:
+            with self.subTest(heading=heading):
+                self.assert_problem(
+                    self.check(Gotchas=f"None.\n\n{heading}\n\nAgain."),
+                    "expected each section once",
+                )
 
     def test_heading_level_and_spaces(self):
         self.check()
         page = (self.folder / "SKILL.md").read_text(encoding="utf-8")
-        for heading, count in [("##  Procedure  ", 0), ("### Procedure", 1)]:
+        for heading, count in [
+            ("##  Procedure  ", 0),
+            ("##\tProcedure\t", 0),
+            ("### Procedure", 1),
+        ]:
             with self.subTest(heading=heading):
                 self.write("SKILL.md", page.replace("## Procedure", heading))
                 problems = check_sections_and_references(self.folder, NAMES)
@@ -459,6 +473,7 @@ class TemplateTests(ProblemTests):
             "- `other`: when it is\n  long.\n\n- `third`: when `end_s` is known.",
             "- `other`: when the level is\n  -5 dB or less.",
             "- `other`: when the level is\n  1.5 dB or less.",
+            "- `other`: when it is\n\tlong.",
         ]:
             with self.subTest(text=text):
                 self.assertEqual(self.related(text), [])
@@ -488,6 +503,9 @@ class TemplateTests(ProblemTests):
             "1. `missing`: when asking.",
             "  1. `missing`: when asking.",
             "   2) `missing`: when asking.",
+            "  -\t`missing`: when asking.",
+            "\t- `missing`: when asking.",
+            "  1.\t`missing`: when asking.",
             "\n  A paragraph.",
         ]:
             with self.subTest(line=line):
@@ -495,6 +513,23 @@ class TemplateTests(ProblemTests):
                 self.assert_problem(
                     self.related(f"- `third`: when asking.\n{line}"),
                     f"SKILL.md: line {number}: Related skills: expected '- `skill-name`",
+                )
+
+    def test_code_block_in_related_skills(self):
+        bullet = "- `third`: when asking."
+        for text, line in [
+            (f"{bullet}\n```\n- `missing`: when asking.\n```", 25),
+            (f"{bullet}\n\n```sh\npython3 scripts/analyze.py\n```", 26),
+            (f"{bullet}\n\n  ~~~\n  Use `missing`.\n  ~~~", 26),
+            (f"```\nUse `missing`.\n```\n\n{bullet}", 24),
+            (f"- ```\n  x\n  ```\n\n{bullet}", 24),
+            ("```\n\n```", 24),
+        ]:
+            with self.subTest(text=text):
+                self.assert_problem(
+                    self.related(text),
+                    f"SKILL.md: line {line}: Related skills: a code block is not "
+                    "allowed in this section",
                 )
 
     def test_empty_related_skills(self):
@@ -589,6 +624,8 @@ class SourcesTests(ProblemTests):
         self.assertEqual(self.check(ROW), [])
         self.assertEqual(self.check(ROW, "\nA closing note.\n"), [])
         self.assertEqual(self.check(ROW, "\n```sh\na | b\n```\n"), [])
+        # Markdown still reads a line indented by up to three columns as a row.
+        self.assertEqual(self.check(ROW, f"   {ROW}"), [])
         for marker in LIST_MARKERS:
             with self.subTest(marker=marker):
                 indent = " " * len(marker.expandtabs(4))
@@ -628,6 +665,27 @@ class SourcesTests(ProblemTests):
                 self.assert_problem(
                     check_sources(text, "checked"), "sources.md: expected one table"
                 )
+
+    def test_table_line_indented_as_code(self):
+        message = "a table line must not be indented by four or more columns"
+        for indent in ["    ", "\t", "  \t", "      "]:
+            with self.subTest(indent=indent):
+                # The only unconfirmed row is the one that Markdown shows as code.
+                self.assert_problem(
+                    self.check(ROW, indent + PENDING, status="sources-pending"),
+                    f"sources.md: line 6: {message}",
+                )
+                self.assert_problem(
+                    self.check(ROW, indent + ROW), f"sources.md: line 6: {message}"
+                )
+        table = "".join(f"    {line}\n" for line in (SOURCES + ROW).splitlines()[2:])
+        self.assertEqual(
+            check_sources(f"# Sources\n\n{table}", "checked"),
+            [
+                f"sources.md: line {number}: {message}, where Markdown shows it as code"
+                for number in (3, 4, 5)
+            ],
+        )
 
     def test_hidden_table(self):
         self.assert_problem(
