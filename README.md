@@ -1,6 +1,6 @@
 # Bioacoustics Agent Skills
 
-**29 portable skills for studying animal sounds, from field recordings to evidence review.**
+**30 portable skills for studying animal sounds, from field recordings to evidence review.**
 
 Use these workflows with whale codas, frog choruses, bat pulses, bird song,
 insect stridulation or other animal signals. Choose a method by the question,
@@ -93,12 +93,13 @@ or translation system is included.
 | [negative-result-reporting](skills/negative-result-reporting/SKILL.md) | Distinguish imprecise negative findings from intervals confined to a negligible effect region. |
 | [scientific-claim-audit](skills/scientific-claim-audit/SKILL.md) | Trace manuscript claims to evidence and flag unsupported causal or semantic language. |
 
-## Data readiness · 2
+## Data readiness · 3
 
 | Skill | What it does |
 | --- | --- |
 | [recorder-clock-alignment](skills/recorder-clock-alignment/SKILL.md) | Estimate the offset and drift between two recorder clocks from shared sync events. |
 | [tdoa-localization](skills/tdoa-localization/SKILL.md) (sources pending) | Locate a sound source from arrival times at several sensors and check that the time differences are physically possible. |
+| [acoustic-units-and-calibration](skills/acoustic-units-and-calibration/SKILL.md) (sources pending) | Convert digital full-scale levels to calibrated sound levels with explicit references, or name the missing calibration constant. |
 
 Sources pending: at least one formula or threshold is not yet confirmed against a primary source.
 

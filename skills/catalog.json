@@ -260,6 +260,15 @@
       "status": "sources-pending",
       "template": "2",
       "path": "skills/tdoa-localization/SKILL.md"
+    },
+    {
+      "name": "acoustic-units-and-calibration",
+      "summary": "Convert digital full-scale levels to calibrated sound levels with explicit references, or name the missing calibration constant.",
+      "description": "Convert digital full-scale levels to calibrated sound levels with explicit references, or name the missing calibration constant. Use when reporting SPL, peak level or sound exposure level, checking hydrophone or microphone sensitivity, gain and ADC range, or comparing levels in air and water. Not for clipping, DC offset or low level in uncalibrated recordings (use bioacoustic-analysis).",
+      "category": "data-readiness",
+      "status": "sources-pending",
+      "template": "2",
+      "path": "skills/acoustic-units-and-calibration/SKILL.md"
     }
   ]
 }

@@ -257,6 +257,7 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   the exposure reference in air, are taken from the verified source.
 - `finding`: a sensitivity in decibels whose sign is implausible for its unit;
   `clipped_samples` above zero; combined uncertainty above `max_uncertainty_db`.
+  With an implausible sign no level is returned.
 - `undetermined`: any calibration constant, the window or the band is not
   available, in which case no level is returned and the missing items are listed;
   `clipped_samples` is not available (the clipping check was skipped);
@@ -266,7 +267,12 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   combined uncertainty within the declared limit.
 - Malformed: unknown medium or unit, RMS above peak, non-positive voltage, a
   negative value in `mV/Pa`, a band with low at or above high, an empty
-  `uncertainties_db` (a caller who has no component uncertainty gives `null`).
+  `uncertainties_db` (a caller who has no component uncertainty gives `null`);
+  also a fraction of full scale that is 0, negative or above 1, and a window
+  that is not above zero.
+- The output echoes the window and the band next to the levels, and levels are
+  rounded to six decimals. The unit `dB re 1 V/µPa` is accepted with either the
+  micro sign or the Greek letter mu.
 
 **`annotation-format-conversion`**
 - Input: `format` (`raven`, `audacity` or `birdnet`), `table` (the file content
@@ -610,33 +616,49 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
 - Modify: `tests/test_input_checks.py`
 - Regenerate: `README.md`, `skills/catalog.json`
 
-- [ ] verify from primary sources: the level equation from sensitivity, gain and
+- [x] verify from primary sources: the level equation from sensitivity, gain and
       ADC range, including how the full-scale voltage convention enters; the
       reference quantities for air and water for each of the three levels; the
       plausible sign of each sensitivity unit; the combination of
       uncertainties. Start from https://scikit-maad.github.io/spl.html and
       https://rtbecard.gitlab.io/papamv2/basic-use.html and trace each to the
       standard or paper it cites
-- [ ] record which ISO 18405 definitions could be read in open form and which
+      ⚠️ confirmed: the level equation and the full-scale convention
+      (scikit-maad source; the PAMGuide code of Merchant et al. 2015, which
+      scikit-maad cites; a Teledyne RESON hydrophone FAQ), the references in air
+      and water for the three levels (ASA/ANSI terminology database, the open
+      preview of ISO 18405:2017, Merchant et al. 2015 Table 2) and the root sum
+      of squares (JCGM 100:2008). Not confirmed: no source read states a sign
+      rule for a sensitivity, only negative examples, so that row is `no`.
+      PAPAM cites no standard or paper. Appendix S1 of Merchant et al. 2015,
+      which holds the equations, could not be opened; its main text was read.
+      The skill is `sources-pending`
+- [x] record which ISO 18405 definitions could be read in open form and which
       could not; mark unconfirmed rows `no`
-- [ ] write the example and tests with round-number constants so each level is
+      ⚠️ read in the open preview: the Introduction with Table 1 of reference
+      values, and entries 3.1.1.1 to 3.1.3.9 (sound pressure, zero-to-peak and
+      peak-to-peak sound pressure, mean-square sound pressure, sound exposure).
+      Not read: clause 3.2 with the level definitions themselves; the ISO
+      Online Browsing Platform answered 403. `references/sources.md` lists both
+      and has a `no` row for clause 3.2
+- [x] write the example and tests with round-number constants so each level is
       derivable by hand, one case in water and one in air, and one for each
       full-scale convention
-- [ ] write tests: `pass`; `finding` for an implausible sign, for clipped
+- [x] write tests: `pass`; `finding` for an implausible sign, for clipped
       samples and for uncertainty above the limit
-- [ ] write tests: `undetermined` for each constant, window and band, absent and
+- [x] write tests: `undetermined` for each constant, window and band, absent and
       `null`, asserting that no level is returned; for `clipped_samples` absent
       and `null`; for an undeclared limit; precedence for clipped samples with a
       missing constant
-- [ ] write tests for malformed input: each case listed in the scope block,
+- [x] write tests for malformed input: each case listed in the scope block,
       including an empty `uncertainties_db`, and an empty dict
-- [ ] implement `scripts/analyze.py`
-- [ ] write `SKILL.md`; Related skills: `bioacoustic-analysis`,
+- [x] implement `scripts/analyze.py`
+- [x] write `SKILL.md`; Related skills: `bioacoustic-analysis`,
       `acoustic-noise-control`; Gotchas: mixing air and water references; a
       level without its window and band; frequency-dependent sensitivity;
       recorders that publish an end-to-end figure with a different sign
-- [ ] add the `tests/cases.json` entry, run `python3 tools/catalog.py`
-- [ ] run tests - must pass before task 5
+- [x] add the `tests/cases.json` entry, run `python3 tools/catalog.py`
+- [x] run tests - must pass before task 5
 
 ### Task 5: Add `annotation-format-conversion`
 

@@ -1,0 +1,23 @@
+{
+  "medium": "water",
+  "rms_fraction_fs": 0.01,
+  "peak_fraction_fs": 0.1,
+  "adc_full_scale_v": 2,
+  "full_scale_convention": "peak-to-peak",
+  "gain_db": 20,
+  "sensitivity": {
+    "value": -180,
+    "unit": "dB re 1 V/µPa"
+  },
+  "averaging_window_s": 10,
+  "band_hz": [
+    100,
+    10000
+  ],
+  "clipped_samples": 0,
+  "uncertainties_db": [
+    0.3,
+    0.4
+  ],
+  "max_uncertainty_db": 1
+}

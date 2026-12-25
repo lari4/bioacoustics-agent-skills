@@ -129,5 +129,9 @@
   "tdoa-localization": [
     "outcome",
     "pass"
+  ],
+  "acoustic-units-and-calibration": [
+    "outcome",
+    "pass"
   ]
 }
