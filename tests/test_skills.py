@@ -3,6 +3,7 @@ import re
 import runpy
 import subprocess
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -15,6 +16,29 @@ def run(name, **kwargs):
     return runpy.run_path(str(SKILLS / name / "scripts/analyze.py"))["analyze"](kwargs)
 
 
+def published_markdown(root):
+    # Local notes, virtual environments and nested worktrees are not published.
+    # Untracked Markdown under docs/ and skills/ is still checked, by design.
+    return [
+        root / "README.md",
+        root / "CONTRIBUTING.md",
+        *sorted((root / "docs").glob("**/*.md")),
+        *sorted((root / "skills").glob("**/*.md")),
+    ]
+
+
+def broken_links(files):
+    broken = []
+    for file in files:
+        for link in re.findall(r"\]\(([^)]+)\)", file.read_text()):
+            if link.startswith("https://"):
+                continue
+            path = link.partition("#")[0]
+            if path and not (file.parent / path).exists():
+                broken.append(f"{file}: {link}")
+    return broken
+
+
 class SkillTests(unittest.TestCase):
     def test_inventory(self):
         self.assertEqual(len(CASES), 27)
@@ -22,10 +46,47 @@ class SkillTests(unittest.TestCase):
         catalog = (ROOT / "README.md").read_text()
         for name in CASES:
             self.assertIn(f"(skills/{name}/SKILL.md)", catalog)
-        for file in ROOT.rglob("*.md"):
-            for path in re.findall(r"\]\(([^)]+)\)", file.read_text()):
-                if not path.startswith("https://"):
-                    self.assertTrue((file.parent / path).exists(), path)
+        self.assertEqual(broken_links(published_markdown(ROOT)), [])
+
+    def test_links_only_in_published_markdown(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            published = {
+                "README.md": "[ok](docs/guide.md) [web](https://example.org/x)",
+                "CONTRIBUTING.md": "[ok](README.md)",
+                "docs/guide.md": "[ok](../README.md)",
+                "docs/plans/plan.md": "[ok](../guide.md)",
+                "skills/one/SKILL.md": "[broken](missing.md)",
+            }
+            unpublished = {
+                "NOTES.md": "[broken](missing.md)",
+                ".claude/worktrees/copy/README.md": "[broken](missing.md)",
+            }
+            for name, text in {**published, **unpublished}.items():
+                (root / name).parent.mkdir(parents=True, exist_ok=True)
+                (root / name).write_text(text)
+            files = published_markdown(root)
+            self.assertEqual(
+                sorted(f.relative_to(root).as_posix() for f in files),
+                sorted(published),
+            )
+            self.assertEqual(
+                broken_links(files), [f"{root / 'skills/one/SKILL.md'}: missing.md"]
+            )
+
+    def test_link_fragments(self):
+        with tempfile.TemporaryDirectory() as folder:
+            page = Path(folder) / "page.md"
+            page.write_text("[self](#section) [ok](page.md#section)")
+            self.assertEqual(broken_links([page]), [])
+            page.write_text("[self](#section) [broken](missing.md#section)")
+            self.assertEqual(broken_links([page]), [f"{page}: missing.md#section"])
+
+    def test_non_https_link_must_resolve(self):
+        with tempfile.TemporaryDirectory() as folder:
+            page = Path(folder) / "page.md"
+            page.write_text("[web](https://example.org) [plain](http://example.org)")
+            self.assertEqual(broken_links([page]), [f"{page}: http://example.org"])
 
     def test_field_examples(self):
         for name, taxon, key, want in [

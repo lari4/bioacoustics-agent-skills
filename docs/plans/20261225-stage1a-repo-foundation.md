@@ -343,19 +343,19 @@ Every formula and threshold is traced to a primary source in
 **Files:**
 - Modify: `tests/test_skills.py`
 
-- [ ] write a test that builds a temporary tree with a broken relative link in
+- [x] write a test that builds a temporary tree with a broken relative link in
       a published file and another in an unpublished file, and asserts that
       only the published one is reported
-- [ ] write tests for fragments: `file.md#section` is resolved as `file.md`, and
+- [x] write tests for fragments: `file.md#section` is resolved as `file.md`, and
       a link that is only `#section` is skipped
-- [ ] add `published_markdown(root)` returning `README.md`, `CONTRIBUTING.md`,
+- [x] add `published_markdown(root)` returning `README.md`, `CONTRIBUTING.md`,
       `docs/**/*.md` and `skills/**/*.md`, and a link checker that takes a file
       list; use them in `test_inventory` in place of `ROOT.rglob("*.md")`
-- [ ] keep the existing rule: a link that does not start with `https://` must
+- [x] keep the existing rule: a link that does not start with `https://` must
       resolve to an existing path
-- [ ] note in a comment that untracked Markdown under `docs/` and `skills/` is
+- [x] note in a comment that untracked Markdown under `docs/` and `skills/` is
       still checked, by design
-- [ ] run tests in the working checkout (not a clean export) - must pass before
+- [x] run tests in the working checkout (not a clean export) - must pass before
       task 2
 
 ### Task 2: Make Python 3.11 the stated and tested minimum
