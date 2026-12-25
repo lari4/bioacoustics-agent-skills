@@ -209,15 +209,22 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
 
 **`tdoa-localization`**
 - Input: `sensors` (name to coordinates in metres, all 2-D or all 3-D),
-  `arrivals_s` (name to arrival time of the same call), `sound_speed_m_s`,
-  `sound_speed_uncertainty_m_s`, `timing_uncertainty_s`, optional
-  `max_residual_s` and `max_position_shift_m`.
-- Working statement to verify: with unknown emission time, the linear solution
-  needs at least four sensors in 2-D and five in 3-D.
-- Computes:
+  `arrivals_s` (name to arrival time of the same call; it names every sensor and
+  no other), `sound_speed_m_s`, `sound_speed_uncertainty_m_s`,
+  `timing_uncertainty_s`, optional `max_residual_s` and `max_position_shift_m`.
+  The first sensor listed is the reference. An empty `sensors` is malformed.
+- Verified: with unknown emission time, the linear solution needs four sensors
+  in 2-D and five in 3-D. The equation, the minimum and the pair bound were
+  read in Inamdar (2025, arXiv:2501.01076v2) and in the OpenSoundscape source.
+  The two papers task 3 names could not be read (Wahlberg et al. 2001 only as
+  an abstract; Spiesberger & Fristrup 1990 not at all), so the skill ships as
+  `sources-pending`: the slack, the position shift and the pivot tolerance are
+  the helper's own and have no source.
+- Computes, in exact fractions:
   - pair feasibility with slack: an arrival-time difference is impossible when
     it exceeds separation divided by (sound speed minus its uncertainty), plus
-    the combined timing uncertainty of the two arrivals;
+    twice the timing uncertainty, which is read as the largest error of one
+    arrival;
   - a linear least-squares position;
   - arrival-time residuals in seconds: observed difference to the reference
     sensor minus the difference implied by the solved position;
@@ -227,9 +234,11 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   position is returned; worst residual above `max_residual_s`; largest shift
   above `max_position_shift_m`.
 - `undetermined`: too few sensors for the requested dimension; an
-  ill-conditioned system, detected by a scaled pivot below a stated tolerance
-  (this covers collinear and coplanar layouts and a source on a symmetry axis
-  of the array); a limit not declared.
+  ill-conditioned system, detected by a pivot of the normal equations below
+  1e-12 of the diagonal entry it started from (this covers collinear and
+  coplanar layouts and a source on a symmetry axis of the array); a system that
+  becomes ill-conditioned when an input is moved by its uncertainty, so that no
+  shift can be given; a limit not declared.
 - `pass`: all pairs feasible, a well-conditioned solution, residual and shift
   within the declared limits.
 
@@ -550,38 +559,43 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
 - Modify: `tests/test_input_checks.py`
 - Regenerate: `README.md`, `skills/catalog.json`
 
-- [ ] verify the linear solution, the minimum number of sensors per dimension
+- [x] verify the linear solution, the minimum number of sensors per dimension
       and the treatment of timing and sound-speed error from Wahlberg et al.
       2001 (https://doi.org/10.1121/1.1329619) and Spiesberger & Fristrup 1990
       (https://doi.org/10.1086/285035)
-- [ ] build the example from a known source and an asymmetric sensor layout with
+      ⚠️ neither paper could be read: the first is open only as an abstract,
+      the second returned 403. The linear solution, the minimum and the pair
+      bound were verified against Inamdar (2025, arXiv:2501.01076v2) and the
+      OpenSoundscape source instead. The treatment of error is not verified,
+      so its rows are `no` and the skill is `sources-pending`
+- [x] build the example from a known source and an asymmetric sensor layout with
       integer distances, so arrival times and position are exact. Candidate to
       re-check: sensors at (3, 4), (-5, 12), (8, -15), (-24, -7) with the
       source at the origin, distances 5, 13, 17, 25
-- [ ] write tests: recovery of the position in 2-D and in 3-D; residuals near
+- [x] write tests: recovery of the position in 2-D and in 3-D; residuals near
       zero for consistent input; `pass` within both limits
-- [ ] write tests for the position shift by property and by independent
+- [x] write tests for the position shift by property and by independent
       recomputation in the test, not by hand: zero uncertainty gives zero
       shift, and the reported shift equals the largest of the recomputed ones
-- [ ] write tests: `finding` when one arrival is moved so a pair becomes
+- [x] write tests: `finding` when one arrival is moved so a pair becomes
       impossible, naming the pair and returning no position; a source in line
       with a pair is not flagged; `finding` above each limit
-- [ ] write tests: `undetermined` for too few sensors, for collinear sensors,
+- [x] write tests: `undetermined` for too few sensors, for collinear sensors,
       for a four-sensor rectangle with the source on a symmetry axis, and for
       an undeclared limit; precedence for two sensors with an impossible pair
-- [ ] write tests for malformed input: mixed 2-D and 3-D coordinates, an arrival
+- [x] write tests for malformed input: mixed 2-D and 3-D coordinates, an arrival
       for an unknown sensor, non-positive sound speed
-- [ ] implement `scripts/analyze.py` with a small pure-Python linear solver
-- [ ] write `SKILL.md`; Related skills: `recorder-clock-alignment`,
+- [x] implement `scripts/analyze.py` with a small pure-Python linear solver
+- [x] write `SKILL.md`; Related skills: `recorder-clock-alignment`,
       `turn-taking-analysis`, `individual-identity-control`; Gotchas: sound
       speed varies with temperature in air and with depth in water; a 2-D
       solution is biased when source and sensors differ in depth or height;
       poor geometry outside the array; the same call must be identified on
       every sensor
-- [ ] add `tdoa-localization` to the Related skills of
+- [x] add `tdoa-localization` to the Related skills of
       `recorder-clock-alignment`
-- [ ] add the `tests/cases.json` entry, run `python3 tools/catalog.py`
-- [ ] run tests - must pass before task 4
+- [x] add the `tests/cases.json` entry, run `python3 tools/catalog.py`
+- [x] run tests - must pass before task 4
 
 ### Task 4: Add `acoustic-units-and-calibration`
 

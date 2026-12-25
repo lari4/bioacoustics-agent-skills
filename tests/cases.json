@@ -125,5 +125,9 @@
   "recorder-clock-alignment": [
     "outcome",
     "pass"
+  ],
+  "tdoa-localization": [
+    "outcome",
+    "pass"
   ]
 }

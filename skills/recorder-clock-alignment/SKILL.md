@@ -117,6 +117,8 @@ checked.
 
 - `turn-taking-analysis`: when the clocks agree and the question is the gaps and
   overlaps between callers.
+- `tdoa-localization`: when the clocks agree and the question is where the
+  source of a call was.
 
 ## Gotchas
 

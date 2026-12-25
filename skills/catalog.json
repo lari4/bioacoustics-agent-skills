@@ -251,6 +251,15 @@
       "status": "checked",
       "template": "2",
       "path": "skills/recorder-clock-alignment/SKILL.md"
+    },
+    {
+      "name": "tdoa-localization",
+      "summary": "Locate a sound source from arrival times at several sensors and check that the time differences are physically possible.",
+      "description": "Locate a sound source from arrival times at several sensors and check that the time differences are physically possible. Use when locating a calling animal with a hydrophone or microphone array, checking whether two arrivals can belong to one call, or asking how far sound-speed and timing error move a position. Not for offset and drift between recorder clocks (use recorder-clock-alignment).",
+      "category": "data-readiness",
+      "status": "sources-pending",
+      "template": "2",
+      "path": "skills/tdoa-localization/SKILL.md"
     }
   ]
 }

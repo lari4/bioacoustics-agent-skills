@@ -1,0 +1,150 @@
+"""Locate a sound source from arrival times and check that they are possible."""
+
+import json
+import math
+import sys
+from fractions import Fraction
+from itertools import combinations
+from pathlib import Path
+
+# The linear system is ill-conditioned when a pivot of its normal equations is
+# below this share of the diagonal entry it started from: the squared sine of
+# the angle between one column of the system and the columns before it.
+PIVOT_TOLERANCE = Fraction(1, 10**12)
+ILL = "the linear system is ill-conditioned"
+SETTINGS = ("sound_speed_m_s", "sound_speed_uncertainty_m_s", "timing_uncertainty_s")
+LIMITS = (  # Each limit, then the key, name and unit of the output it judges.
+    ("max_residual_s", "worst_residual_s", "worst residual", "s"),
+    ("max_position_shift_m", "largest_position_shift_m", "largest position shift", "m"),
+)
+
+
+def check(ok, message):
+    if not ok:
+        raise ValueError(message)
+
+
+def exact(x, name):
+    """Return a JSON number as a fraction; a boolean is not a number."""
+    ok = type(x) in (float, int) and -math.inf < x < math.inf
+    check(ok, f"{name} must be a finite number")
+    return Fraction(x)
+
+
+def distance(a, b):
+    return math.sqrt(sum((p - q) ** 2 for p, q in zip(a, b)))
+
+
+def solve(points, times, speed):
+    """Return the least-squares position, or None if the equations do not fix it."""
+    # With the first sensor at the origin, a sensor at p that is e metres farther
+    # from the source s gives p . s + e * R = (|p|^2 - e^2) / 2, where R is the
+    # distance from s to the first sensor. The unknowns are s and R.
+    rows = []
+    for point, time in zip(points[1:], times[1:]):
+        offset = [a - b for a, b in zip(point, points[0])]
+        extra = speed * (time - times[0])
+        rows.append(offset + [extra, (sum(a * a for a in offset) - extra**2) / 2])
+    size = len(points[0]) + 1
+    # Normal equations: one row per unknown, with the right-hand side last.
+    normal = [
+        [sum(row[i] * row[j] for row in rows) for j in range(size + 1)]
+        for i in range(size)
+    ]
+    for k in range(size):
+        if normal[k][k] <= PIVOT_TOLERANCE * sum(row[k] ** 2 for row in rows):
+            return None
+        for i in set(range(size)) - {k}:
+            factor = normal[i][k] / normal[k][k]
+            normal[i] = [a - factor * b for a, b in zip(normal[i], normal[k])]
+    # Each row now holds one unknown. The last one, R, is not returned.
+    return [row[-1] / row[k] + c for k, (row, c) in enumerate(zip(normal, points[0]))]
+
+
+def locate(d):
+    check(isinstance(d, dict), "the input must be a JSON object")
+    sensors, arrivals = d["sensors"], d["arrivals_s"]
+    check(isinstance(sensors, dict) and sensors, "sensors must be an object, not empty")
+    same = isinstance(arrivals, dict) and set(arrivals) == set(sensors)
+    check(same, "arrivals_s must be an object that names every sensor and no other")
+    names, points = list(sensors), list(sensors.values())
+    alike = all(isinstance(p, list) and len(p) == len(points[0]) for p in points)
+    check(alike and len(points[0]) in (2, 3), "sensors must be all 2-D or all 3-D")
+    size, count = len(points[0]), len(names)
+    points = [[exact(v, f"a coordinate of {n}") for v in sensors[n]] for n in names]
+    times = [exact(arrivals[n], f"the arrival at {n}") for n in names]
+    speed, speed_error, time_error = (exact(d[key], key) for key in SETTINGS)
+    check(speed > speed_error >= 0, f"{SETTINGS[0]} must be above {SETTINGS[1]} >= 0")
+    check(time_error >= 0, "timing_uncertainty_s must not be negative")
+    limits = {key: d.get(key) for key, *_ in LIMITS}
+    for key, limit in limits.items():
+        check(limit is None or exact(limit, key) >= 0, f"{key} must not be negative")
+
+    # A pair is impossible when its arrivals differ by more than sound needs
+    # between the two sensors at the slowest speed, plus both timing errors.
+    reasons, impossible, slow = [], [], speed - speed_error
+    for (a, p, t), (b, q, u) in combinations(zip(names, points, times), 2):
+        excess = (abs(t - u) - 2 * time_error) * slow
+        if excess > 0 and excess**2 > sum((v - w) ** 2 for v, w in zip(p, q)):
+            largest = float(distance(p, q) / slow + 2 * time_error)
+            impossible.append([a, b])
+            reasons.append(
+                f"arrivals at {a} and {b} differ by {float(abs(t - u)):.6f} s, "
+                f"above the largest possible {largest:.6f} s"
+            )
+
+    out = dict.fromkeys(["position_m", "residuals_s", *(n for _, n, *_ in LIMITS)])
+    solved = None if impossible or count < size + 2 else solve(points, times, speed)
+    if count < size + 2:
+        reasons.append(f"too few sensors: {count} given, {size + 2} needed in {size}-D")
+    elif impossible:
+        reasons.append("no position is solved while an arrival-time pair is impossible")
+    elif solved is None:
+        reasons.append(f"{ILL}: the position is not fixed")
+    else:
+        out["position_m"] = [float(v) for v in solved]
+        ranges = [distance(solved, point) for point in points]
+        out["residuals_s"] = {
+            name: float(time - times[0]) - (far - ranges[0]) / float(speed)
+            for name, time, far in list(zip(names, times, ranges))[1:]
+        }
+        out["worst_residual_s"] = max(abs(r) for r in out["residuals_s"].values())
+        # Move the sound speed, then each arrival time, up and down by its
+        # uncertainty, one at a time, and solve again.
+        trials = [solve(points, times, speed + sign * speed_error) for sign in (1, -1)]
+        for k in range(count):
+            for step in (time_error, -time_error):
+                moved = times[:k] + [times[k] + step] + times[k + 1 :]
+                trials.append(solve(points, moved, speed))
+        if None in trials:
+            reasons.append(f"{ILL} when an input is moved by its uncertainty")
+        else:
+            out["largest_position_shift_m"] = max(distance(solved, t) for t in trials)
+    finding = bool(impossible)
+    for key, name, label, unit in LIMITS:
+        if limits[key] is None:
+            reasons.append(f"{key} is not declared, so the {label} was not judged")
+        elif out[name] is not None and out[name] > limits[key]:
+            finding = True
+            text = f"{label} {out[name]:.6f} {unit} exceeds {key} {limits[key]:.6f}"
+            reasons.append(text)
+    outcome = "finding" if finding else "undetermined" if reasons else "pass"
+    head = dict(outcome=outcome, reasons=reasons, reference_sensor=names[0])
+    return dict(head, impossible_pairs=impossible, **out)
+
+
+def analyze(d):
+    try:
+        return locate(d)
+    except OverflowError:  # A number too large for a float.
+        raise ValueError("the numbers are too large to report") from None
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 2:
+        sys.exit("Usage: python3 analyze.py INPUT.json")
+    try:
+        payload = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+        print(json.dumps(analyze(payload), indent=2, allow_nan=False))
+    except (OSError, ValueError, TypeError, LookupError, AttributeError) as error:
+        sys.exit(f"Input error: {error}")

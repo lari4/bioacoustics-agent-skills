@@ -1,0 +1,19 @@
+{
+  "sensors": {
+    "h1": [788, 584],
+    "h2": [20, 1352],
+    "h3": [1268, -1240],
+    "h4": [-1804, -472]
+  },
+  "arrivals_s": {
+    "h1": 12.3125,
+    "h2": 12.8125,
+    "h3": 13.0625,
+    "h4": 13.5625
+  },
+  "sound_speed_m_s": 1536,
+  "sound_speed_uncertainty_m_s": 8,
+  "timing_uncertainty_s": 0.001,
+  "max_residual_s": 0.002,
+  "max_position_shift_m": 10
+}
