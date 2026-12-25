@@ -1,7 +1,11 @@
 ---
 name: soundscape-analysis
-description: "Compare acoustic activity across sites after accounting for unequal recording effort."
+description: "Compare acoustic activity across sites after accounting for unequal recording effort. Use when comparing the share of recorded time with sound activity between ponds, reefs or forest plots, or when recorders ran for different lengths of time. Not for call rates in different behaviors such as resting or flight (use context-signal-association)."
 license: MIT
+metadata:
+  category: bioacoustics
+  status: cross-taxon-example
+  template: "1"
 ---
 
 # Soundscape effort

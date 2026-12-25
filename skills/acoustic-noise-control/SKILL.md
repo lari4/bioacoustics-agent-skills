@@ -1,7 +1,11 @@
 ---
 name: acoustic-noise-control
-description: "Estimate excess signal power using matched background windows and flag noise-limited measurements."
+description: "Estimate excess signal power using matched background windows and flag noise-limited measurements. Use when estimating the signal-to-noise ratio of a call, subtracting background power, or deciding whether a call is too faint against wind, rain or ship noise to measure. Not for clipping, DC offset or other recording faults (use bioacoustic-analysis)."
 license: MIT
+metadata:
+  category: bioacoustics
+  status: checked
+  template: "1"
 ---
 
 # Background noise

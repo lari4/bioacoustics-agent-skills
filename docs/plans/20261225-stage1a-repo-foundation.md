@@ -435,18 +435,18 @@ Every formula and threshold is traced to a primary source in
 - Modify: `skills/soundscape-analysis/SKILL.md`
 - Modify: `skills/acoustic-noise-control/SKILL.md`
 
-- [ ] add a test asserting that these eight names carry a `metadata` block; run
+- [x] add a test asserting that these eight names carry a `metadata` block; run
       it and see it fail
-- [ ] rewrite each description in the three-part format: keep the current
+- [x] rewrite each description in the three-part format: keep the current
       frontmatter sentence as the summary, add trigger phrases a researcher
       would actually type, add the nearest confusable skill in `(use ...)`
-- [ ] add `metadata.category: bioacoustics`, `metadata.template: "1"` and
+- [x] add `metadata.category: bioacoustics`, `metadata.template: "1"` and
       `metadata.status` (`cross-taxon-example` for `soundscape-analysis`,
       `acoustic-feature-extraction` and `bird-vocalization-segmentation`;
       `checked` for the rest)
-- [ ] change nothing below the frontmatter and nothing in `scripts/` or
+- [x] change nothing below the frontmatter and nothing in `scripts/` or
       `examples/`
-- [ ] run tests - must pass before task 6
+- [x] run tests - must pass before task 6
 
 ### Task 6: Migrate the ten animal-communication skills
 

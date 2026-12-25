@@ -14,6 +14,16 @@ SUMMARY = "Do a thing."
 TRIGGERS = "Use when doing it or asking how."
 POINTER = "Not for another thing (use other)."
 METADATA = {"category": "bioacoustics", "status": "checked", "template": "1"}
+MIGRATED = [
+    "bioacoustic-analysis",
+    "bird-vocalization-segmentation",
+    "spectrogram-analysis",
+    "acoustic-feature-extraction",
+    "birdnet-analysis",
+    "perch-embeddings",
+    "soundscape-analysis",
+    "acoustic-noise-control",
+]
 
 
 class ProblemTests(unittest.TestCase):
@@ -173,6 +183,12 @@ class MetadataTests(ProblemTests):
 
 
 class RepositoryTests(unittest.TestCase):
+    def test_migrated_skills_have_metadata(self):
+        for name in MIGRATED:
+            with self.subTest(skill=name):
+                text = (SKILLS / name / "SKILL.md").read_text(encoding="utf-8")
+                self.assertIn("metadata", read_frontmatter(text))
+
     def test_migrated_skills(self):
         # Skills without a metadata block are not migrated yet.
         names = {file.parent.name for file in SKILLS.glob("*/SKILL.md")}

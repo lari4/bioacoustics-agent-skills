@@ -1,7 +1,11 @@
 ---
 name: acoustic-feature-extraction
-description: "Extract interpretable spectral features from one annotated vocalization or frame."
+description: "Extract interpretable spectral features from one annotated vocalization or frame. Use when measuring peak frequency, spectral centroid, spread or 85 percent rolloff of a call from its power spectrum. Not for computing the spectrum from raw samples (use spectrogram-analysis) or for embeddings from a trained model (use perch-embeddings)."
 license: MIT
+metadata:
+  category: bioacoustics
+  status: cross-taxon-example
+  template: "1"
 ---
 
 # Acoustic features
