@@ -404,23 +404,23 @@ Every formula and threshold is traced to a primary source in
 - Create: `tools/checks.py`
 - Create: `tests/test_checks.py`
 
-- [ ] write tests for `check_description` on synthetic input: a valid
+- [x] write tests for `check_description` on synthetic input: a valid
       description with one pointer; a valid one with two pointers; a summary
       without a final period; a missing `Use when`; two `Use when`; a missing
       `Not for`; no pointer; a pointer to a skill that does not exist; a
       self-pointer; 401 characters
-- [ ] write tests for `check_metadata`: a valid block; missing `category`;
+- [x] write tests for `check_metadata`: a valid block; missing `category`;
       missing `status`; missing `template`; unknown category; unknown status;
       `validated` rejected; template `"3"` rejected; `sources-pending` with
       template `"1"`
-- [ ] add `CATEGORIES` (slug, title, order), `STATUSES` and `TEMPLATES` to
+- [x] add `CATEGORIES` (slug, title, order), `STATUSES` and `TEMPLATES` to
       `tools/catalog.py`
-- [ ] implement `check_description` and `check_metadata` in `tools/checks.py`,
+- [x] implement `check_description` and `check_metadata` in `tools/checks.py`,
       importing the vocabularies from `catalog`
-- [ ] write the repository test: every skill that already has a `metadata`
+- [x] write the repository test: every skill that already has a `metadata`
       block passes both linters (none do yet, so it passes trivially and
       tightens as tasks 5 to 7 land)
-- [ ] run tests - must pass before task 5
+- [x] run tests - must pass before task 5
 
 ### Task 5: Migrate the eight bioacoustics skills
 

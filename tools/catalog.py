@@ -5,6 +5,15 @@ import re
 
 KEYS = ("name", "description", "license", "metadata")
 
+# Slug to title, in the order the README shows the categories.
+CATEGORIES = {
+    "bioacoustics": "Bioacoustics",
+    "animal-communication": "Animal communication",
+    "research-quality": "Research quality",
+}
+STATUSES = ("checked", "cross-taxon-example", "sources-pending")
+TEMPLATES = ("1", "2")
+
 
 def frontmatter_lines(text):
     lines = text.split("\n")
