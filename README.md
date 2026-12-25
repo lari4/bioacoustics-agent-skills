@@ -97,7 +97,17 @@ or translation system is included.
 ## Verification
 
 Run `python3 -m unittest discover -s tests -v` from the repository root.
-Tests cover every worked example, invalid input, numerical checks and field scenarios.
+The suite checks that:
+
+- every worked example gives its recorded result, and selected skills also
+  give the expected result on a cross-taxon example;
+- every helper rejects empty input, and selected helpers are also
+  tested on invalid values and edge cases;
+- the tables above and `skills/catalog.json` match the skill files;
+- every description says when to use the skill and names an existing alternative;
+- helper scripts import only an approved list of offline standard-library modules;
+- the Python version stated here and in the skills is the lowest one tested in CI.
+
 These checks establish software behavior. Scientific validation requires
 independent labeled data from the target species and recording conditions.
 

@@ -612,13 +612,14 @@ Every formula and threshold is traced to a primary source in
 
 ### Task 12: [Final] Update documentation and open the pull request
 
-- [ ] update the README "Verification" section to say what the suite now checks:
+- [x] update the README "Verification" section to say what the suite now checks:
       examples, invalid input, catalog freshness, description format, the
       offline import rule and the stated Python version
-- [ ] move this plan to `docs/plans/completed/`; leave the stage 1b plan in
-      `docs/plans/`
-- [ ] run the full suite once more after the documentation edits
-- [ ] push `stage1a-repo-foundation` and open a pull request against `main`
+- [x] move this plan to `docs/plans/completed/`; leave the stage 1b plan in
+      `docs/plans/` (deferred to the orchestrator, after reviews)
+- [x] run the full suite once more after the documentation edits
+- [x] push `stage1a-repo-foundation` and open a pull request against `main`
+      (deferred to the orchestrator, after reviews)
 
 ## Post-Completion
 
