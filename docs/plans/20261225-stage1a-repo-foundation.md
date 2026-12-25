@@ -593,20 +593,20 @@ Every formula and threshold is traced to a primary source in
 
 ### Task 11: Verify acceptance criteria
 
-- [ ] adding a throwaway template 1 skill directory with a `tests/cases.json`
+- [x] adding a throwaway template 1 skill directory with a `tests/cases.json`
       entry and running the generator makes the suite pass with no edit to any
       test file; remove the throwaway afterwards
-- [ ] editing one description by hand without running the generator makes the
+- [x] editing one description by hand without running the generator makes the
       staleness test fail; revert the edit
-- [ ] the suite passes in a working checkout that has untracked Markdown outside
+- [x] the suite passes in a working checkout that has untracked Markdown outside
       `docs/` and `skills/`, and on a clean export made with `git archive`
-- [ ] for each of the 27 `SKILL.md` files, the text after the closing `---`
+- [x] for each of the 27 `SKILL.md` files, the text after the closing `---`
       equals the same text on `main` once `Python 3.9+` is replaced with
       `Python 3.11+`; check with a short script, not with `git diff --stat`
-- [ ] `git diff main --name-only -- skills/` lists only `SKILL.md` files and
+- [x] `git diff main --name-only -- skills/` lists only `SKILL.md` files and
       `skills/catalog.json`
-- [ ] `tests/cases.json` is unchanged
-- [ ] run the full suite on both CI interpreters:
+- [x] `tests/cases.json` is unchanged
+- [x] run the full suite on both CI interpreters:
       `mise exec python@3.11 -- python -m unittest discover -s tests -v` and
       `mise exec python@3.13 -- python -m unittest discover -s tests -v`
 
