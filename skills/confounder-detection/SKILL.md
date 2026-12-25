@@ -1,7 +1,11 @@
 ---
 name: confounder-detection
-description: "Screen for imbalance in a categorical nuisance factor between two groups."
+description: "Screen for imbalance in a categorical nuisance factor between two groups. Use when asking whether recorder model, site, season or another category is unevenly spread between two groups of calls, or which categories occur in only one group. Not for labels that depend on which animal is calling (use individual-identity-control)."
 license: MIT
+metadata:
+  category: research-quality
+  status: checked
+  template: "1"
 ---
 
 # Covariate overlap

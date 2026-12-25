@@ -1,7 +1,11 @@
 ---
 name: negative-result-reporting
-description: "Distinguish imprecise negative findings from intervals confined to a negligible effect region."
+description: "Distinguish imprecise negative findings from intervals confined to a negligible effect region. Use when writing up a non-significant result, or asking whether a confidence interval rules out effects large enough to matter or is too wide to tell. Not for checking an interval against a minimum effect predicted in one direction (use hypothesis-falsification)."
 license: MIT
+metadata:
+  category: research-quality
+  status: checked
+  template: "1"
 ---
 
 # Negative findings

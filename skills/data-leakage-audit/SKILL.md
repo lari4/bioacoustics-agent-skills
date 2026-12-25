@@ -1,7 +1,11 @@
 ---
 name: data-leakage-audit
-description: "Find recording, caller, session or content identifiers shared across evaluation splits."
+description: "Find recording, caller, session or content identifiers shared across evaluation splits. Use when checking whether the same animal, recording or session is in both training and test data, or planning a split grouped by animal or recording. Not for asking how well caller ID alone predicts the label (use individual-identity-control)."
 license: MIT
+metadata:
+  category: research-quality
+  status: checked
+  template: "1"
 ---
 
 # Split leakage

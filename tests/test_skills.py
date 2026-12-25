@@ -14,6 +14,24 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 from catalog import read_frontmatter  # noqa: E402
 
+# Skill, taxon file in examples/, output field, independently derived value.
+FIELD_EXAMPLES = [
+    ("turn-taking-analysis", "whales", "gaps_s", [-0.25, 0.5]),
+    (
+        "soundscape-analysis",
+        "frogs",
+        "fraction",
+        {"pond-west": 1 / 3, "pond-east": 0.5},
+    ),
+    ("acoustic-feature-extraction", "bats", "centroid_hz", 40000),
+    (
+        "bird-vocalization-segmentation",
+        "insects",
+        "intervals_s",
+        [[0.002, 0.006], [0.01, 0.014]],
+    ),
+]
+
 
 def run(name, **kwargs):
     return runpy.run_path(str(SKILLS / name / "scripts/analyze.py"))["analyze"](kwargs)
@@ -121,24 +139,18 @@ class SkillTests(unittest.TestCase):
             self.assertEqual(stated_python([one, two]), {9, 11})
 
     def test_field_examples(self):
-        for name, taxon, key, want in [
-            ("turn-taking-analysis", "whales", "gaps_s", [-0.25, 0.5]),
-            (
-                "soundscape-analysis",
-                "frogs",
-                "fraction",
-                {"pond-west": 1 / 3, "pond-east": 0.5},
-            ),
-            ("acoustic-feature-extraction", "bats", "centroid_hz", 40000),
-            (
-                "bird-vocalization-segmentation",
-                "insects",
-                "intervals_s",
-                [[0.002, 0.006], [0.01, 0.014]],
-            ),
-        ]:
-            data = json.loads((ROOT / f"examples/{taxon}.json").read_text())
-            self.assertEqual(run(name, **data)[key], want)
+        for name, taxon, key, want in FIELD_EXAMPLES:
+            with self.subTest(skill=name):
+                data = json.loads((ROOT / f"examples/{taxon}.json").read_text())
+                self.assertEqual(run(name, **data)[key], want)
+
+    def test_cross_taxon_status_matches_field_examples(self):
+        claimed = []
+        for name in CASES:
+            front = read_frontmatter((SKILLS / name / "SKILL.md").read_text())
+            if front.get("metadata", {}).get("status") == "cross-taxon-example":
+                claimed.append(name)
+        self.assertEqual(sorted(claimed), sorted(row[0] for row in FIELD_EXAMPLES))
 
     def test_guards(self):
         for name, data in [

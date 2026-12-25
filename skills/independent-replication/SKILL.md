@@ -1,7 +1,11 @@
 ---
 name: independent-replication
-description: "Check replication sample separation and agreement within a declared numeric tolerance."
+description: "Check replication sample separation and agreement within a declared numeric tolerance. Use when comparing the effect in a new dataset with the original estimate, or checking whether two studies share animals, colonies or recordings. Not for overlap between training and test splits (use data-leakage-audit)."
 license: MIT
+metadata:
+  category: research-quality
+  status: checked
+  template: "1"
 ---
 
 # Independent replication

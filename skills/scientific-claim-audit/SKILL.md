@@ -1,7 +1,11 @@
 ---
 name: scientific-claim-audit
-description: "Trace manuscript claims to evidence and flag unsupported causal or semantic language."
+description: "Trace manuscript claims to evidence and flag unsupported causal or semantic language. Use when checking a draft paper for claims without evidence, causal wording the study design does not support, or statements about what a call means. Not for checking one prediction against its interval (use hypothesis-falsification) or for reporting a non-significant result (use negative-result-reporting)."
 license: MIT
+metadata:
+  category: research-quality
+  status: checked
+  template: "1"
 ---
 
 # Claim audit

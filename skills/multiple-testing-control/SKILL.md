@@ -1,7 +1,11 @@
 ---
 name: multiple-testing-control
-description: "Adjust a complete family of p-values with Holm or Benjamini-Hochberg corrections."
+description: "Adjust a complete family of p-values with Holm or Benjamini-Hochberg corrections. Use when many call features, call types or sites were each tested and the p-values need correcting, or choosing between family-wise error and false discovery rate control. Not for computing a p-value from paired differences (use permutation-testing)."
 license: MIT
+metadata:
+  category: research-quality
+  status: checked
+  template: "1"
 ---
 
 # Multiple testing

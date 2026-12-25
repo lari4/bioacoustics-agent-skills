@@ -1,7 +1,11 @@
 ---
 name: permutation-testing
-description: "Compute an exact two-sided sign-flip p-value for a small paired study."
+description: "Compute an exact two-sided sign-flip p-value for a small paired study. Use when testing paired differences, such as playback minus control for each animal, with at most 18 pairs, or looking for an exact alternative to a paired t-test. Not for shuffling call order within bouts (use null-model-design) or for correcting many p-values (use multiple-testing-control)."
 license: MIT
+metadata:
+  category: research-quality
+  status: checked
+  template: "1"
 ---
 
 # Paired permutation test

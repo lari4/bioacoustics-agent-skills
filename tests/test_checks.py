@@ -14,26 +14,6 @@ SUMMARY = "Do a thing."
 TRIGGERS = "Use when doing it or asking how."
 POINTER = "Not for another thing (use other)."
 METADATA = {"category": "bioacoustics", "status": "checked", "template": "1"}
-MIGRATED = [
-    "bioacoustic-analysis",
-    "bird-vocalization-segmentation",
-    "spectrogram-analysis",
-    "acoustic-feature-extraction",
-    "birdnet-analysis",
-    "perch-embeddings",
-    "soundscape-analysis",
-    "acoustic-noise-control",
-    "animal-communication-analysis",
-    "vocal-repertoire-discovery",
-    "unsupervised-unit-discovery",
-    "sequence-grammar-analysis",
-    "turn-taking-analysis",
-    "information-theory-analysis",
-    "context-signal-association",
-    "individual-identity-control",
-    "cross-species-comparison",
-    "compositionality-testing",
-]
 
 
 class ProblemTests(unittest.TestCase):
@@ -193,25 +173,27 @@ class MetadataTests(ProblemTests):
 
 
 class RepositoryTests(unittest.TestCase):
-    def test_migrated_skills_have_metadata(self):
-        for name in MIGRATED:
-            with self.subTest(skill=name):
-                text = (SKILLS / name / "SKILL.md").read_text(encoding="utf-8")
-                self.assertIn("metadata", read_frontmatter(text))
+    @classmethod
+    def setUpClass(cls):
+        cls.skills = {
+            file.parent.name: read_frontmatter(file.read_text(encoding="utf-8"))
+            for file in sorted(SKILLS.glob("*/SKILL.md"))
+        }
 
-    def test_migrated_skills(self):
-        # Skills without a metadata block are not migrated yet.
-        names = {file.parent.name for file in SKILLS.glob("*/SKILL.md")}
-        for name in sorted(names):
-            text = (SKILLS / name / "SKILL.md").read_text(encoding="utf-8")
-            front = read_frontmatter(text)
-            if "metadata" not in front:
-                continue
+    def test_every_skill_passes(self):
+        for name, front in self.skills.items():
             with self.subTest(skill=name):
+                self.assertEqual(check_metadata(name, front.get("metadata", {})), [])
                 self.assertEqual(
-                    check_description(name, front["description"], names), []
+                    check_description(name, front["description"], set(self.skills)), []
                 )
-                self.assertEqual(check_metadata(name, front["metadata"]), [])
+
+    def test_summaries_are_unique(self):
+        names = {}
+        for name, front in self.skills.items():
+            summary = front["description"].split(" Use when ")[0]
+            names.setdefault(summary, []).append(name)
+        self.assertEqual([group for group in names.values() if len(group) > 1], [])
 
 
 if __name__ == "__main__":

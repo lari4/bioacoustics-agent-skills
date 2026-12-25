@@ -487,21 +487,21 @@ Every formula and threshold is traced to a primary source in
 - Modify: `skills/negative-result-reporting/SKILL.md`
 - Modify: `skills/scientific-claim-audit/SKILL.md`
 
-- [ ] replace the explicit-names test with the general rule: every skill has a
+- [x] replace the explicit-names test with the general rule: every skill has a
       `metadata` block and passes both linters; run it and see it fail on the
       nine remaining skills
-- [ ] write a test that no two skills share the same summary
-- [ ] move the list of skills in `test_field_examples` to a module constant and
+- [x] write a test that no two skills share the same summary
+- [x] move the list of skills in `test_field_examples` to a module constant and
       write a test that the skills with status `cross-taxon-example` are exactly
       that list
-- [ ] rewrite each description in the three-part format; pay particular
+- [x] rewrite each description in the three-part format; pay particular
       attention to the pairs an agent confuses most: `permutation-testing` and
       `null-model-design`, `hypothesis-falsification` and
       `negative-result-reporting`, `data-leakage-audit` and
       `individual-identity-control`
-- [ ] add `metadata.category: research-quality`, `metadata.template: "1"` and
+- [x] add `metadata.category: research-quality`, `metadata.template: "1"` and
       `metadata.status: checked`
-- [ ] run tests - must pass before task 8
+- [x] run tests - must pass before task 8
 
 ### Task 8: Generate the catalog and remove the hard-coded count
 
