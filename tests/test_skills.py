@@ -39,6 +39,20 @@ def broken_links(files):
     return broken
 
 
+def stated_python(files):
+    return {
+        int(minor)
+        for file in files
+        for minor in re.findall(r"Python 3\.(\d+)\+", file.read_text())
+    }
+
+
+def ci_python(workflow):
+    # Compare minor versions as numbers: as text, 3.9 sorts after 3.10.
+    matrix = re.search(r"^\s*python: \[(.*)\]$", workflow, re.MULTILINE)
+    return [int(minor) for minor in re.findall(r"'3\.(\d+)'", matrix[1])]
+
+
 class SkillTests(unittest.TestCase):
     def test_inventory(self):
         self.assertEqual(len(CASES), 27)
@@ -87,6 +101,21 @@ class SkillTests(unittest.TestCase):
             page = Path(folder) / "page.md"
             page.write_text("[web](https://example.org) [plain](http://example.org)")
             self.assertEqual(broken_links([page]), [f"{page}: http://example.org"])
+
+    def test_stated_python_is_lowest_tested(self):
+        # Plans under docs/plans/ quote older versions and are not scanned.
+        files = [ROOT / "README.md", *sorted(SKILLS.glob("**/*.md"))]
+        workflow = (ROOT / ".github/workflows/test.yml").read_text()
+        self.assertEqual(stated_python(files), {min(ci_python(workflow))})
+
+    def test_python_version_readers(self):
+        self.assertEqual(ci_python("  python: ['3.13', '3.9', '3.10']\n"), [13, 9, 10])
+        with tempfile.TemporaryDirectory() as folder:
+            one, two = Path(folder) / "one.md", Path(folder) / "two.md"
+            one.write_text("Needs Python 3.11+ here. Tested on Python 3.13.")
+            two.write_text("Needs Python 3.9+.")
+            self.assertEqual(stated_python([one]), {11})
+            self.assertEqual(stated_python([one, two]), {9, 11})
 
     def test_field_examples(self):
         for name, taxon, key, want in [

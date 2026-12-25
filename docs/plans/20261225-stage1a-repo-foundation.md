@@ -366,15 +366,15 @@ Every formula and threshold is traced to a primary source in
 - Modify: `skills/*/SKILL.md` (27 files, one phrase each)
 - Modify: `tests/test_skills.py`
 
-- [ ] write a test that every `Python 3.<n>+` phrase in `README.md` and in
+- [x] write a test that every `Python 3.<n>+` phrase in `README.md` and in
       `skills/**/*.md` names the same version, and that it equals the lowest
       entry of the CI matrix read from `.github/workflows/test.yml` (plan files
       under `docs/plans/` are not scanned; they quote the old version)
-- [ ] run the test and see it fail on the current 3.9 against 3.10 mismatch
-- [ ] replace `Python 3.9+` with `Python 3.11+` in `README.md` and in the body
+- [x] run the test and see it fail on the current 3.9 against 3.10 mismatch
+- [x] replace `Python 3.9+` with `Python 3.11+` in `README.md` and in the body
       of the 27 `SKILL.md` files; change nothing else in those bodies
-- [ ] change the CI matrix from `['3.10', '3.13']` to `['3.11', '3.13']`
-- [ ] run tests - must pass before task 3
+- [x] change the CI matrix from `['3.10', '3.13']` to `['3.11', '3.13']`
+- [x] run tests - must pass before task 3
 
 ### Task 3: Add the frontmatter reader
 

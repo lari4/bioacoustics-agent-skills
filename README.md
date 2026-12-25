@@ -41,7 +41,7 @@ when redistributing. In a new agent session, try:
 > calculate switch gaps and list the metadata needed to test response timing.
 
 The instructions can also be read directly. Each skill ships a JSON example,
-a worked result and a small offline Python 3.9+ standard-library tool.
+a worked result and a small offline Python 3.11+ standard-library tool.
 No keys, network access or model downloads are required for these checks.
 The examples are illustrative, not empirical findings. Tools consume prepared
 data (samples, features, scores or annotations). BirdNET and Perch inference
