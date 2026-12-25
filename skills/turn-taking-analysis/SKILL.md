@@ -1,7 +1,11 @@
 ---
 name: turn-taking-analysis
-description: "Quantify between-caller gaps and overlaps for adjacent vocalizations."
+description: "Quantify between-caller gaps and overlaps for adjacent vocalizations. Use when measuring the silence between one animal's call and the next caller, or counting overlaps between consecutive calls of different animals. Not for whether responses are more frequent after a signal (use animal-communication-analysis) or for the order of call types (use sequence-grammar-analysis)."
 license: MIT
+metadata:
+  category: animal-communication
+  status: cross-taxon-example
+  template: "1"
 ---
 
 # Turn timing
@@ -22,7 +26,7 @@ request them or return a plan. Never substitute example values for study data.
 
 ## Local check
 
-From this skill directory, run the standard-library Python 3.9+ helper.
+From this skill directory, run the standard-library Python 3.11+ helper.
 Replace the example path with a prepared JSON file for actual analysis.
 
 ```sh

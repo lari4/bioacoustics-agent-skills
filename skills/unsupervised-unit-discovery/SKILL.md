@@ -1,7 +1,11 @@
 ---
 name: unsupervised-unit-discovery
-description: "Discover candidate vocal units by deterministic clustering of small embedding sets."
+description: "Discover candidate vocal units by deterministic clustering of small embedding sets. Use when grouping unlabeled calls into candidate types, running k-means on embeddings or acoustic features, or clustering again with another k. Not for ranking clips by similarity to one example (use perch-embeddings) or for counting types in calls already labeled (use vocal-repertoire-discovery)."
 license: MIT
+metadata:
+  category: animal-communication
+  status: checked
+  template: "1"
 ---
 
 # Candidate units
@@ -22,7 +26,7 @@ request them or return a plan. Never substitute example values for study data.
 
 ## Local check
 
-From this skill directory, run the standard-library Python 3.9+ helper.
+From this skill directory, run the standard-library Python 3.11+ helper.
 Replace the example path with a prepared JSON file for actual analysis.
 
 ```sh

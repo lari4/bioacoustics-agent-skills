@@ -1,7 +1,11 @@
 ---
 name: acoustic-noise-control
-description: "Estimate excess signal power using matched background windows and flag noise-limited measurements."
+description: "Estimate excess signal power using matched background windows and flag noise-limited measurements. Use when estimating the signal-to-noise ratio of a call, subtracting background power, or deciding whether a call is too faint against wind, rain or ship noise to measure. Not for clipping, DC offset or other recording faults (use bioacoustic-analysis)."
 license: MIT
+metadata:
+  category: bioacoustics
+  status: checked
+  template: "1"
 ---
 
 # Background noise
@@ -22,7 +26,7 @@ request them or return a plan. Never substitute example values for study data.
 
 ## Local check
 
-From this skill directory, run the standard-library Python 3.9+ helper.
+From this skill directory, run the standard-library Python 3.11+ helper.
 Replace the example path with a prepared JSON file for actual analysis.
 
 ```sh

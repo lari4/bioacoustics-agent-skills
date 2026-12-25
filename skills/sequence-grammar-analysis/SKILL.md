@@ -1,7 +1,11 @@
 ---
 name: sequence-grammar-analysis
-description: "Measure first-order transition probabilities within annotated vocal bouts."
+description: "Measure first-order transition probabilities within annotated vocal bouts. Use when asking which call, note or syllable tends to follow which, or building a transition matrix from labeled songs or call sequences. Not for making shuffled sequences to compare against (use null-model-design) or for the timing of calls between animals (use turn-taking-analysis)."
 license: MIT
+metadata:
+  category: animal-communication
+  status: checked
+  template: "1"
 ---
 
 # Transition structure
@@ -22,7 +26,7 @@ request them or return a plan. Never substitute example values for study data.
 
 ## Local check
 
-From this skill directory, run the standard-library Python 3.9+ helper.
+From this skill directory, run the standard-library Python 3.11+ helper.
 Replace the example path with a prepared JSON file for actual analysis.
 
 ```sh

@@ -1,7 +1,11 @@
 ---
 name: acoustic-feature-extraction
-description: "Extract interpretable spectral features from one annotated vocalization or frame."
+description: "Extract interpretable spectral features from one annotated vocalization or frame. Use when measuring peak frequency, spectral centroid, spread or 85 percent rolloff of a call from its power spectrum. Not for computing the spectrum from raw samples (use spectrogram-analysis) or for embeddings from a trained model (use perch-embeddings)."
 license: MIT
+metadata:
+  category: bioacoustics
+  status: cross-taxon-example
+  template: "1"
 ---
 
 # Acoustic features
@@ -22,7 +26,7 @@ request them or return a plan. Never substitute example values for study data.
 
 ## Local check
 
-From this skill directory, run the standard-library Python 3.9+ helper.
+From this skill directory, run the standard-library Python 3.11+ helper.
 Replace the example path with a prepared JSON file for actual analysis.
 
 ```sh

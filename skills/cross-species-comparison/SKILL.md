@@ -1,7 +1,11 @@
 ---
 name: cross-species-comparison
-description: "Compare a common acoustic trait across species while weighting individuals equally."
+description: "Compare a common acoustic trait across species while weighting individuals equally. Use when comparing peak frequency, call duration or another measured trait between species, or when some individuals contributed more calls than others. Not for measuring spectral features of a call (use acoustic-feature-extraction) or for imbalance in recorder or site between two groups (use confounder-detection)."
 license: MIT
+metadata:
+  category: animal-communication
+  status: checked
+  template: "1"
 ---
 
 # Species comparisons
@@ -22,7 +26,7 @@ request them or return a plan. Never substitute example values for study data.
 
 ## Local check
 
-From this skill directory, run the standard-library Python 3.9+ helper.
+From this skill directory, run the standard-library Python 3.11+ helper.
 Replace the example path with a prepared JSON file for actual analysis.
 
 ```sh

@@ -1,7 +1,11 @@
 ---
 name: null-model-design
-description: "Generate a seeded null sequence preserving label counts and length within each bout."
+description: "Generate a seeded null sequence preserving label counts and length within each bout. Use when shuffling call, note or syllable labels within each song or bout, or building a random baseline for call order. Not for a p-value from paired differences (use permutation-testing) or for transition probabilities in the observed sequences (use sequence-grammar-analysis)."
 license: MIT
+metadata:
+  category: research-quality
+  status: checked
+  template: "1"
 ---
 
 # Constrained shuffles
@@ -22,7 +26,7 @@ request them or return a plan. Never substitute example values for study data.
 
 ## Local check
 
-From this skill directory, run the standard-library Python 3.9+ helper.
+From this skill directory, run the standard-library Python 3.11+ helper.
 Replace the example path with a prepared JSON file for actual analysis.
 
 ```sh

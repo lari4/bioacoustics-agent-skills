@@ -1,7 +1,11 @@
 ---
 name: compositionality-testing
-description: "Test generalization to unseen call combinations using paired predictions from competing models."
+description: "Test generalization to unseen call combinations using paired predictions from competing models. Use when asking whether the outcome for a new call combination can be predicted from its component calls, or comparing an additive model with a baseline on held-out call pairs. Not for how often one call follows another in a sequence (use sequence-grammar-analysis)."
 license: MIT
+metadata:
+  category: animal-communication
+  status: checked
+  template: "1"
 ---
 
 # Combination generalization
@@ -22,7 +26,7 @@ request them or return a plan. Never substitute example values for study data.
 
 ## Local check
 
-From this skill directory, run the standard-library Python 3.9+ helper.
+From this skill directory, run the standard-library Python 3.11+ helper.
 Replace the example path with a prepared JSON file for actual analysis.
 
 ```sh

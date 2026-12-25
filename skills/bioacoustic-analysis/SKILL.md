@@ -1,7 +1,11 @@
 ---
 name: bioacoustic-analysis
-description: "Audit recording quality before comparing animal calls or selecting field recordings."
+description: "Audit recording quality before comparing animal calls or selecting field recordings. Use when checking field recordings for clipping, DC offset or low level, asking whether a recording is usable, or deciding which files to exclude. Not for measuring how far a call rises above background noise (use acoustic-noise-control)."
 license: MIT
+metadata:
+  category: bioacoustics
+  status: checked
+  template: "1"
 ---
 
 # Recording quality
@@ -22,7 +26,7 @@ request them or return a plan. Never substitute example values for study data.
 
 ## Local check
 
-From this skill directory, run the standard-library Python 3.9+ helper.
+From this skill directory, run the standard-library Python 3.11+ helper.
 Replace the example path with a prepared JSON file for actual analysis.
 
 ```sh

@@ -1,7 +1,11 @@
 ---
 name: independent-replication
-description: "Check replication sample separation and agreement within a declared numeric tolerance."
+description: "Check replication sample separation and agreement within a declared numeric tolerance. Use when comparing the effect in a new dataset with the original estimate, or checking whether two studies share animals, colonies or recordings. Not for overlap between training and test splits (use data-leakage-audit)."
 license: MIT
+metadata:
+  category: research-quality
+  status: checked
+  template: "1"
 ---
 
 # Independent replication
@@ -22,7 +26,7 @@ request them or return a plan. Never substitute example values for study data.
 
 ## Local check
 
-From this skill directory, run the standard-library Python 3.9+ helper.
+From this skill directory, run the standard-library Python 3.11+ helper.
 Replace the example path with a prepared JSON file for actual analysis.
 
 ```sh

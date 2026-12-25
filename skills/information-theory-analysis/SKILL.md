@@ -1,7 +1,11 @@
 ---
 name: information-theory-analysis
-description: "Compute empirical entropy and mutual information in bits for paired categorical observations."
+description: "Compute empirical entropy and mutual information in bits for paired categorical observations. Use when asking how many bits a call type shares with the next call, the context or the response, or computing Shannon entropy of paired labels. Not for the probability of each call following another (use sequence-grammar-analysis) or for calls per minute in each behavior (use context-signal-association)."
 license: MIT
+metadata:
+  category: animal-communication
+  status: checked
+  template: "1"
 ---
 
 # Shared information
@@ -22,7 +26,7 @@ request them or return a plan. Never substitute example values for study data.
 
 ## Local check
 
-From this skill directory, run the standard-library Python 3.9+ helper.
+From this skill directory, run the standard-library Python 3.11+ helper.
 Replace the example path with a prepared JSON file for actual analysis.
 
 ```sh

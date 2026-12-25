@@ -1,7 +1,11 @@
 ---
 name: birdnet-analysis
-description: "Plan BirdNET inference and filter exported detection windows for manual review."
+description: "Plan BirdNET inference and filter exported detection windows for manual review. Use when setting up a BirdNET run, filtering exported detections at a chosen confidence threshold or planning a manual check of detections. Not for finding clips similar to an example call (use perch-embeddings) or for call start and end times from frame scores (use bird-vocalization-segmentation)."
 license: MIT
+metadata:
+  category: bioacoustics
+  status: checked
+  template: "1"
 ---
 
 # BirdNET detection review
@@ -22,7 +26,7 @@ request them or return a plan. Never substitute example values for study data.
 
 ## Local check
 
-From this skill directory, run the standard-library Python 3.9+ helper.
+From this skill directory, run the standard-library Python 3.11+ helper.
 Replace the example path with a prepared JSON file for actual analysis.
 
 ```sh

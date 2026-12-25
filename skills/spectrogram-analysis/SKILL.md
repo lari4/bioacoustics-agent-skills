@@ -1,7 +1,11 @@
 ---
 name: spectrogram-analysis
-description: "Inspect time-frequency structure and compute a small Hann-windowed spectrogram for a call excerpt."
+description: "Inspect time-frequency structure and compute a small Hann-windowed spectrogram for a call excerpt. Use when computing a spectrogram from raw samples, choosing a window length for short pulses or tonal calls, or checking a call for harmonics or aliasing. Not for centroid, peak frequency or rolloff from a spectrum you already have (use acoustic-feature-extraction)."
 license: MIT
+metadata:
+  category: bioacoustics
+  status: checked
+  template: "1"
 ---
 
 # Spectral structure
@@ -22,7 +26,7 @@ request them or return a plan. Never substitute example values for study data.
 
 ## Local check
 
-From this skill directory, run the standard-library Python 3.9+ helper.
+From this skill directory, run the standard-library Python 3.11+ helper.
 Replace the example path with a prepared JSON file for actual analysis.
 
 ```sh

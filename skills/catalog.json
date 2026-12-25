@@ -1,0 +1,247 @@
+{
+  "skills": [
+    {
+      "name": "bioacoustic-analysis",
+      "summary": "Audit recording quality before comparing animal calls or selecting field recordings.",
+      "description": "Audit recording quality before comparing animal calls or selecting field recordings. Use when checking field recordings for clipping, DC offset or low level, asking whether a recording is usable, or deciding which files to exclude. Not for measuring how far a call rises above background noise (use acoustic-noise-control).",
+      "category": "bioacoustics",
+      "status": "checked",
+      "template": "1",
+      "path": "skills/bioacoustic-analysis/SKILL.md"
+    },
+    {
+      "name": "bird-vocalization-segmentation",
+      "summary": "Segment bird calls, insect pulses or other animal signals from frame scores with hysteresis and minimum duration.",
+      "description": "Segment bird calls, insect pulses or other animal signals from frame scores with hysteresis and minimum duration. Use when turning frame-by-frame detector scores into call start and end times, setting onset and release thresholds, or dropping events that are too short. Not for filtering BirdNET detection windows by confidence (use birdnet-analysis).",
+      "category": "bioacoustics",
+      "status": "cross-taxon-example",
+      "template": "1",
+      "path": "skills/bird-vocalization-segmentation/SKILL.md"
+    },
+    {
+      "name": "spectrogram-analysis",
+      "summary": "Inspect time-frequency structure and compute a small Hann-windowed spectrogram for a call excerpt.",
+      "description": "Inspect time-frequency structure and compute a small Hann-windowed spectrogram for a call excerpt. Use when computing a spectrogram from raw samples, choosing a window length for short pulses or tonal calls, or checking a call for harmonics or aliasing. Not for centroid, peak frequency or rolloff from a spectrum you already have (use acoustic-feature-extraction).",
+      "category": "bioacoustics",
+      "status": "checked",
+      "template": "1",
+      "path": "skills/spectrogram-analysis/SKILL.md"
+    },
+    {
+      "name": "acoustic-feature-extraction",
+      "summary": "Extract interpretable spectral features from one annotated vocalization or frame.",
+      "description": "Extract interpretable spectral features from one annotated vocalization or frame. Use when measuring peak frequency, spectral centroid, spread or 85 percent rolloff of a call from its power spectrum. Not for computing the spectrum from raw samples (use spectrogram-analysis) or for embeddings from a trained model (use perch-embeddings).",
+      "category": "bioacoustics",
+      "status": "cross-taxon-example",
+      "template": "1",
+      "path": "skills/acoustic-feature-extraction/SKILL.md"
+    },
+    {
+      "name": "birdnet-analysis",
+      "summary": "Plan BirdNET inference and filter exported detection windows for manual review.",
+      "description": "Plan BirdNET inference and filter exported detection windows for manual review. Use when setting up a BirdNET run, filtering exported detections at a chosen confidence threshold or planning a manual check of detections. Not for finding clips similar to an example call (use perch-embeddings) or for call start and end times from frame scores (use bird-vocalization-segmentation).",
+      "category": "bioacoustics",
+      "status": "checked",
+      "template": "1",
+      "path": "skills/birdnet-analysis/SKILL.md"
+    },
+    {
+      "name": "perch-embeddings",
+      "summary": "Plan Perch embedding extraction and retrieve similar examples from exported vectors.",
+      "description": "Plan Perch embedding extraction and retrieve similar examples from exported vectors. Use when looking for clips that sound like an example call, ranking clips by embedding similarity, or planning how to extract Perch embeddings. Not for grouping unlabeled calls into candidate types (use unsupervised-unit-discovery) or for reviewing BirdNET species detections (use birdnet-analysis).",
+      "category": "bioacoustics",
+      "status": "checked",
+      "template": "1",
+      "path": "skills/perch-embeddings/SKILL.md"
+    },
+    {
+      "name": "soundscape-analysis",
+      "summary": "Compare acoustic activity across sites after accounting for unequal recording effort.",
+      "description": "Compare acoustic activity across sites after accounting for unequal recording effort. Use when comparing the share of recorded time with sound activity between ponds, reefs or forest plots, or when recorders ran for different lengths of time. Not for call rates in different behaviors such as resting or flight (use context-signal-association).",
+      "category": "bioacoustics",
+      "status": "cross-taxon-example",
+      "template": "1",
+      "path": "skills/soundscape-analysis/SKILL.md"
+    },
+    {
+      "name": "acoustic-noise-control",
+      "summary": "Estimate excess signal power using matched background windows and flag noise-limited measurements.",
+      "description": "Estimate excess signal power using matched background windows and flag noise-limited measurements. Use when estimating the signal-to-noise ratio of a call, subtracting background power, or deciding whether a call is too faint against wind, rain or ship noise to measure. Not for clipping, DC offset or other recording faults (use bioacoustic-analysis).",
+      "category": "bioacoustics",
+      "status": "checked",
+      "template": "1",
+      "path": "skills/acoustic-noise-control/SKILL.md"
+    },
+    {
+      "name": "animal-communication-analysis",
+      "summary": "Compare responses after a focal signal against matched control opportunities.",
+      "description": "Compare responses after a focal signal against matched control opportunities. Use when asking whether animals respond more often after a call than in matched control windows, or comparing paired signal and control playback trials scored as response or no response. Not for gaps and overlaps between callers (use turn-taking-analysis) or for call rates by behavior (use context-signal-association).",
+      "category": "animal-communication",
+      "status": "checked",
+      "template": "1",
+      "path": "skills/animal-communication-analysis/SKILL.md"
+    },
+    {
+      "name": "vocal-repertoire-discovery",
+      "summary": "Estimate observed repertoire size and expected richness at equal sampling depth.",
+      "description": "Estimate observed repertoire size and expected richness at equal sampling depth. Use when counting the call types recorded from an animal or site, comparing repertoire size when some animals have far more recorded calls than others, or running rarefaction on call labels. Not for finding candidate types in calls that have no labels yet (use unsupervised-unit-discovery).",
+      "category": "animal-communication",
+      "status": "checked",
+      "template": "1",
+      "path": "skills/vocal-repertoire-discovery/SKILL.md"
+    },
+    {
+      "name": "unsupervised-unit-discovery",
+      "summary": "Discover candidate vocal units by deterministic clustering of small embedding sets.",
+      "description": "Discover candidate vocal units by deterministic clustering of small embedding sets. Use when grouping unlabeled calls into candidate types, running k-means on embeddings or acoustic features, or clustering again with another k. Not for ranking clips by similarity to one example (use perch-embeddings) or for counting types in calls already labeled (use vocal-repertoire-discovery).",
+      "category": "animal-communication",
+      "status": "checked",
+      "template": "1",
+      "path": "skills/unsupervised-unit-discovery/SKILL.md"
+    },
+    {
+      "name": "sequence-grammar-analysis",
+      "summary": "Measure first-order transition probabilities within annotated vocal bouts.",
+      "description": "Measure first-order transition probabilities within annotated vocal bouts. Use when asking which call, note or syllable tends to follow which, or building a transition matrix from labeled songs or call sequences. Not for making shuffled sequences to compare against (use null-model-design) or for the timing of calls between animals (use turn-taking-analysis).",
+      "category": "animal-communication",
+      "status": "checked",
+      "template": "1",
+      "path": "skills/sequence-grammar-analysis/SKILL.md"
+    },
+    {
+      "name": "turn-taking-analysis",
+      "summary": "Quantify between-caller gaps and overlaps for adjacent vocalizations.",
+      "description": "Quantify between-caller gaps and overlaps for adjacent vocalizations. Use when measuring the silence between one animal's call and the next caller, or counting overlaps between consecutive calls of different animals. Not for whether responses are more frequent after a signal (use animal-communication-analysis) or for the order of call types (use sequence-grammar-analysis).",
+      "category": "animal-communication",
+      "status": "cross-taxon-example",
+      "template": "1",
+      "path": "skills/turn-taking-analysis/SKILL.md"
+    },
+    {
+      "name": "information-theory-analysis",
+      "summary": "Compute empirical entropy and mutual information in bits for paired categorical observations.",
+      "description": "Compute empirical entropy and mutual information in bits for paired categorical observations. Use when asking how many bits a call type shares with the next call, the context or the response, or computing Shannon entropy of paired labels. Not for the probability of each call following another (use sequence-grammar-analysis) or for calls per minute in each behavior (use context-signal-association).",
+      "category": "animal-communication",
+      "status": "checked",
+      "template": "1",
+      "path": "skills/information-theory-analysis/SKILL.md"
+    },
+    {
+      "name": "context-signal-association",
+      "summary": "Compare focal signal rates across behavioral contexts with unequal observation time.",
+      "description": "Compare focal signal rates across behavioral contexts with unequal observation time. Use when comparing calls per minute during feeding, rest, flight or other behaviors, or when some behaviors were watched longer than others. Not for the share of recorded time with sound at each site (use soundscape-analysis) or for responses after a signal in matched windows (use animal-communication-analysis).",
+      "category": "animal-communication",
+      "status": "checked",
+      "template": "1",
+      "path": "skills/context-signal-association/SKILL.md"
+    },
+    {
+      "name": "individual-identity-control",
+      "summary": "Detect caller-label confounding and estimate an identity-only classification baseline.",
+      "description": "Detect caller-label confounding and estimate an identity-only classification baseline. Use when asking whether a call classifier could be recognizing individuals instead of call types, when some labels come from only one animal, or when scoring how well caller ID alone predicts the label. Not for callers or recordings shared between train and test splits (use data-leakage-audit).",
+      "category": "animal-communication",
+      "status": "checked",
+      "template": "1",
+      "path": "skills/individual-identity-control/SKILL.md"
+    },
+    {
+      "name": "cross-species-comparison",
+      "summary": "Compare a common acoustic trait across species while weighting individuals equally.",
+      "description": "Compare a common acoustic trait across species while weighting individuals equally. Use when comparing peak frequency, call duration or another measured trait between species, or when some individuals contributed more calls than others. Not for measuring spectral features of a call (use acoustic-feature-extraction) or for imbalance in recorder or site between two groups (use confounder-detection).",
+      "category": "animal-communication",
+      "status": "checked",
+      "template": "1",
+      "path": "skills/cross-species-comparison/SKILL.md"
+    },
+    {
+      "name": "compositionality-testing",
+      "summary": "Test generalization to unseen call combinations using paired predictions from competing models.",
+      "description": "Test generalization to unseen call combinations using paired predictions from competing models. Use when asking whether the outcome for a new call combination can be predicted from its component calls, or comparing an additive model with a baseline on held-out call pairs. Not for how often one call follows another in a sequence (use sequence-grammar-analysis).",
+      "category": "animal-communication",
+      "status": "checked",
+      "template": "1",
+      "path": "skills/compositionality-testing/SKILL.md"
+    },
+    {
+      "name": "hypothesis-falsification",
+      "summary": "Evaluate a preregistered directional prediction against an interval for the target effect.",
+      "description": "Evaluate a preregistered directional prediction against an interval for the target effect. Use when asking whether a confidence interval reaches the minimum effect predicted in advance, or deciding before a study which result would count against the hypothesis. Not for asking whether an effect is negligible in either direction (use negative-result-reporting).",
+      "category": "research-quality",
+      "status": "checked",
+      "template": "1",
+      "path": "skills/hypothesis-falsification/SKILL.md"
+    },
+    {
+      "name": "null-model-design",
+      "summary": "Generate a seeded null sequence preserving label counts and length within each bout.",
+      "description": "Generate a seeded null sequence preserving label counts and length within each bout. Use when shuffling call, note or syllable labels within each song or bout, or building a random baseline for call order. Not for a p-value from paired differences (use permutation-testing) or for transition probabilities in the observed sequences (use sequence-grammar-analysis).",
+      "category": "research-quality",
+      "status": "checked",
+      "template": "1",
+      "path": "skills/null-model-design/SKILL.md"
+    },
+    {
+      "name": "permutation-testing",
+      "summary": "Compute an exact two-sided sign-flip p-value for a small paired study.",
+      "description": "Compute an exact two-sided sign-flip p-value for a small paired study. Use when testing paired differences, such as playback minus control for each animal, with at most 18 pairs, or looking for an exact alternative to a paired t-test. Not for shuffling call order within bouts (use null-model-design) or for correcting many p-values (use multiple-testing-control).",
+      "category": "research-quality",
+      "status": "checked",
+      "template": "1",
+      "path": "skills/permutation-testing/SKILL.md"
+    },
+    {
+      "name": "data-leakage-audit",
+      "summary": "Find recording, caller, session or content identifiers shared across evaluation splits.",
+      "description": "Find recording, caller, session or content identifiers shared across evaluation splits. Use when checking whether the same animal, recording or session is in both training and test data, or rechecking a split after regrouping it by animal or recording. Not for asking how well caller ID alone predicts the label (use individual-identity-control).",
+      "category": "research-quality",
+      "status": "checked",
+      "template": "1",
+      "path": "skills/data-leakage-audit/SKILL.md"
+    },
+    {
+      "name": "confounder-detection",
+      "summary": "Screen for imbalance in a categorical nuisance factor between two groups.",
+      "description": "Screen for imbalance in a categorical nuisance factor between two groups. Use when asking whether recorder model, site, season or another category is unevenly spread between two groups of calls, or which categories occur in only one group. Not for labels that depend on which animal is calling (use individual-identity-control).",
+      "category": "research-quality",
+      "status": "checked",
+      "template": "1",
+      "path": "skills/confounder-detection/SKILL.md"
+    },
+    {
+      "name": "multiple-testing-control",
+      "summary": "Adjust a complete family of p-values with Holm or Benjamini-Hochberg corrections.",
+      "description": "Adjust a complete family of p-values with Holm or Benjamini-Hochberg corrections. Use when many call features, call types or sites were each tested and the p-values need correcting, or choosing between family-wise error and false discovery rate control. Not for computing a p-value from paired differences (use permutation-testing).",
+      "category": "research-quality",
+      "status": "checked",
+      "template": "1",
+      "path": "skills/multiple-testing-control/SKILL.md"
+    },
+    {
+      "name": "independent-replication",
+      "summary": "Check replication sample separation and agreement within a declared numeric tolerance.",
+      "description": "Check replication sample separation and agreement within a declared numeric tolerance. Use when comparing the effect in a new dataset with the original estimate, or checking whether two studies share animals, colonies or recordings. Not for overlap between training and test splits (use data-leakage-audit).",
+      "category": "research-quality",
+      "status": "checked",
+      "template": "1",
+      "path": "skills/independent-replication/SKILL.md"
+    },
+    {
+      "name": "negative-result-reporting",
+      "summary": "Distinguish imprecise negative findings from intervals confined to a negligible effect region.",
+      "description": "Distinguish imprecise negative findings from intervals confined to a negligible effect region. Use when writing up a non-significant result, or asking whether a confidence interval rules out effects large enough to matter or is too wide to tell. Not for checking an interval against a minimum effect predicted in one direction (use hypothesis-falsification).",
+      "category": "research-quality",
+      "status": "checked",
+      "template": "1",
+      "path": "skills/negative-result-reporting/SKILL.md"
+    },
+    {
+      "name": "scientific-claim-audit",
+      "summary": "Trace manuscript claims to evidence and flag unsupported causal or semantic language.",
+      "description": "Trace manuscript claims to evidence and flag unsupported causal or semantic language. Use when checking that each claim in a draft paper cites evidence, and that claims about cause or call meaning list the checks they need. Not for checking one prediction against its interval (use hypothesis-falsification) or for reporting a non-significant result (use negative-result-reporting).",
+      "category": "research-quality",
+      "status": "checked",
+      "template": "1",
+      "path": "skills/scientific-claim-audit/SKILL.md"
+    }
+  ]
+}

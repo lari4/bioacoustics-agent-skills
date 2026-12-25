@@ -1,7 +1,11 @@
 ---
 name: vocal-repertoire-discovery
-description: "Estimate observed repertoire size and expected richness at equal sampling depth."
+description: "Estimate observed repertoire size and expected richness at equal sampling depth. Use when counting the call types recorded from an animal or site, comparing repertoire size when some animals have far more recorded calls than others, or running rarefaction on call labels. Not for finding candidate types in calls that have no labels yet (use unsupervised-unit-discovery)."
 license: MIT
+metadata:
+  category: animal-communication
+  status: checked
+  template: "1"
 ---
 
 # Repertoire richness
@@ -22,7 +26,7 @@ request them or return a plan. Never substitute example values for study data.
 
 ## Local check
 
-From this skill directory, run the standard-library Python 3.9+ helper.
+From this skill directory, run the standard-library Python 3.11+ helper.
 Replace the example path with a prepared JSON file for actual analysis.
 
 ```sh

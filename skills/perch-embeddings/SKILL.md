@@ -1,7 +1,11 @@
 ---
 name: perch-embeddings
-description: "Plan Perch embedding extraction and retrieve similar examples from exported vectors."
+description: "Plan Perch embedding extraction and retrieve similar examples from exported vectors. Use when looking for clips that sound like an example call, ranking clips by embedding similarity, or planning how to extract Perch embeddings. Not for grouping unlabeled calls into candidate types (use unsupervised-unit-discovery) or for reviewing BirdNET species detections (use birdnet-analysis)."
 license: MIT
+metadata:
+  category: bioacoustics
+  status: checked
+  template: "1"
 ---
 
 # Perch retrieval
@@ -22,7 +26,7 @@ request them or return a plan. Never substitute example values for study data.
 
 ## Local check
 
-From this skill directory, run the standard-library Python 3.9+ helper.
+From this skill directory, run the standard-library Python 3.11+ helper.
 Replace the example path with a prepared JSON file for actual analysis.
 
 ```sh

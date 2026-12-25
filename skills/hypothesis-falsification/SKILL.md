@@ -1,7 +1,11 @@
 ---
 name: hypothesis-falsification
-description: "Evaluate a preregistered directional prediction against an interval for the target effect."
+description: "Evaluate a preregistered directional prediction against an interval for the target effect. Use when asking whether a confidence interval reaches the minimum effect predicted in advance, or deciding before a study which result would count against the hypothesis. Not for asking whether an effect is negligible in either direction (use negative-result-reporting)."
 license: MIT
+metadata:
+  category: research-quality
+  status: checked
+  template: "1"
 ---
 
 # Falsification criteria
@@ -22,7 +26,7 @@ request them or return a plan. Never substitute example values for study data.
 
 ## Local check
 
-From this skill directory, run the standard-library Python 3.9+ helper.
+From this skill directory, run the standard-library Python 3.11+ helper.
 Replace the example path with a prepared JSON file for actual analysis.
 
 ```sh

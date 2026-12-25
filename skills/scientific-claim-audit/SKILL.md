@@ -1,7 +1,11 @@
 ---
 name: scientific-claim-audit
-description: "Trace manuscript claims to evidence and flag unsupported causal or semantic language."
+description: "Trace manuscript claims to evidence and flag unsupported causal or semantic language. Use when checking that each claim in a draft paper cites evidence, and that claims about cause or call meaning list the checks they need. Not for checking one prediction against its interval (use hypothesis-falsification) or for reporting a non-significant result (use negative-result-reporting)."
 license: MIT
+metadata:
+  category: research-quality
+  status: checked
+  template: "1"
 ---
 
 # Claim audit
@@ -22,7 +26,7 @@ request them or return a plan. Never substitute example values for study data.
 
 ## Local check
 
-From this skill directory, run the standard-library Python 3.9+ helper.
+From this skill directory, run the standard-library Python 3.11+ helper.
 Replace the example path with a prepared JSON file for actual analysis.
 
 ```sh

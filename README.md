@@ -13,6 +13,7 @@ chorus need different observation models even when the code accepts the same dat
 
 A pair of hydrophones picks up the same clicks. After synchronizing, deduplicating
 and assigning callers, how long are the gaps between consecutive animals?
+You need Python 3.11+ and no other packages.
 
 ```sh
 git clone https://github.com/lari4/bioacoustics-agent-skills.git
@@ -41,20 +42,21 @@ when redistributing. In a new agent session, try:
 > calculate switch gaps and list the metadata needed to test response timing.
 
 The instructions can also be read directly. Each skill ships a JSON example,
-a worked result and a small offline Python 3.9+ standard-library tool.
+a worked result and a small offline Python 3.11+ standard-library tool.
 No keys, network access or model downloads are required for these checks.
 The examples are illustrative, not empirical findings. Tools consume prepared
 data (samples, features, scores or annotations). BirdNET and Perch inference
 must be performed separately with suitable models. No universal animal detector
 or translation system is included.
 
+<!-- catalog:start -->
 
 ## Bioacoustics · 8
 
-| Skill | When to use it |
+| Skill | What it does |
 | --- | --- |
 | [bioacoustic-analysis](skills/bioacoustic-analysis/SKILL.md) | Audit recording quality before comparing animal calls or selecting field recordings. |
-| [bird-vocalization-segmentation](skills/bird-vocalization-segmentation/SKILL.md) | Segment bird vocalizations from frame scores with hysteresis and minimum duration. |
+| [bird-vocalization-segmentation](skills/bird-vocalization-segmentation/SKILL.md) | Segment bird calls, insect pulses or other animal signals from frame scores with hysteresis and minimum duration. |
 | [spectrogram-analysis](skills/spectrogram-analysis/SKILL.md) | Inspect time-frequency structure and compute a small Hann-windowed spectrogram for a call excerpt. |
 | [acoustic-feature-extraction](skills/acoustic-feature-extraction/SKILL.md) | Extract interpretable spectral features from one annotated vocalization or frame. |
 | [birdnet-analysis](skills/birdnet-analysis/SKILL.md) | Plan BirdNET inference and filter exported detection windows for manual review. |
@@ -64,7 +66,7 @@ or translation system is included.
 
 ## Animal communication · 10
 
-| Skill | When to use it |
+| Skill | What it does |
 | --- | --- |
 | [animal-communication-analysis](skills/animal-communication-analysis/SKILL.md) | Compare responses after a focal signal against matched control opportunities. |
 | [vocal-repertoire-discovery](skills/vocal-repertoire-discovery/SKILL.md) | Estimate observed repertoire size and expected richness at equal sampling depth. |
@@ -79,7 +81,7 @@ or translation system is included.
 
 ## Research quality · 9
 
-| Skill | When to use it |
+| Skill | What it does |
 | --- | --- |
 | [hypothesis-falsification](skills/hypothesis-falsification/SKILL.md) | Evaluate a preregistered directional prediction against an interval for the target effect. |
 | [null-model-design](skills/null-model-design/SKILL.md) | Generate a seeded null sequence preserving label counts and length within each bout. |
@@ -91,10 +93,25 @@ or translation system is included.
 | [negative-result-reporting](skills/negative-result-reporting/SKILL.md) | Distinguish imprecise negative findings from intervals confined to a negligible effect region. |
 | [scientific-claim-audit](skills/scientific-claim-audit/SKILL.md) | Trace manuscript claims to evidence and flag unsupported causal or semantic language. |
 
+<!-- catalog:end -->
+
 ## Verification
 
 Run `python3 -m unittest discover -s tests -v` from the repository root.
-Tests cover the 27 examples, invalid input, numerical checks and field scenarios.
+The suite checks that:
+
+- every worked example gives its recorded result, and selected skills also
+  give the expected result on a cross-taxon example;
+- every helper rejects empty input, and selected helpers are also
+  tested on invalid values and edge cases;
+- the tables above and `skills/catalog.json` match the skill files;
+- every description says when to use the skill and names an existing alternative;
+- helper scripts import only an approved list of offline standard-library modules;
+- the Python version stated here and in the skills is the lowest one tested in CI.
+
+The tables above and the skill count are generated from the skill files by
+`python3 tools/catalog.py`. Do not edit them by hand.
+
 These checks establish software behavior. Scientific validation requires
 independent labeled data from the target species and recording conditions.
 

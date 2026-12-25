@@ -1,7 +1,11 @@
 ---
 name: soundscape-analysis
-description: "Compare acoustic activity across sites after accounting for unequal recording effort."
+description: "Compare acoustic activity across sites after accounting for unequal recording effort. Use when comparing the share of recorded time with sound activity between ponds, reefs or forest plots, or when recorders ran for different lengths of time. Not for call rates in different behaviors such as resting or flight (use context-signal-association)."
 license: MIT
+metadata:
+  category: bioacoustics
+  status: cross-taxon-example
+  template: "1"
 ---
 
 # Soundscape effort
@@ -22,7 +26,7 @@ request them or return a plan. Never substitute example values for study data.
 
 ## Local check
 
-From this skill directory, run the standard-library Python 3.9+ helper.
+From this skill directory, run the standard-library Python 3.11+ helper.
 Replace the example path with a prepared JSON file for actual analysis.
 
 ```sh

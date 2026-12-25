@@ -1,7 +1,11 @@
 ---
 name: individual-identity-control
-description: "Detect caller-label confounding and estimate an identity-only classification baseline."
+description: "Detect caller-label confounding and estimate an identity-only classification baseline. Use when asking whether a call classifier could be recognizing individuals instead of call types, when some labels come from only one animal, or when scoring how well caller ID alone predicts the label. Not for callers or recordings shared between train and test splits (use data-leakage-audit)."
 license: MIT
+metadata:
+  category: animal-communication
+  status: checked
+  template: "1"
 ---
 
 # Caller effects
@@ -22,7 +26,7 @@ request them or return a plan. Never substitute example values for study data.
 
 ## Local check
 
-From this skill directory, run the standard-library Python 3.9+ helper.
+From this skill directory, run the standard-library Python 3.11+ helper.
 Replace the example path with a prepared JSON file for actual analysis.
 
 ```sh
