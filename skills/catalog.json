@@ -21,7 +21,7 @@
     {
       "name": "spectrogram-analysis",
       "summary": "Inspect time-frequency structure and compute a small Hann-windowed spectrogram for a call excerpt.",
-      "description": "Inspect time-frequency structure and compute a small Hann-windowed spectrogram for a call excerpt. Use when computing a spectrogram from raw samples, choosing window length and hop for short pulses or tonal calls, or checking a call for harmonics or aliasing. Not for centroid, peak frequency or rolloff from a spectrum you already have (use acoustic-feature-extraction).",
+      "description": "Inspect time-frequency structure and compute a small Hann-windowed spectrogram for a call excerpt. Use when computing a spectrogram from raw samples, choosing a window length for short pulses or tonal calls, or checking a call for harmonics or aliasing. Not for centroid, peak frequency or rolloff from a spectrum you already have (use acoustic-feature-extraction).",
       "category": "bioacoustics",
       "status": "checked",
       "template": "1",
@@ -39,7 +39,7 @@
     {
       "name": "birdnet-analysis",
       "summary": "Plan BirdNET inference and filter exported detection windows for manual review.",
-      "description": "Plan BirdNET inference and filter exported detection windows for manual review. Use when setting up a BirdNET run, choosing a confidence threshold per species, filtering BirdNET results or planning a manual check of detections. Not for finding clips similar to an example call (use perch-embeddings) or for call start and end times from frame scores (use bird-vocalization-segmentation).",
+      "description": "Plan BirdNET inference and filter exported detection windows for manual review. Use when setting up a BirdNET run, filtering exported detections at a chosen confidence threshold or planning a manual check of detections. Not for finding clips similar to an example call (use perch-embeddings) or for call start and end times from frame scores (use bird-vocalization-segmentation).",
       "category": "bioacoustics",
       "status": "checked",
       "template": "1",
@@ -84,7 +84,7 @@
     {
       "name": "vocal-repertoire-discovery",
       "summary": "Estimate observed repertoire size and expected richness at equal sampling depth.",
-      "description": "Estimate observed repertoire size and expected richness at equal sampling depth. Use when counting how many call types an animal or site has, comparing repertoire size when some animals have far more recorded calls than others, or running rarefaction on call labels. Not for finding candidate types in calls that have no labels yet (use unsupervised-unit-discovery).",
+      "description": "Estimate observed repertoire size and expected richness at equal sampling depth. Use when counting the call types recorded from an animal or site, comparing repertoire size when some animals have far more recorded calls than others, or running rarefaction on call labels. Not for finding candidate types in calls that have no labels yet (use unsupervised-unit-discovery).",
       "category": "animal-communication",
       "status": "checked",
       "template": "1",
@@ -93,7 +93,7 @@
     {
       "name": "unsupervised-unit-discovery",
       "summary": "Discover candidate vocal units by deterministic clustering of small embedding sets.",
-      "description": "Discover candidate vocal units by deterministic clustering of small embedding sets. Use when grouping unlabeled calls into candidate types, running k-means on embeddings or acoustic features, or checking whether clusters hold up for different k. Not for ranking clips by similarity to one example (use perch-embeddings) or for counting types in calls already labeled (use vocal-repertoire-discovery).",
+      "description": "Discover candidate vocal units by deterministic clustering of small embedding sets. Use when grouping unlabeled calls into candidate types, running k-means on embeddings or acoustic features, or clustering again with another k. Not for ranking clips by similarity to one example (use perch-embeddings) or for counting types in calls already labeled (use vocal-repertoire-discovery).",
       "category": "animal-communication",
       "status": "checked",
       "template": "1",
@@ -111,7 +111,7 @@
     {
       "name": "turn-taking-analysis",
       "summary": "Quantify between-caller gaps and overlaps for adjacent vocalizations.",
-      "description": "Quantify between-caller gaps and overlaps for adjacent vocalizations. Use when measuring the silence between one animal's call and the next caller, or counting overlapping calls in a duet, chorus or call exchange. Not for whether a signal changes the chance of a response (use animal-communication-analysis) or for the order of call types (use sequence-grammar-analysis).",
+      "description": "Quantify between-caller gaps and overlaps for adjacent vocalizations. Use when measuring the silence between one animal's call and the next caller, or counting overlaps between consecutive calls of different animals. Not for whether responses are more frequent after a signal (use animal-communication-analysis) or for the order of call types (use sequence-grammar-analysis).",
       "category": "animal-communication",
       "status": "cross-taxon-example",
       "template": "1",
@@ -192,7 +192,7 @@
     {
       "name": "data-leakage-audit",
       "summary": "Find recording, caller, session or content identifiers shared across evaluation splits.",
-      "description": "Find recording, caller, session or content identifiers shared across evaluation splits. Use when checking whether the same animal, recording or session is in both training and test data, or planning a split grouped by animal or recording. Not for asking how well caller ID alone predicts the label (use individual-identity-control).",
+      "description": "Find recording, caller, session or content identifiers shared across evaluation splits. Use when checking whether the same animal, recording or session is in both training and test data, or rechecking a split after regrouping it by animal or recording. Not for asking how well caller ID alone predicts the label (use individual-identity-control).",
       "category": "research-quality",
       "status": "checked",
       "template": "1",
@@ -237,7 +237,7 @@
     {
       "name": "scientific-claim-audit",
       "summary": "Trace manuscript claims to evidence and flag unsupported causal or semantic language.",
-      "description": "Trace manuscript claims to evidence and flag unsupported causal or semantic language. Use when checking a draft paper for claims without evidence, causal wording the study design does not support, or statements about what a call means. Not for checking one prediction against its interval (use hypothesis-falsification) or for reporting a non-significant result (use negative-result-reporting).",
+      "description": "Trace manuscript claims to evidence and flag unsupported causal or semantic language. Use when checking that each claim in a draft paper cites evidence, and that claims about cause or call meaning list the checks they need. Not for checking one prediction against its interval (use hypothesis-falsification) or for reporting a non-significant result (use negative-result-reporting).",
       "category": "research-quality",
       "status": "checked",
       "template": "1",

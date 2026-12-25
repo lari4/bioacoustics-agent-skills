@@ -1,6 +1,6 @@
 ---
 name: unsupervised-unit-discovery
-description: "Discover candidate vocal units by deterministic clustering of small embedding sets. Use when grouping unlabeled calls into candidate types, running k-means on embeddings or acoustic features, or checking whether clusters hold up for different k. Not for ranking clips by similarity to one example (use perch-embeddings) or for counting types in calls already labeled (use vocal-repertoire-discovery)."
+description: "Discover candidate vocal units by deterministic clustering of small embedding sets. Use when grouping unlabeled calls into candidate types, running k-means on embeddings or acoustic features, or clustering again with another k. Not for ranking clips by similarity to one example (use perch-embeddings) or for counting types in calls already labeled (use vocal-repertoire-discovery)."
 license: MIT
 metadata:
   category: animal-communication
