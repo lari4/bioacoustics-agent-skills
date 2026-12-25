@@ -1,0 +1,24 @@
+{
+  "outcome": "finding",
+  "reasons": [
+    "alpha 0.687500 is below minimum_alpha 0.800000"
+  ],
+  "alpha": 0.6875,
+  "cohen_kappa": null,
+  "cohen_kappa_reason": "3 raters: Cohen's kappa is defined for two",
+  "observed_agreement": 0.8095238095238095,
+  "disagreeing_pairs": [
+    [
+      "call",
+      "song",
+      2
+    ],
+    [
+      "call",
+      "noise",
+      1
+    ]
+  ],
+  "items_used": 8,
+  "items_dropped": 1
+}

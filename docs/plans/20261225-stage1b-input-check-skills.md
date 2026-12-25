@@ -320,12 +320,15 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
 
 **`inter-annotator-agreement`**
 - Input: `labels` as a map of rater to a list aligned by item, `null` for a
-  missing rating; optional `minimum_alpha`.
+  missing rating; optional `minimum_alpha`, above 0 and at most 1.
 - Computes: Krippendorff's alpha for nominal data, which decides the outcome;
   Cohen's kappa when exactly two raters rated every item, otherwise `null` with
-  the reason; observed agreement; the most frequent disagreeing label pairs;
-  the number of items used and the number dropped for having fewer than two
-  ratings.
+  the reason, and `null` also when both raters used one label throughout (its
+  chance agreement is then 1); observed agreement as Krippendorff defines it,
+  the share of rating pairs within an item that match, each item weighted by
+  1 over its ratings less one; every disagreeing label pair with the plain
+  number of rating pairs that carry it, most frequent first; the number of
+  items used and the number dropped for having fewer than two ratings.
 - `finding`: alpha below `minimum_alpha`.
 - `undetermined`: after dropping items with fewer than two ratings, no item
   remains or only one label value is observed (chance-corrected agreement is
@@ -757,30 +760,54 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
 - Modify: `tests/test_input_checks.py`
 - Regenerate: `README.md`, `skills/catalog.json`
 
-- [ ] verify both coefficients against their sources: Cohen 1960
+- [x] verify both coefficients against their sources: Cohen 1960
       (https://doi.org/10.1177/001316446002000104) and Hayes & Krippendorff
       2007 (https://doi.org/10.1080/19312450709336664) for the nominal alpha
       with missing data
-- [ ] reproduce one published worked example for alpha if a source gives one,
+      ⚠️ alpha is confirmed, but not where the plan expected. The publisher's
+      page of Hayes & Krippendorff (2007) answered 403; the author manuscript
+      on the site of the Annenberg School was read in full. It states no
+      formula ("we do not provide mathematical details of the measures"). The
+      formula, the rule for missing ratings and the nominal form were read in
+      Krippendorff (2011), "Computing Krippendorff's Alpha-Reliability", by
+      the author of the coefficient
+      ⚠️ Cohen (1960) could not be opened: the publisher's page answered 403,
+      and OpenAlex and Semantic Scholar list no open copy. The kappa formula
+      was read in Artstein & Poesio (2008), a peer-reviewed open survey that
+      credits it to Cohen. The row for the 1960 paper itself is `no`, and so
+      are three rules of the helper that no source states (alpha and kappa
+      have no value when one label is all there is; the plain count behind
+      the disagreeing pairs). The skill is `sources-pending`
+- [x] reproduce one published worked example for alpha if a source gives one,
       and compute a second small case exactly with `fractions` in the test
-- [ ] write tests: the expected values; perfect agreement gives 1; alpha with a
+      ⚠️ four published alpha values are reproduced: 0.095, 0.692 and 0.743
+      from Krippendorff (2011) and 0.4765 from Table 1 of Hayes & Krippendorff
+      (2007), and two published kappa values from Artstein & Poesio (2008).
+      The exact case is a pair-by-pair count in fractions over 60 small
+      invented tables
+- [x] write tests: the expected values; perfect agreement gives 1; alpha with a
       missing rating; Cohen's kappa is `null` with a reason for three raters
       and for incomplete data; items with one rating are dropped and counted
-- [ ] write tests: `pass` at the minimum; `finding` below it; `undetermined` for
+- [x] write tests: `pass` at the minimum; `finding` below it; `undetermined` for
       a single label value after dropping, for no remaining item and for an
       undeclared minimum
-- [ ] write tests for malformed input: rater lists of unequal length, one rater,
+- [x] write tests for malformed input: rater lists of unequal length, one rater,
       an empty dict
-- [ ] implement `scripts/analyze.py`
-- [ ] write `SKILL.md`; Related skills: `annotation-format-conversion`,
+- [x] implement `scripts/analyze.py`
+      ⚠️ the scope block above was made precise: `minimum_alpha` must be above
+      0 and at most 1; kappa is `null` also when both raters used one label;
+      observed agreement and the disagreeing pairs each got a definition
+- [x] write `SKILL.md`; Related skills: `annotation-format-conversion`,
       `sequence-grammar-analysis`, `vocal-repertoire-discovery`; Gotchas: kappa
       under skewed label prevalence; items from one recording are not
       independent; conventional cut-offs are conventions and must be declared
       by the caller
-- [ ] add `inter-annotator-agreement` to the Related skills of
+      ⚠️ the worked example has the outcome `finding`, so that it shows a
+      reason and the disagreeing pairs
+- [x] add `inter-annotator-agreement` to the Related skills of
       `annotation-format-conversion`
-- [ ] add the `tests/cases.json` entry, run `python3 tools/catalog.py`
-- [ ] run tests - must pass before task 7
+- [x] add the `tests/cases.json` entry, run `python3 tools/catalog.py`
+- [x] run tests - must pass before task 7
 
 ### Task 7: Add `detector-performance-evaluation`
 

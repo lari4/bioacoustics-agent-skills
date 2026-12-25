@@ -137,5 +137,9 @@
   "annotation-format-conversion": [
     "outcome",
     "pass"
+  ],
+  "inter-annotator-agreement": [
+    "outcome",
+    "finding"
   ]
 }

@@ -278,6 +278,15 @@
       "status": "sources-pending",
       "template": "2",
       "path": "skills/annotation-format-conversion/SKILL.md"
+    },
+    {
+      "name": "inter-annotator-agreement",
+      "summary": "Measure how far annotators agree on the labels of the same items with Krippendorff's alpha and Cohen's kappa.",
+      "description": "Measure how far annotators agree on the labels of the same items with Krippendorff's alpha and Cohen's kappa. Use when two or more people or models labelled the same calls, clips or segments, testing a labelling scheme before annotating a whole dataset, or reporting label reliability. Not for reading annotation files from different tools into one event table (use annotation-format-conversion).",
+      "category": "data-readiness",
+      "status": "sources-pending",
+      "template": "2",
+      "path": "skills/inter-annotator-agreement/SKILL.md"
     }
   ]
 }

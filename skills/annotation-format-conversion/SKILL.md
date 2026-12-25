@@ -150,6 +150,8 @@ whole output. Say what `columns_not_carried` held if a later step needs it.
   still have to be filtered by confidence or checked by hand.
 - `bird-vocalization-segmentation`: when there are no annotations yet and the
   call start and end times have to come from frame scores.
+- `inter-annotator-agreement`: when two or more annotators labelled the same
+  items and the question is how far their labels agree.
 
 ## Gotchas
 

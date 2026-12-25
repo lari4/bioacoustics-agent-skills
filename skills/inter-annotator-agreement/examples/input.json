@@ -1,0 +1,38 @@
+{
+  "labels": {
+    "rater_a": [
+      "song",
+      "song",
+      "song",
+      "call",
+      "noise",
+      "song",
+      null,
+      "call",
+      "song"
+    ],
+    "rater_b": [
+      "song",
+      "song",
+      "song",
+      "call",
+      "noise",
+      "song",
+      "song",
+      "noise",
+      null
+    ],
+    "rater_c": [
+      "song",
+      "song",
+      "call",
+      "call",
+      "noise",
+      null,
+      "song",
+      null,
+      null
+    ]
+  },
+  "minimum_alpha": 0.8
+}
