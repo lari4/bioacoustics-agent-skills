@@ -51,6 +51,42 @@ data (samples, features, scores or annotations). BirdNET and Perch inference
 must be performed separately with suitable models. No universal animal detector
 or translation system is included.
 
+## Before you analyse
+
+Most skills take their input on trust: clocks that agree, calibrated levels,
+labels that annotators share, a detector that finds what it reports. The
+data-readiness skills check those inputs first. In the order a study meets them:
+for the recordings,
+[recorder-clock-alignment](skills/recorder-clock-alignment/SKILL.md) fits the
+offset and drift between two recorder clocks,
+[tdoa-localization](skills/tdoa-localization/SKILL.md) locates the source of a
+call and flags arrival times that cannot belong to one call, and
+[acoustic-units-and-calibration](skills/acoustic-units-and-calibration/SKILL.md)
+turns digital levels into sound levels with their reference, or names the
+calibration constant that is missing. For the annotations,
+[annotation-format-conversion](skills/annotation-format-conversion/SKILL.md)
+reads Raven, Audacity and BirdNET tables into one event format, and
+[inter-annotator-agreement](skills/inter-annotator-agreement/SKILL.md) measures
+how far annotators agree on the labels. Before a pretrained model runs,
+[model-input-contract-check](skills/model-input-contract-check/SKILL.md)
+compares the sample rate, window, channels, embedding size and label scheme
+with the exact model version, and
+[pretraining-contamination-audit](skills/pretraining-contamination-audit/SKILL.md)
+asks whether the model may have seen the evaluation recordings in training.
+For its detections,
+[detector-performance-evaluation](skills/detector-performance-evaluation/SKILL.md)
+gives event-level precision and recall against reference annotations, and
+[score-threshold-calibration](skills/score-threshold-calibration/SKILL.md) fits
+a score threshold for one species from detections that a person checked.
+Before a derived dataset is shared,
+[creative-commons-license-propagation](skills/creative-commons-license-propagation/SKILL.md)
+reports the conditions that the Creative Commons licences of its recordings
+place on it.
+
+Each of these helpers returns `pass`, `finding` or `undetermined`. The last one
+means that a check could not be decided, for instance because a value is
+missing or you declared no limit. It is a result, and it is not a pass.
+
 <!-- catalog:start -->
 
 ## Bioacoustics · 8

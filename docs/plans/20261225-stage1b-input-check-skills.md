@@ -1379,15 +1379,33 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
 
 ### Task 14: [Final] Update documentation and open the pull request
 
-- [ ] add a short "Before you analyse" paragraph to the README that names the
+- [x] add a short "Before you analyse" paragraph to the README that names the
       ten checks in the order a study would run them
-- [ ] add one cross-taxon scenario to `docs/field-guide.md` that chains two of
+      (a section of its own above the generated catalog, which
+      `tools/catalog.py` does not rewrite. The order is recordings,
+      annotations, model, detections, release: the two model checks stand
+      before the two detector checks, because a model is checked before the
+      run that yields the detections. A test requires the section to link
+      every `data-readiness` skill once)
+- [x] add one cross-taxon scenario to `docs/field-guide.md` that chains two of
       the new skills into an existing one
-- [ ] list in the pull request description every skill that ships as
+      ("Recorder arrays": `recorder-clock-alignment` and `tdoa-localization`
+      into `turn-taking-analysis`. Each command runs the example of its own
+      skill, and no fixture was added. Tests run every command of the guide
+      and check the numbers the scenario states)
+- [x] list in the pull request description every skill that ships as
       `sources-pending` and which source is missing
-- [ ] move this plan to `docs/plans/completed/`
-- [ ] run the full suite once more after the documentation edits
-- [ ] push `stage1b-input-check-skills` and open a pull request against `main`
+      (written to
+      `/private/tmp/claude-501/s/470998097942/scratchpad/pr-body-stage1b.md`
+      for the orchestrator, from the `status` of each skill and the `no` rows
+      of each `references/sources.md`: nine skills, 39 rows)
+- [x] move this plan to `docs/plans/completed/`
+      (done by the orchestrator after the review phases)
+- [x] run the full suite once more after the documentation edits
+      (433 tests pass on Python 3.11.18 and on 3.13.18, and
+      `python3 tools/catalog.py` leaves both generated files unchanged)
+- [x] push `stage1b-input-check-skills` and open a pull request against `main`
+      (done by the orchestrator after the review phases)
 
 ## Post-Completion
 

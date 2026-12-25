@@ -39,6 +39,28 @@ def run(name, **kwargs):
     return runpy.run_path(str(SKILLS / name / "scripts/analyze.py"))["analyze"](kwargs)
 
 
+def example_input(name):
+    return json.loads(read_utf8(SKILLS / name / "examples/input.json"))
+
+
+def guide_commands():
+    """Return the commands of docs/field-guide.md, one list per code block.
+
+    A command is the skill it runs and the input file, as the guide writes them.
+    Any other line in a code block raises ValueError.
+    """
+    guide = read_utf8(ROOT / "docs/field-guide.md")
+    command = re.compile(r"python3 skills/([a-z0-9-]+)/scripts/analyze\.py (\S+)")
+    blocks = []
+    for block in re.findall(r"^```sh\n(.*?)^```$", guide, re.DOTALL | re.MULTILINE):
+        lines = block.splitlines()
+        matches = [command.fullmatch(line) for line in lines]
+        if not all(matches):
+            raise ValueError(f"docs/field-guide.md: not a helper command: {lines}")
+        blocks.append([match.groups() for match in matches])
+    return blocks
+
+
 def published_markdown(root):
     # Local notes, virtual environments and nested worktrees are not published.
     # Untracked Markdown under docs/ and skills/ is still checked, by design.
@@ -165,6 +187,84 @@ class SkillTests(unittest.TestCase):
         }
         # A skill may have examples from several taxa, so the names are a set.
         self.assertEqual(claimed, {row[0] for row in FIELD_EXAMPLES})
+
+    def test_field_guide_commands_run(self):
+        # Each command is run as the guide writes it, from the repository root.
+        commands = [command for block in guide_commands() for command in block]
+        self.assertTrue(commands)
+        for name, data in commands:
+            with self.subTest(skill=name, input=data):
+                result = subprocess.run(
+                    [sys.executable, "-I", f"skills/{name}/scripts/analyze.py", data],
+                    cwd=ROOT,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIsInstance(json.loads(result.stdout), dict)
+
+    def test_field_guide_chains_input_checks_into_an_analysis(self):
+        # One scenario runs at least two data-readiness skills and ends with a
+        # skill of another category.
+        category = {skill["name"]: skill["category"] for skill in build_catalog(ROOT)}
+        chains = []
+        for block in guide_commands():
+            checks = [category[name] == "data-readiness" for name, _ in block]
+            if sum(checks) >= 2 and not checks[-1]:
+                chains.append([name for name, _ in block])
+        self.assertTrue(chains)
+
+    def test_field_guide_array_scenario(self):
+        # The numbers that the array scenario of docs/field-guide.md states.
+        clock = run(
+            "recorder-clock-alignment", **example_input("recorder-clock-alignment")
+        )
+        self.assertEqual(clock["outcome"], "pass")
+        # By construction of the example: the second clock reads 3 s more at the
+        # first sync event and gains 1 s in every 20000 s, which is 50 ppm.
+        self.assertEqual(clock["offset_at_first_event_s"], 3)
+        self.assertEqual(clock["drift_ppm"], 50)
+        # By hand: 50 ppm over 5000 s is 5000 * 50 / 1e6 = 0.25 s, the size of
+        # the overlap in examples/whales.json.
+        drift_s = clock["drift_ppm"] * 5000 / 1e6
+        self.assertEqual(drift_s, 0.25)
+        whales = json.loads(read_utf8(ROOT / "examples/whales.json"))
+        self.assertEqual(run("turn-taking-analysis", **whales)["gaps_s"][0], -drift_s)
+
+        array = example_input("tdoa-localization")
+        located = run("tdoa-localization", **array)
+        self.assertEqual(located["outcome"], "pass")
+        # By construction of the example: the source is at (500, 200) m.
+        self.assertEqual(located["position_m"], [500, 200])
+        # The shift is checked by an independent calculation in
+        # tests/test_input_checks.py. The guide rounds it to a whole metre.
+        self.assertEqual(round(located["largest_position_shift_m"]), 5)
+        # By hand: the first hydrophone is at (788, 584) m, which is 288 m and
+        # 384 m from the source, so 480 m away (3 : 4 : 5, times 96). At
+        # 1536 m/s the call needs 480 / 1536 = 0.3125 s to get there.
+        self.assertEqual(located["reference_sensor"], "h1")
+        self.assertEqual(array["sensors"]["h1"], [788, 584])
+        self.assertEqual((788 - 500) ** 2 + (584 - 200) ** 2, 480**2)
+        self.assertEqual(480 / array["sound_speed_m_s"], 0.3125)
+
+        # The 3 s of the clock example left in the arrival at one hydrophone.
+        # By hand: the two hydrophones farthest apart, h3 and h4, are 3072 m
+        # and 768 m apart along the axes, so about 3167 m. No two arrivals of
+        # one call can then differ by more than 3167 / (1536 - 8) + 2 * 0.001,
+        # about 2.074 s. Before the change h1 hears the call first and h2 0.5 s
+        # later, so the changed arrival is at least 3 s after that of h1, or,
+        # for h1 itself, 2.5 s after that of h2.
+        for name in array["sensors"]:
+            with self.subTest(late=name):
+                arrivals = dict(array["arrivals_s"])
+                arrivals[name] += clock["offset_at_first_event_s"]
+                late = run("tdoa-localization", **{**array, "arrivals_s": arrivals})
+                self.assertEqual(late["outcome"], "finding")
+                self.assertIn(
+                    sorted({"h1", "h2" if name == "h1" else name}),
+                    [sorted(pair) for pair in late["impossible_pairs"]],
+                )
+                self.assertIsNone(late["position_m"])
 
     def test_guards(self):
         for name, data in [

@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 from catalog import (  # noqa: E402
     CATEGORIES,
+    START,
     STATUSES,
     build_catalog,
     read_frontmatter,
@@ -893,6 +894,19 @@ class RepositoryTests(unittest.TestCase):
                 self.assertNotEqual(skills[name]["category"], "data-readiness")
                 self.assertIn(f" (use {check})", skills[name]["description"])
                 self.assertEqual(skills[check]["category"], "data-readiness")
+
+    def test_readme_names_every_input_check(self):
+        # The section is written by hand, so it stands above the generated
+        # catalog, which tools/catalog.py replaces. It links each input check
+        # once and no other skill.
+        written = read_utf8(ROOT / "README.md").split(START)[0]
+        heading = "\n## Before you analyse\n"
+        self.assertEqual(written.count(heading), 1)
+        section = written.split(heading)[1].split("\n## ")[0]
+        linked = re.findall(r"\]\(skills/([^/)]+)/SKILL\.md\)", section)
+        checks = [s["name"] for s in self.skills if s["category"] == "data-readiness"]
+        self.assertTrue(checks)
+        self.assertEqual(sorted(linked), sorted(checks))
 
 
 class ContractTests(ProblemTests):
