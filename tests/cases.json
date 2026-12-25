@@ -149,5 +149,9 @@
   "score-threshold-calibration": [
     "outcome",
     "pass"
+  ],
+  "model-input-contract-check": [
+    "outcome",
+    "finding"
   ]
 }

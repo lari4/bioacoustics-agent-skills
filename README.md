@@ -1,6 +1,6 @@
 # Bioacoustics Agent Skills
 
-**34 portable skills for studying animal sounds, from field recordings to evidence review.**
+**35 portable skills for studying animal sounds, from field recordings to evidence review.**
 
 Use these workflows with whale codas, frog choruses, bat pulses, bird song,
 insect stridulation or other animal signals. Choose a method by the question,
@@ -93,7 +93,7 @@ or translation system is included.
 | [negative-result-reporting](skills/negative-result-reporting/SKILL.md) | Distinguish imprecise negative findings from intervals confined to a negligible effect region. |
 | [scientific-claim-audit](skills/scientific-claim-audit/SKILL.md) | Trace manuscript claims to evidence and flag unsupported causal or semantic language. |
 
-## Data readiness · 7
+## Data readiness · 8
 
 | Skill | What it does |
 | --- | --- |
@@ -104,6 +104,7 @@ or translation system is included.
 | [inter-annotator-agreement](skills/inter-annotator-agreement/SKILL.md) (sources pending) | Measure how far annotators agree on the labels of the same items with Krippendorff's alpha and Cohen's kappa. |
 | [detector-performance-evaluation](skills/detector-performance-evaluation/SKILL.md) (sources pending) | Score a detector against reference annotations with event-level precision, recall, F1 and average precision. |
 | [score-threshold-calibration](skills/score-threshold-calibration/SKILL.md) (sources pending) | Fit a per-species score threshold for a target probability that a detection is correct. |
+| [model-input-contract-check](skills/model-input-contract-check/SKILL.md) (sources pending) | Compare the declared inputs of an audio model with a registry entry for its exact version. |
 
 Sources pending: at least one formula or threshold is not yet confirmed against a primary source.
 

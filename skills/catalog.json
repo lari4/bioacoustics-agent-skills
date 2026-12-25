@@ -305,6 +305,15 @@
       "status": "sources-pending",
       "template": "2",
       "path": "skills/score-threshold-calibration/SKILL.md"
+    },
+    {
+      "name": "model-input-contract-check",
+      "summary": "Compare the declared inputs of an audio model with a registry entry for its exact version.",
+      "description": "Compare the declared inputs of an audio model with a registry entry for its exact version. Use when checking that sample rate, window length, channels, embedding size and label scheme fit BirdNET, Perch or another model before a run, or when looking up its licences. Not for planning a BirdNET run (use birdnet-analysis) or for ranking clips by Perch embeddings (use perch-embeddings).",
+      "category": "data-readiness",
+      "status": "sources-pending",
+      "template": "2",
+      "path": "skills/model-input-contract-check/SKILL.md"
     }
   ]
 }

@@ -429,17 +429,25 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   audio model and full version. Each field carries its source URL and the date
   checked. Three licence fields (code, weights, training data). A field value
   may be `not stated`; a licence field may also be `primary sources conflict`.
-  A model whose weights licence is not stated is kept in the registry with that
-  value.
-- Computes: the list of mismatches between `declared` and the registry entry;
-  the three licence fields, echoed and never compared, so no licence value changes
-  the outcome; a flag when more than one checkpoint version is listed; a note when
-  the recording rate differs from the model input rate.
+  A contract field may also be `variable`, where the model page states that
+  the model fixes no value: the page of BirdNET+ 3.0.1 states a variable input
+  length, so its window is `variable`. A model whose weights licence is not
+  stated is kept in the registry with that value.
+- Computes: the list of mismatches between `declared` and the registry entry,
+  each with the source of the registry value; the list of skipped fields;
+  the three licence fields, echoed whole with their source and never compared,
+  so no licence value changes the outcome; a flag when more than one checkpoint
+  version is listed; a note when the recording rate differs from the model
+  input rate, which is the rate the entry states, or the declared one when no
+  entry states a rate.
+- Comparison: numbers must be equal, with no tolerance. Names, versions and
+  label schemes are compared without regard to case and to the amount of
+  spacing. `checkpoint_versions` is not compared with `model.version`.
 - `finding`: any mismatch; more than one checkpoint version.
 - `undetermined`: the model or the exact version is not in the registry;
   `version` is not available, so only a family name is given; a contract field is
-  not available in `declared`, or is `not stated` in the registry entry. Each
-  skipped comparison is listed.
+  not available in `declared`, or is `not stated` or `variable` in the registry
+  entry. Each skipped comparison is listed. Without an entry all five are.
 - `pass`: every contract field was compared and none mismatched, and
   `checkpoint_versions` is not available or lists one version.
 - Registry rule: an entry is added only after its fields are read from the
@@ -1020,39 +1028,73 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
 - Modify: `tests/test_input_checks.py`
 - Regenerate: `README.md`, `skills/catalog.json`
 
-- [ ] read each candidate model's primary page and fill one registry entry per
+- [x] read each candidate model's primary page and fill one registry entry per
       full version: BirdNET acoustic models
       (https://birdnet-team.github.io/BirdNET-Analyzer/stable/models.html ),
       Perch 2.0 (https://arxiv.org/html/2508.04665v2 and its model card), and
       the multispecies whale model from its own model page; leave out any
       model whose page cannot be read
-- [ ] record three licence fields per entry, using `not stated` and
+      ⚠️ four entries, all pages read on 2026-12-25: BirdNET 2.4, BirdNET+
+      3.0.1 (which BirdNET-Analyzer calls BirdNET 3.0), Perch 2.0 and
+      multispecies-whale 2. No model was left out. The two Kaggle pages show
+      their text only in a browser, where they were read; the page of the
+      Kaggle variation `perch_v2_cpu` was not read. For the BirdNET models the
+      Zenodo records of the model files were read as well, and for BirdNET+
+      the repository its record names
+      ⚠️ the sources changed the scope block above. The record of BirdNET+
+      3.0.1 states "Mono audio at 32 kHz, variable length", and that some of
+      its files take exactly 3 s, so its window is neither a number nor "not
+      stated": the registry value `variable` was added. The pages of BirdNET
+      2.4 state no number of channels, and those of BirdNET 2.4 and of the
+      whale model name no label scheme; these fields are `not stated`, so
+      neither model can reach `pass` with the shipped registry
+- [x] record three licence fields per entry, using `not stated` and
       `primary sources conflict` where that is what the sources show
-- [ ] write a schema test for the shipped registry: every entry has a full
+      ⚠️ the weights licence of BirdNET 2.4 is `primary sources conflict`:
+      the documentation and the README of BirdNET-Analyzer say CC BY-NC-SA
+      4.0, the Zenodo record of the model files says CC BY-NC 4.0. No page
+      of any of the four models states a licence for the training data. The
+      code licence is that of the software the model page names for running
+      the model; the whale model page names none
+- [x] write a schema test for the shipped registry: every entry has a full
       version, every field has a value, a source URL beginning with `https://`
       and a date checked
-- [ ] write the example with an invented registry passed in `registry` and one
+- [x] write the example with an invented registry passed in `registry` and one
       deliberate mismatch, so the example does not change when real entries do
-- [ ] write tests with the invented registry: `pass`, also when the weights
+- [x] write tests with the invented registry: `pass`, also when the weights
       licence is `not stated`; `finding` for each kind of mismatch and for mixed
       checkpoints; the licence fields are echoed; the resampling note
-- [ ] write tests: `undetermined` for an unknown model, an unknown version, a
+- [x] write tests: `undetermined` for an unknown model, an unknown version, a
       family name with `version` both absent and `null`, a contract field both
       absent and `null` in `declared`, and a contract field that is `not stated`
       in the registry entry; precedence for a mismatch with a `null` field
-- [ ] write tests for malformed input: a missing `model`, a `model` without
+- [x] write tests for malformed input: a missing `model`, a `model` without
       `name`, a non-numeric sample rate, an empty `checkpoint_versions`, a
       looked-up registry entry that lacks a field
-- [ ] implement `scripts/analyze.py`; it reads the registry next to the skill
+- [x] implement `scripts/analyze.py`; it reads the registry next to the skill
       unless the input supplies one
-- [ ] write `SKILL.md` with the registry date stated and the instruction to
+      ⚠️ the helper is 148 lines. It finds the registry from its own location,
+      so it runs from any directory. The scope block above was made precise:
+      the comparison rules, the rate the resampling note uses, the list of
+      skipped fields, and licences echoed whole with their source
+- [x] write `SKILL.md` with the registry date stated and the instruction to
       re-check the model page when the registry is older than the model's
       latest release; Related skills: `birdnet-analysis`, `perch-embeddings`;
       Gotchas: silent resampling by a wrapper; a model card whose example code
       loads a different checkpoint; the licence of code against the licence of
       weights
-- [ ] add the `tests/cases.json` entry, run `python3 tools/catalog.py`
-- [ ] run tests - must pass before task 10
+      ⚠️ the gotcha on example code is worded otherwise. No page read has
+      example code that loads another checkpoint than the page describes.
+      The Perch page describes two variations and two versions, and its
+      examples pick one by a name or a handle, so the skill says that the
+      loading call decides which files run. A gotcha on model pages that
+      contradict themselves was added from two cases that were read
+      ⚠️ four rows are `no`, so the skill is `sources-pending`: the rules of
+      the comparison; `not stated` and `variable` leading to `undetermined`;
+      the note on resampling; mixed checkpoints as a finding for every
+      model, which the source read states for BirdNET 2.4 and 3.0 only
+- [x] add the `tests/cases.json` entry, run `python3 tools/catalog.py`
+- [x] run tests - must pass before task 10
 
 ### Task 10: Add `pretraining-contamination-audit`
 
@@ -1262,7 +1304,12 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
 - `acoustic-units-and-calibration`: peak-to-peak level (not computable from one
   peak amplitude unless the waveform is symmetric).
 - `model-input-contract-check`: BirdNET geomodels (they take place and date,
-  not audio, so the audio contract fields do not apply).
+  not audio, so the audio contract fields do not apply); a comparison of
+  `checkpoint_versions` with `model.version` (file names and version strings
+  are written in too many ways to compare as text); the Kaggle variation
+  `perch_v2_cpu` of Perch 2.0 (its page was not read); the number of classes
+  as a contract field (not in the scope block; it would let the two models
+  whose pages name no label scheme be checked on their labels).
 - `creative-commons-license-propagation`: the share of records held by the
   largest recordists and the check of received against expected count (neither
   is a licence question).
