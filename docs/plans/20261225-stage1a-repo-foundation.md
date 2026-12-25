@@ -561,24 +561,24 @@ Every formula and threshold is traced to a primary source in
 - Create: `docs/skill-contract.md`
 - Modify: `CONTRIBUTING.md`
 
-- [ ] write tests for `check_template_v2` on synthetic skills: a complete
+- [x] write tests for `check_template_v2` on synthetic skills: a complete
       version 2 skill passes; a missing section, sections out of order, a
       related skill that does not exist, a field name in backticks outside
       Related skills that must not be flagged, a missing `references/sources.md`
       and a file in `references/` not named in `SKILL.md` each behave as
       specified
-- [ ] write tests for `check_sources`: a valid table; an empty file; a wrong
+- [x] write tests for `check_sources`: a valid table; an empty file; a wrong
       header; a bad date; a `Confirmed` value outside the vocabulary; a `no`
       row with status `checked`; status `sources-pending` with no `no` row
-- [ ] write tests for `check_outcome`: each valid outcome passes; an unknown
+- [x] write tests for `check_outcome`: each valid outcome passes; an unknown
       outcome, a missing `reasons`, `reasons` as a string, a non-string item,
       and empty `reasons` with `finding` or `undetermined` fail
-- [ ] implement `check_template_v2`, `check_sources` and `check_outcome`
-- [ ] extend the per-skill example test: when `metadata.template` is `"2"`, run
+- [x] implement `check_template_v2`, `check_sources` and `check_outcome`
+- [x] extend the per-skill example test: when `metadata.template` is `"2"`, run
       `check_template_v2` and `check_sources` on the directory and
       `check_outcome` on the helper output (no skill uses it yet; the synthetic
       tests cover the code path)
-- [ ] write `docs/skill-contract.md` from the Technical Details of this plan:
+- [x] write `docs/skill-contract.md` from the Technical Details of this plan:
       frontmatter subset; description format with two good and two bad
       examples; categories; what each status claims; the directory layout; a
       copyable `SKILL.md` skeleton with the six sections and the Related skills
@@ -586,10 +586,10 @@ Every formula and threshold is traced to a primary source in
       the three outcomes, precedence, missing key against `null`, and the
       exact-comparison rules; the import allowlist; the statement that skills
       never import from `tools/` or from each other
-- [ ] update `CONTRIBUTING.md`: point to the contract, replace "Update the
+- [x] update `CONTRIBUTING.md`: point to the contract, replace "Update the
       catalog and count checks" with "run `python3 tools/catalog.py`", and state
       that new skills use template 2
-- [ ] run tests - must pass before task 11
+- [x] run tests - must pass before task 11
 
 ### Task 11: Verify acceptance criteria
 

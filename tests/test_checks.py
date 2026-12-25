@@ -1,4 +1,5 @@
 import sys
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -7,13 +8,33 @@ SKILLS = ROOT / "skills"
 sys.path.insert(0, str(ROOT / "tools"))
 
 from catalog import CATEGORIES, STATUSES, TEMPLATES, read_frontmatter  # noqa: E402
-from checks import check_description, check_metadata, check_offline  # noqa: E402
+from checks import (  # noqa: E402
+    check_description,
+    check_metadata,
+    check_offline,
+    check_outcome,
+    check_sources,
+    check_template_v2,
+)
 
 NAMES = {"demo", "other", "third"}
 SUMMARY = "Do a thing."
 TRIGGERS = "Use when doing it or asking how."
 POINTER = "Not for another thing (use other)."
 METADATA = {"category": "bioacoustics", "status": "checked", "template": "1"}
+SECTIONS = {
+    "Input contract": "Give `start_s` and `other_field`.",
+    "Procedure": "1. Read [the sources](references/sources.md).",
+    "Local check": "```sh\n## Gotchas\npython3 scripts/analyze.py\n```",
+    "Interpretation and handoff": "Return the result.",
+    "Related skills": "- `other`: when asking for more.",
+    "Gotchas": "- `end_s`: it is not a skill.",
+}
+SOURCES = """# Sources
+
+| Formula or threshold | Source | Checked | Confirmed |
+| --- | --- | --- | --- |
+"""
 
 
 class ProblemTests(unittest.TestCase):
@@ -245,6 +266,219 @@ class OfflineTests(ProblemTests):
         for source in ["def f(:", "x = 1\0", b"x = '\xff'"]:
             with self.subTest(source=source):
                 self.assert_problem(self.check(source), "does not parse")
+
+
+class TemplateTests(ProblemTests):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.folder = Path(folder.name) / "demo"
+        (self.folder / "references").mkdir(parents=True)
+        (self.folder / "references/sources.md").write_text(SOURCES)
+
+    def check(self, sections=SECTIONS, **changes):
+        blocks = {**sections, **{k.replace("_", " "): v for k, v in changes.items()}}
+        text = "".join(f"\n## {title}\n\n{body}\n" for title, body in blocks.items())
+        (self.folder / "SKILL.md").write_text(f"# Demo\n{text}")
+        return check_template_v2(self.folder, NAMES)
+
+    def related(self, text):
+        return self.check(Related_skills=text)
+
+    def test_complete_skill(self):
+        self.assertEqual(self.check(), [])
+
+    def test_missing_section(self):
+        for title in SECTIONS:
+            with self.subTest(section=title):
+                sections = {k: v for k, v in SECTIONS.items() if k != title}
+                sections["Extra"] = "See references/sources.md."
+                self.assert_problem(self.check(sections), f"missing section: {title}")
+
+    def test_sections_out_of_order(self):
+        self.assert_problem(
+            self.check(dict(reversed(SECTIONS.items()))), "sections must appear once"
+        )
+
+    def test_repeated_section(self):
+        self.assert_problem(
+            self.check(Gotchas="None.\n\n## Procedure\n\nAgain."),
+            "sections must appear once",
+        )
+
+    def test_related_skills(self):
+        for text in [
+            "- `other`: when asking.\n- `third`: when not asking.",
+            "- `other`: when it is\n  long.\n\n- `third`: when `end_s` is known.",
+        ]:
+            with self.subTest(text=text):
+                self.assertEqual(self.related(text), [])
+
+    def test_unknown_related_skill(self):
+        self.assert_problem(
+            self.related("- `other`: when asking.\n- `missing`: when not."),
+            "related skill does not exist: missing",
+        )
+
+    def test_related_skill_is_itself(self):
+        self.assert_problem(
+            self.related("- `demo`: when asking."), "related skill is the skill itself"
+        )
+
+    def test_malformed_related_skills(self):
+        for line in [
+            "Use `other` when asking.",
+            "- other: when asking.",
+            "- `other`",
+            "- `other`: ",
+            "- `other` when asking.",
+            "* `other`: when asking.",
+        ]:
+            with self.subTest(line=line):
+                self.assert_problem(
+                    self.related(f"- `third`: when asking.\n{line}"),
+                    "Related skills: expected",
+                )
+
+    def test_empty_related_skills(self):
+        self.assert_problem(self.related(""), "Related skills: no skill is named")
+
+    def test_missing_sources(self):
+        (self.folder / "references/sources.md").unlink()
+        self.assert_problem(self.check(), "missing references/sources.md")
+        (self.folder / "references").rmdir()
+        self.assert_problem(self.check(), "missing references/sources.md")
+
+    def test_unnamed_reference_file(self):
+        (self.folder / "references/data").mkdir()
+        (self.folder / "references/data/table.json").write_text("{}")
+        message = "SKILL.md does not name references/data/table.json"
+        self.assert_problem(self.check(), message)
+        for text in ["table.json", "references/data/table.jsonl"]:
+            with self.subTest(text=text):
+                self.assert_problem(self.check(Gotchas=text), message)
+        self.assertEqual(self.check(Gotchas="See references/data/table.json."), [])
+
+
+class SourcesTests(ProblemTests):
+    ROW = "| level = 20 log10(p / p0) | Author 2001, eq. 2 | 2026-01-31 | yes |\n"
+    PENDING = "| p0 | Author 2002 | 2026-01-31 | no: not in the open copy |\n"
+
+    def check(self, *rows, status="checked", head=SOURCES):
+        return check_sources("demo", head + "".join(rows), status)
+
+    def test_valid(self):
+        self.assertEqual(self.check(self.ROW), [])
+        self.assertEqual(self.check(self.ROW, "\nA closing note.\n"), [])
+        for confirmed in ["no", "no: page is gone", "no, only the abstract is open"]:
+            with self.subTest(confirmed=confirmed):
+                row = self.ROW.replace("| yes |", f"| {confirmed} |")
+                self.assertEqual(
+                    self.check(self.ROW, row, status="sources-pending"), []
+                )
+
+    def test_escaped_pipe(self):
+        row = self.ROW.replace("20 log10(p / p0)", "\\|p\\|")
+        self.assertEqual(self.check(row), [])
+
+    def test_wrong_header(self):
+        for head in [
+            "",
+            "# Sources\n",
+            SOURCES.replace("Confirmed", "Verified"),
+            SOURCES.replace("| Formula or threshold | Source", "| Source"),
+            SOURCES.replace("| --- | --- | --- | --- |\n", ""),
+        ]:
+            with self.subTest(head=head):
+                row = self.ROW if head else ""
+                self.assert_problem(
+                    self.check(row, head=head), "sources.md: expected one table"
+                )
+
+    def test_no_rows(self):
+        for status in ("checked", "sources-pending"):
+            with self.subTest(status=status):
+                self.assert_problem(self.check(status=status), "the table has no rows")
+
+    def test_malformed_row(self):
+        for row in [
+            "| a | b | 2026-01-31 |\n",
+            "| a |  | 2026-01-31 | yes |\n",
+            "| a | b | 2026-01-31 | yes | c |\n",
+            "a | b | 2026-01-31 | yes\n",
+        ]:
+            with self.subTest(row=row):
+                self.assert_problem(
+                    self.check(self.ROW, row), "row 2: expected four filled cells"
+                )
+
+    def test_bad_date(self):
+        for date in ["31.01.2026", "20260131", "2026-1-31", "2026-02-30", "today"]:
+            with self.subTest(date=date):
+                self.assert_problem(
+                    self.check(self.ROW.replace("2026-01-31", date)),
+                    f"row 1: Checked is not a YYYY-MM-DD date: {date}",
+                )
+
+    def test_unknown_confirmed(self):
+        for confirmed in ["maybe", "Yes", "yes, mostly", "not yet", "No"]:
+            with self.subTest(confirmed=confirmed):
+                self.assert_problem(
+                    self.check(self.ROW.replace("| yes |", f"| {confirmed} |")),
+                    f"row 1: Confirmed must be 'yes' or start with 'no': {confirmed}",
+                )
+
+    def test_unconfirmed_row_needs_pending_status(self):
+        for status in ("checked", "cross-taxon-example"):
+            with self.subTest(status=status):
+                self.assert_problem(
+                    self.check(self.ROW, self.PENDING, status=status),
+                    "an unconfirmed row needs status sources-pending",
+                )
+
+    def test_pending_status_needs_unconfirmed_row(self):
+        self.assert_problem(
+            self.check(self.ROW, status="sources-pending"),
+            "status sources-pending needs an unconfirmed row",
+        )
+
+
+class OutcomeTests(ProblemTests):
+    def check(self, **output):
+        return check_outcome("demo", output)
+
+    def test_valid(self):
+        self.assertEqual(self.check(outcome="pass", reasons=[]), [])
+        for outcome in ("pass", "finding", "undetermined"):
+            with self.subTest(outcome=outcome):
+                self.assertEqual(
+                    self.check(outcome=outcome, reasons=["a", "b"], count=1), []
+                )
+
+    def test_unknown_outcome(self):
+        for outcome in ["fail", "Pass", None, True, ["pass"]]:
+            with self.subTest(outcome=outcome):
+                self.assert_problem(
+                    self.check(outcome=outcome, reasons=["a"]), "unknown outcome"
+                )
+        self.assert_problem(self.check(reasons=["a"]), "unknown outcome: None")
+
+    def test_reasons_not_a_list_of_strings(self):
+        self.assert_problem(self.check(outcome="pass"), "reasons must be a list")
+        for reasons in ["a", None, ["a", 1], [None], {"a": 1}]:
+            with self.subTest(reasons=reasons):
+                self.assert_problem(
+                    self.check(outcome="finding", reasons=reasons),
+                    "reasons must be a list of strings",
+                )
+
+    def test_reasons_required(self):
+        for outcome in ("finding", "undetermined"):
+            with self.subTest(outcome=outcome):
+                self.assert_problem(
+                    self.check(outcome=outcome, reasons=[]),
+                    f"outcome {outcome} needs a reason",
+                )
 
 
 class RepositoryTests(unittest.TestCase):

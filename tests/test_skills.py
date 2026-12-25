@@ -13,6 +13,7 @@ CASES = json.loads((ROOT / "tests/cases.json").read_text())
 sys.path.insert(0, str(ROOT / "tools"))
 
 from catalog import read_frontmatter  # noqa: E402
+from checks import check_outcome, check_sources, check_template_v2  # noqa: E402
 
 # Skill, taxon file in examples/, output field, independently derived value.
 FIELD_EXAMPLES = [
@@ -236,6 +237,12 @@ def example(name):
                 self.assertEqual(a, b)
 
         compare(out, json.loads((path / "examples/output.json").read_text()))
+        if front["metadata"]["template"] == "2":
+            self.assertEqual(check_template_v2(path, set(CASES)), [])
+            sources = (path / "references/sources.md").read_text()
+            status = front["metadata"]["status"]
+            self.assertEqual(check_sources(name, sources, status), [])
+            self.assertEqual(check_outcome(name, out), [])
         with self.assertRaises((KeyError, ValueError)):
             run(name)
 
