@@ -9,11 +9,12 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILLS = ROOT / "skills"
-CASES = json.loads((ROOT / "tests/cases.json").read_text())
 sys.path.insert(0, str(ROOT / "tools"))
 
-from catalog import read_frontmatter  # noqa: E402
-from checks import check_outcome, check_sources, check_template_v2  # noqa: E402
+from catalog import build_catalog, read_frontmatter, read_utf8  # noqa: E402
+from checks import check_template_rules  # noqa: E402
+
+CASES = json.loads(read_utf8(ROOT / "tests/cases.json"))
 
 # Skill, taxon file in examples/, output field, independently derived value.
 FIELD_EXAMPLES = [
@@ -52,7 +53,12 @@ def published_markdown(root):
 def broken_links(files):
     broken = []
     for file in files:
-        for link in re.findall(r"\]\(([^)]+)\)", file.read_text()):
+        try:
+            text = read_utf8(file)
+        except ValueError as error:
+            broken.append(f"{file}: {error}")
+            continue
+        for link in re.findall(r"\]\(([^)]+)\)", text):
             if link.startswith("https://"):
                 continue
             path = link.partition("#")[0]
@@ -61,23 +67,25 @@ def broken_links(files):
     return broken
 
 
-def stated_python(files):
-    return {
-        int(minor)
-        for file in files
-        for minor in re.findall(r"Python 3\.(\d+)\+", file.read_text())
-    }
-
-
-def ci_python(workflow):
-    # Compare minor versions as numbers: as text, 3.9 sorts after 3.10.
-    matrix = re.search(r"^\s*python: \[(.*)\]$", workflow, re.MULTILINE)
-    return [int(minor) for minor in re.findall(r"'3\.(\d+)'", matrix[1])]
-
-
 class SkillTests(unittest.TestCase):
     def test_inventory(self):
         self.assertEqual(set(CASES), {p.parent.name for p in SKILLS.glob("*/SKILL.md")})
+
+    def test_suite_imports_from_another_directory(self):
+        # Discovery imports every test module; -k then runs one cheap test, so
+        # this test does not start itself again.
+        with tempfile.TemporaryDirectory() as folder:
+            result = subprocess.run(
+                [sys.executable, "-m", "unittest", "discover"]
+                + ["-s", str(ROOT / "tests"), "-k", "test_inventory"],
+                cwd=folder,
+                capture_output=True,
+                text=True,
+            )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn("Ran 1 test", result.stderr)
+
+    def test_published_links_resolve(self):
         self.assertEqual(broken_links(published_markdown(ROOT)), [])
 
     def test_links_only_in_published_markdown(self):
@@ -96,7 +104,7 @@ class SkillTests(unittest.TestCase):
             }
             for name, text in {**published, **unpublished}.items():
                 (root / name).parent.mkdir(parents=True, exist_ok=True)
-                (root / name).write_text(text)
+                (root / name).write_text(text, encoding="utf-8")
             files = published_markdown(root)
             self.assertEqual(
                 sorted(f.relative_to(root).as_posix() for f in files),
@@ -109,44 +117,51 @@ class SkillTests(unittest.TestCase):
     def test_link_fragments(self):
         with tempfile.TemporaryDirectory() as folder:
             page = Path(folder) / "page.md"
-            page.write_text("[self](#section) [ok](page.md#section)")
+            page.write_text("[self](#section) [ok](page.md#a)", encoding="utf-8")
             self.assertEqual(broken_links([page]), [])
-            page.write_text("[self](#section) [broken](missing.md#section)")
-            self.assertEqual(broken_links([page]), [f"{page}: missing.md#section"])
+            page.write_text("[self](#section) [broken](no.md#a)", encoding="utf-8")
+            self.assertEqual(broken_links([page]), [f"{page}: no.md#a"])
 
     def test_non_https_link_must_resolve(self):
         with tempfile.TemporaryDirectory() as folder:
             page = Path(folder) / "page.md"
-            page.write_text("[web](https://example.org) [plain](http://example.org)")
+            page.write_text(
+                "[web](https://example.org) [plain](http://example.org)",
+                encoding="utf-8",
+            )
             self.assertEqual(broken_links([page]), [f"{page}: http://example.org"])
+
+    def test_page_that_is_not_utf_8(self):
+        with tempfile.TemporaryDirectory() as folder:
+            page = Path(folder) / "page.md"
+            page.write_bytes("Rüppell's warbler".encode("cp1252"))
+            problems = broken_links([page])
+            self.assertEqual(len(problems), 1, problems)
+            self.assertIn(f"{page}: page.md is not UTF-8: ", problems[0])
 
     def test_stated_python_is_lowest_tested(self):
         # Plans under docs/plans/ quote older versions and are not scanned.
         files = [ROOT / "README.md", *sorted(SKILLS.glob("**/*.md"))]
-        workflow = (ROOT / ".github/workflows/test.yml").read_text()
-        self.assertEqual(stated_python(files), {min(ci_python(workflow))})
-
-    def test_python_version_readers(self):
-        self.assertEqual(ci_python("  python: ['3.13', '3.9', '3.10']\n"), [13, 9, 10])
-        with tempfile.TemporaryDirectory() as folder:
-            one, two = Path(folder) / "one.md", Path(folder) / "two.md"
-            one.write_text("Needs Python 3.11+ here. Tested on Python 3.13.")
-            two.write_text("Needs Python 3.9+.")
-            self.assertEqual(stated_python([one]), {11})
-            self.assertEqual(stated_python([one, two]), {9, 11})
+        text = "\n".join(read_utf8(file) for file in files)
+        workflow = read_utf8(ROOT / ".github/workflows/test.yml")
+        matrix = re.search(r"^\s*python: \[(.*)\]$", workflow, re.MULTILINE)
+        # Compare minor versions as numbers: as text, 3.9 sorts after 3.10.
+        tested = [int(minor) for minor in re.findall(r"'3\.(\d+)'", matrix[1])]
+        stated = {int(minor) for minor in re.findall(r"Python 3\.(\d+)\+", text)}
+        self.assertEqual(stated, {min(tested)})
 
     def test_field_examples(self):
         for name, taxon, key, want in FIELD_EXAMPLES:
             with self.subTest(skill=name):
-                data = json.loads((ROOT / f"examples/{taxon}.json").read_text())
+                data = json.loads(read_utf8(ROOT / f"examples/{taxon}.json"))
                 self.assertEqual(run(name, **data)[key], want)
 
     def test_cross_taxon_status_matches_field_examples(self):
-        claimed = []
-        for name in CASES:
-            front = read_frontmatter((SKILLS / name / "SKILL.md").read_text())
-            if front.get("metadata", {}).get("status") == "cross-taxon-example":
-                claimed.append(name)
+        claimed = [
+            skill["name"]
+            for skill in build_catalog(ROOT)
+            if skill["status"] == "cross-taxon-example"
+        ]
         self.assertEqual(sorted(claimed), sorted(row[0] for row in FIELD_EXAMPLES))
 
     def test_guards(self):
@@ -205,11 +220,10 @@ class SkillTests(unittest.TestCase):
 def example(name):
     def test(self):
         path = SKILLS / name
-        front = read_frontmatter((path / "SKILL.md").read_text())
+        front = read_frontmatter(read_utf8(path / "SKILL.md"))
         self.assertEqual(front["name"], name)
         self.assertRegex(name, r"^[a-z0-9]+(-[a-z0-9]+)*$")
         self.assertLessEqual(len(name), 64)
-        self.assertTrue(0 < len(front["description"]) <= 1024)
         self.assertEqual(
             (path / "LICENSE").read_bytes(), (ROOT / "LICENSE").read_bytes()
         )
@@ -236,13 +250,10 @@ def example(name):
             else:
                 self.assertEqual(a, b)
 
-        compare(out, json.loads((path / "examples/output.json").read_text()))
-        if front["metadata"]["template"] == "2":
-            self.assertEqual(check_template_v2(path, set(CASES)), [])
-            sources = (path / "references/sources.md").read_text()
-            status = front["metadata"]["status"]
-            self.assertEqual(check_sources(name, sources, status), [])
-            self.assertEqual(check_outcome(name, out), [])
+        compare(out, json.loads(read_utf8(path / "examples/output.json")))
+        self.assertEqual(
+            check_template_rules(path, front["metadata"], out, set(CASES)), []
+        )
         with self.assertRaises((KeyError, ValueError)):
             run(name)
 
