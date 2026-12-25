@@ -67,8 +67,12 @@ invented example the other clock is 3 s ahead at the first event and gains 1 s
 every 20000 s, which is 50 parts per million.
 
 The helper fits the least-squares line `t_other = a + rate * t_reference`. It
-computes in exact fractions, so whole seconds of epoch time lose nothing. The
-output holds:
+reads each time and the limit as the decimal number that was written and
+computes in exact fractions. Whole seconds of epoch time then lose nothing, and
+a worst residual of 0.2 s does not exceed a limit written as 0.2. This holds for
+a number of up to 15 significant digits, which is epoch seconds with five
+decimals. A longer number is read as the shortest decimal that gives the same
+float. The output holds:
 
 - `span_s`: the reference time from the first sync event to the last.
 - `offset_at_first_event_s`: fitted `t_other` minus `t_reference` at the earliest

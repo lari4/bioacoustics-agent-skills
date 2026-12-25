@@ -23,7 +23,9 @@ Supply five keys. Each is required and may not be `null`:
   with every setting that changes the scores, such as the sensitivity, the
   overlap and the minimum confidence of the export. Give `{}` only for a
   detector that has no settings. The helper echoes these three keys and does
-  not interpret them. Other keys of `model` are ignored.
+  not interpret them. The values in `settings` may be of any JSON type. `NaN`
+  and `Infinity` are not JSON, although Python reads them from a file. Other
+  keys of `model` are ignored.
 - `species`: the one species or class that all the detections belong to, as
   non-empty text.
 - `scale`: `logit` or `confidence`, the scale of the scores you supply. The
@@ -43,11 +45,12 @@ published minimum exists, so the helper refuses nothing on the size of the
 sample alone.
 
 These are malformed too: a `model` that is not an object or lacks one of its
-three keys; a `version` given as a number; `settings` that is not an object; a
-blank `species`; any other `scale`; a pair that is not a list of two; a score
-that is not a finite number, or a confidence score outside 0 to 1; an outcome
-other than the integers 0 and 1, including `true`, `1.0` and `"1"`; a
-`target_probability` of 0, of 1 or outside them.
+three keys; a `version` given as a number; `settings` that is not an object or
+holds `NaN` or `Infinity` at any depth; a blank `species`; any other `scale`;
+a pair that is not a list of two; a score that is not a finite number, or a
+confidence score outside 0 to 1; an outcome other than the integers 0 and 1,
+including `true`, `1.0` and `"1"`; a `target_probability` of 0, of 1 or
+outside them.
 
 Follow `examples/input.json`.
 

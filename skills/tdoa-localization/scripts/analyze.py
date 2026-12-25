@@ -40,11 +40,17 @@ def check(ok, message):
 
 
 def exact(x, name):
-    """Return a JSON number as a fraction; a boolean is not a number."""
+    """Return a JSON number as the decimal fraction it was written as.
+
+    A boolean is not a number. Fraction(0.6) would be the binary value of the
+    float, a little below 0.6, and arrivals written as 0.6 and 0.8 s would then
+    differ by more than 0.2 s. str() gives the shortest decimal that reads back
+    as the same float.
+    """
     # The largest float is the bound, so an integer beyond a float fails too.
     ok = type(x) in (float, int) and abs(x) <= sys.float_info.max
     check(ok, f"{name} must be a finite number")
-    return Fraction(x)
+    return Fraction(str(x))
 
 
 def distance(a, b):

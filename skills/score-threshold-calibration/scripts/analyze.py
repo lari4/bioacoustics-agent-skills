@@ -35,8 +35,15 @@ def number(value, name):
 def read_model(model):
     check(isinstance(model, dict), "model must be an object")
     name, version = (text(model[key], f"model.{key}") for key in ("name", "version"))
-    check(isinstance(model["settings"], dict), "model.settings must be an object")
-    return {"name": name, "version": version, "settings": model["settings"]}
+    settings = model["settings"]
+    check(isinstance(settings, dict), "model.settings must be an object")
+    # The settings are echoed, so they have to be values that JSON can hold.
+    # json.loads accepts NaN and Infinity, which are not.
+    try:
+        json.dumps(settings, allow_nan=False)
+    except (TypeError, ValueError):
+        raise ValueError("model.settings must hold JSON values only") from None
+    return {"name": name, "version": version, "settings": settings}
 
 
 def read_validated(rows, scale):

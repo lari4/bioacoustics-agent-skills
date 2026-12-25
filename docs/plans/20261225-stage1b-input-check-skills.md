@@ -201,6 +201,12 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   4.4.3.1; this replaces the "RMS residual" the plan first named, because the
   source defines and names the quantity with that divisor); worst absolute
   residual. A number that cannot be computed is `null`.
+- Each time and the limit are read as the decimal fraction that was written:
+  the shortest decimal that gives the same float, which is the number as
+  written when it has 15 significant digits or fewer. The first version took
+  the binary value of each float, so that a worst residual of 0.2 s exceeded
+  a limit written as 0.2. Changed after the review, with a row in
+  `references/sources.md`.
 - `finding`: worst residual exceeds `max_residual_s`.
 - `undetermined`: one or two pairs (two points leave no residual); zero time
   span; `max_residual_s` not declared. An empty list is malformed.
@@ -222,6 +228,13 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   an abstract; Spiesberger & Fristrup 1990 not at all), so the skill ships as
   `sources-pending`: the slack, the position shift and the pivot tolerance are
   the helper's own and have no source.
+- Every number is read as the decimal fraction that was written: the shortest
+  decimal that gives the same float, which is the number as written when it
+  has 15 significant digits or fewer. The first version took the binary value
+  of each float, so that with both uncertainties at 0 a source in line with
+  two sensors was reported as an impossible pair whenever its arrival times
+  were not exact in binary (0.6 and 0.8 s for sensors 300 m apart at 1500
+  m/s). Changed after the review, with a row in `references/sources.md`.
 - Computes, in exact fractions:
   - pair feasibility with slack: an arrival-time difference is impossible when
     it exceeds separation divided by (sound speed minus its uncertainty), plus
@@ -345,6 +358,17 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   sum is not. Lines end at
   a line feed or a carriage return only, so a form feed or a line separator
   inside a label does not start a new row.
+- Changed after the last review, each with a row in `references/sources.md`:
+  a number is written in the digits 0 to 9, so a cell in the digits of another
+  script is malformed (the first version read a begin of `١` as 1.0 s); a
+  header row that ends in a separator has no column after it (the first
+  version listed an empty name in `columns_not_carried`), and a cell of a data
+  row that stands there, not blank, is a cell after the last column. A reason
+  for a missing or repeated column is given once when `label_column` names a
+  column that is read anyway. `SKILL.md` now says that no row of a table that
+  is not converted is read, so a long row or a cell that is not a number shows
+  only after the header is right: the outcome of such a table stays
+  `undetermined` with the three keys `null`.
 
 **`inter-annotator-agreement`**
 - Input: `labels` as a map of rater to a list aligned by item, `null` for a
@@ -371,7 +395,14 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   `minimum_precision` and `minimum_recall`. The IoU threshold and the two
   minimums are above 0 and at most 1, the confidence level is above 0 and
   below 1, and a tolerance is 0 or more. A `label` must be text: an event
-  with a `null` label is malformed here.
+  with a `null` label is malformed here. The other keys of the event format
+  (`low_hz`, `high_hz`, `channel`, `source_row`, and `score` on a reference
+  event) take no part in the matching, and one that is present and not `null`
+  is checked: a frequency or a score is a finite number, a channel or a
+  source row a whole number. The first version did not look at them, so an
+  event with `"low_hz": "abc"` was accepted. Changed after the review, as the
+  contract asks for an optional key that is present, with a row of its own in
+  `references/sources.md`.
 - Matching, done once: within each recording and label, detections are taken in
   descending score order, ties in input order; each takes the unmatched
   reference event with the largest overlap that satisfies the match rule.
@@ -407,7 +438,11 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   of the supplied scores), `target_probability`. `name`, `version` and
   `species` are non-empty text, and `settings` is an object, empty for a
   detector without settings. The outcome is the integer 0 or 1. The target is
-  above 0 and below 1.
+  above 0 and below 1. `settings` is echoed, so it must hold JSON values
+  only: `NaN` or `Infinity` at any depth is malformed. The first version
+  echoed them, and `analyze` then returned a result that is not JSON, which
+  only the command refused. Changed after the review, with a row in
+  `references/sources.md`.
 - The fit uses the scores exactly as supplied. The helper does not convert
   between scales. An empty `validated` is malformed, and so is a score outside
   0 to 1 when the scale is `confidence`.

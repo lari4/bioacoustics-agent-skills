@@ -89,9 +89,14 @@ separation / (sound_speed_m_s - sound_speed_uncertainty_m_s)
 
 Then it solves the position. For each sensor other than the reference there is
 one linear equation in the position and in the distance from the source to the
-reference. The helper takes the least-squares solution, in exact fractions. It
-needs two sensors more than the number of dimensions: four in 2-D and five in
-3-D. The output holds:
+reference. The helper takes the least-squares solution. It needs two sensors
+more than the number of dimensions: four in 2-D and five in 3-D.
+
+The helper reads every number as the decimal that was written and makes the
+pair check and the solution in exact fractions, so arrivals written as 0.6 and
+0.8 s differ by exactly 0.2 s. This holds for a number of up to 15 significant
+digits, which is epoch seconds with five decimals. A longer number is read as
+the shortest decimal that gives the same float. The output holds:
 
 - `reference_sensor`: the first sensor listed.
 - `impossible_pairs`: every pair of sensors whose arrival times differ by more
@@ -178,9 +183,16 @@ hydrophones in a plane cannot be checked this way.
   call can still give possible pairs and a position, and that position is
   wrong. Only the residuals can show it.
 - A difference equal to the largest possible one is not flagged. With both
-  uncertainties at 0 the comparison is exact, so a rounding error in the last
-  digit of an arrival time can flag a source that lies in line with two
-  sensors. Declare the real timing uncertainty.
+  uncertainties at 0 the comparison is exact in the decimals that were written.
+  An arrival time that was computed and carries a rounding error in its last
+  digit can then flag a source that lies in line with two sensors, and so can
+  epoch seconds with more than five decimals, which a float does not hold.
+  Declare the real timing uncertainty.
+- The residuals do not say which sensor is wrong. The solution treats the
+  distance from the source to the reference as one more unknown and spreads one
+  wrong arrival over every sensor. In the layout of the worked example an
+  arrival that is 0.01 s late at one sensor gives residuals of one sign at all
+  three sensors, negative ones when the late sensor is the last listed.
 - The linear solution does not minimize the residuals. It is exact for
   consistent arrivals. For noisy ones, OpenSoundscape uses it as the starting
   point of an optimizer that does minimize them.

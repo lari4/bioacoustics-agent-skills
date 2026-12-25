@@ -59,6 +59,8 @@ What is read from each format:
 An unknown `format` is malformed, and so is a `table` that is empty or blank. A
 time, frequency, channel, file offset or score that is not a number written
 with a decimal point is malformed, and the error names the line of the table.
+A number is written in the digits 0 to 9: the digits of another script, such
+as Arabic-Indic ones, are malformed, and so is an underscore between digits.
 So is a channel that is not a whole number, and a Raven row whose file offset
 plus end time less begin time is too large for a floating-point number. A
 blank time, file offset or score is malformed. In a Raven table a blank
@@ -67,7 +69,9 @@ Audacity frequency line a blank frequency is malformed: write -1 for an
 undefined one.
 
 A line of the table ends at a line feed, at a carriage return, or at the two
-together, and nowhere else. Spaces around a cell are not part of it.
+together, and nowhere else. Spaces around a cell are not part of it. A header
+row that ends in a separator has no column after it: the header ends at its
+last cell that is not blank.
 
 Follow `examples/input.json`.
 
@@ -130,8 +134,10 @@ table names a file, they must share the file as well. The first of them
 becomes the event. The others are compared with it in the two times, the file
 offset, the two frequencies and, when `label_column` is given, the label.
 
-The three keys are `null` when the table could not be converted. The outcomes
-are:
+The three keys are `null` when the table could not be converted. No row of
+such a table is read. A cell that is not a number, or a cell after the last
+column, shows only when the header is right and the table is converted again.
+The outcomes are:
 
 - `finding`, with the events still returned, for one of these:
   - rows of one selection disagree in a time, the file offset, a frequency
@@ -191,14 +197,15 @@ whole output. Say what `columns_not_carried` held if a later step needs it.
 
 ## Gotchas
 
-- Nine rows of `references/sources.md` are marked `no`. No source read says
+- Eleven rows of `references/sources.md` are marked `no`. No source read says
   which decimal separator Raven writes on a computer set to a decimal comma.
-  The other eight are rules of this helper and not of a source: the findings
+  The other ten are rules of this helper and not of a source: the findings
   for rows of one selection that disagree, for a row with a cell after the
   last column of the header, for an event without extent, for a start before
   0 s, for a frequency below 0 Hz, for a low frequency above the high one and
-  for more recordings than `source_files`, and the refusal of a header that
-  holds a column twice. The Raven rows rest on the manual for version 1.4 and
+  for more recordings than `source_files`, the refusal of a header that holds
+  a column twice, the refusal of a number in the digits of another script, and
+  the reading of a header that ends in a separator. The Raven rows rest on the manual for version 1.4 and
   on an undated article.
 - Time in a Raven table over several files counts from the start of the first
   file. Only `File Offset (s)` counts from the start of the file that holds

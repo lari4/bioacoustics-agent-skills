@@ -13,11 +13,17 @@ def check(ok, message):
 
 
 def exact(x, name):
-    """Return a JSON number as a fraction; a boolean is not a number."""
+    """Return a JSON number as the decimal fraction it was written as.
+
+    A boolean is not a number. Fraction(0.2) would be the binary value of the
+    float, a little above 0.2, and a residual of 0.2 s would then exceed a limit
+    written as 0.2. str() gives the shortest decimal that reads back as the same
+    float.
+    """
     # The largest float is the bound, so an integer beyond a float fails too.
     ok = type(x) in (float, int) and abs(x) <= sys.float_info.max
     check(ok, f"{name} must be a finite number")
-    return Fraction(x)
+    return Fraction(str(x))
 
 
 def as_float(value):
@@ -52,8 +58,8 @@ def analyze(d):
         limit = exact(limit, "max_residual_s")
         check(limit >= 0, "max_residual_s must not be negative")
 
-    # Exact fractions, counted from the first reference time: a float cannot
-    # hold the products of epoch timestamps without losing the drift.
+    # Exact decimal fractions, counted from the first reference time: a float
+    # cannot hold the products of epoch timestamps without losing the drift.
     times = [
         [exact(t, f"pair {number}: each time") for t in pair]
         for number, pair in enumerate(pairs, 1)

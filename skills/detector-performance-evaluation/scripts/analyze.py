@@ -41,6 +41,15 @@ def read_events(events, name, scored):
         start, end = (number(item[k], f"{name} {n}: {k}") for k in ("start_s", "end_s"))
         check(start < end, f"{name} {n}: start_s must be below end_s")
         score = number(item["score"], f"{name} {n}: score") if scored else None
+        # The other keys of the shared event format take no part in the
+        # matching. One that is present and not null is checked all the same.
+        spare = ("low_hz", "high_hz") if scored else ("low_hz", "high_hz", "score")
+        for key in spare:
+            if item.get(key) is not None:
+                number(item[key], f"{name} {n}: {key}")
+        for key in ("channel", "source_row"):
+            ok = item.get(key) is None or type(item[key]) is int
+            check(ok, f"{name} {n}: {key} must be a whole number")
         yield Event(item["recording"], item["label"], start, end, score)
 
 

@@ -35,7 +35,8 @@ def number(text, row, name, blank=False):
         value = float(text)
     except ValueError:
         value = math.nan
-    ok = math.isfinite(value) and "_" not in text  # float() reads 1_000 as 1000.
+    # float() also reads 1_000 as 1000, and the digits of every script.
+    ok = math.isfinite(value) and "_" not in text and text.strip().isascii()
     check(ok, f"row {row}: {name} is not a number: {text!r}")
     return value
 
@@ -66,15 +67,19 @@ def table_rows(lines, needed, optional=(), split=tab_cells):
     cell after the last column of the header.
     """
     header = [cell.strip("\ufeff \t") for cell in split(lines[0][1])]
+    while header and not header[-1]:  # A separator at the end names no column.
+        header.pop()
     pad = [""] * len(header)
     cells = [(n, split(line)) for n, line in lines[1:]]
     rows = [(n, dict(zip(header, row + pad))) for n, row in cells]
     # A separator inside a cell moves every cell after it one column on.
     long = [n for n, row in cells if any(c.strip() for c in row[len(header) :])]
     long = [f"row {n}: a cell stands after the last column of the header" for n in long]
+    # label_column may name a column that is read anyway: each name once.
+    needed = list(dict.fromkeys(needed))
     wrong = [f"missing column {c!r}" for c in needed if c not in header]
     # Of two columns with one name only the last would be read.
-    twice = [c for c in (*needed, *optional) if header.count(c) > 1]
+    twice = [c for c in dict.fromkeys((*needed, *optional)) if header.count(c) > 1]
     wrong += [f"column {c!r} is in the header more than once" for c in twice]
     return header, rows, wrong, long
 

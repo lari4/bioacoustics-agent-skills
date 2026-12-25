@@ -340,6 +340,49 @@ class RecorderClockAlignmentTests(InputCheckTests):
             "worst residual 1.000000000 s exceeds max_residual_s 0.750000000",
         )
 
+    def test_times_are_read_as_the_decimals_written(self):
+        # By hand: reference times 0, 10, 20 s and differences 0, 0.3, 0 s.
+        # Mean time 10, mean difference 0.1, and the products with the centred
+        # times sum to (-10)(-0.1) + 0 + (10)(-0.1) = 0: slope 0, intercept
+        # 0.1 s. The residuals are -0.1, 0.2 and -0.1 s, so the worst one
+        # equals the limit and does not exceed it. The float nearest to 10.3
+        # is a little below 10.3 and the one nearest to 0.2 a little above
+        # 0.2, so the binary values would not give exactly this.
+        pairs = [[0, 0], [10, 10.3], [20, 20]]
+        output = run(self.NAME, pairs=pairs, max_residual_s=0.2)
+        self.assert_outcome(output, "pass")
+        self.assertEqual(output["reasons"], [])
+        self.assertEqual(output["worst_residual_s"], 0.2)
+        self.assertEqual(output["offset_at_first_event_s"], 0.1)
+        self.assertEqual(output["drift_ppm"], 0.0)
+        # By hand: (0.01 + 0.04 + 0.01) / (3 - 2) = 0.06.
+        self.assertAlmostEqual(output["residual_sd_s"], math.sqrt(0.06), places=12)
+        output = run(self.NAME, pairs=pairs, max_residual_s=0.19)
+        self.assert_outcome(
+            output,
+            "finding",
+            "worst residual 0.200000000 s exceeds max_residual_s 0.190000000",
+        )
+
+    def test_decimals_of_epoch_times_lie_on_a_line(self):
+        # By construction: at START, 20000 s and 40000 s later the other clock
+        # is 2.3, 1.7 and 1.1 s ahead, so it loses 0.6 s every 20000 s, which
+        # is -30 ppm, and the three pairs lie on one line. Every residual is
+        # exactly 0 and passes a limit of 0. A float holds these times to
+        # about 0.0000002 s, so their binary values lie on no line.
+        self.assertEqual(self.START, 1767225600)
+        pairs = [
+            [1767225600, 1767225602.3],
+            [1767245600, 1767245601.7],
+            [1767265600, 1767265601.1],
+        ]
+        output = run(self.NAME, pairs=pairs, max_residual_s=0)
+        self.assert_outcome(output, "pass")
+        self.assertEqual(output["worst_residual_s"], 0.0)
+        self.assertEqual(output["residual_sd_s"], 0.0)
+        self.assertEqual(output["offset_at_first_event_s"], 2.3)
+        self.assertEqual(output["drift_ppm"], -30.0)
+
     def test_residuals_below_a_microsecond_are_told_apart_in_the_reason(self):
         # By hand, as in the test above: with three evenly spaced pairs and the
         # last one moved by d, the residuals are d / 6, -d / 3 and d / 6. Here
@@ -539,11 +582,12 @@ def exact_position(points, times, speed):
     sensors where they are: (x_0 - x_m) . x - R d_m = (d_m^2 - |x_m|^2 + |x_0|^2) / 2.
     Sensor 0 is the first one, d_m = speed * (t_m - t_0) and R is the distance from
     the source to sensor 0. The helper moves sensor 0 to the origin and eliminates;
-    here the normal equations are solved by Cramer's rule.
+    here the normal equations are solved by Cramer's rule. A number is taken as
+    the decimal that was written, which is how SKILL.md says the input is read.
     """
-    points = [[Fraction(v) for v in point] for point in points]
-    times = [Fraction(t) for t in times]
-    speed = Fraction(speed)
+    points = [[Fraction(str(v)) for v in point] for point in points]
+    times = [Fraction(str(t)) for t in times]
+    speed = Fraction(str(speed))
     first = points[0]
     rows, right = [], []
     for point, time in zip(points[1:], times[1:]):
@@ -659,10 +703,10 @@ class TdoaLocalizationTests(InputCheckTests):
         uncertainty, one at a time, and the position is solved again.
         """
         names = list(data["sensors"])
-        times = [Fraction(data["arrivals_s"][name]) for name in names]
-        speed = Fraction(data["sound_speed_m_s"])
-        speed_error = Fraction(data["sound_speed_uncertainty_m_s"])
-        time_error = Fraction(data["timing_uncertainty_s"])
+        times = [Fraction(str(data["arrivals_s"][name])) for name in names]
+        speed = Fraction(str(data["sound_speed_m_s"]))
+        speed_error = Fraction(str(data["sound_speed_uncertainty_m_s"]))
+        time_error = Fraction(str(data["timing_uncertainty_s"]))
         others = []
         for sign in (1, -1):
             others.append(self.solved(data, speed=speed + sign * speed_error))
@@ -969,6 +1013,63 @@ class TdoaLocalizationTests(InputCheckTests):
         self.assertEqual(output["position_m"], [3072.0, 0.0])
         self.assertEqual(output["worst_residual_s"], 0.0)
         self.assertEqual(output["largest_position_shift_m"], 0.0)
+
+    def test_one_late_arrival_gives_residuals_of_one_sign(self):
+        # Independent calculation: solved() gives the position by Cramer's rule
+        # and residuals() the residuals at that position. The arrival at the
+        # last sensor is 0.01 s late, and still its own residual is negative,
+        # like the other two. The solution spreads one wrong arrival over every
+        # sensor, so the sign of a residual does not point to the sensor at
+        # fault, which SKILL.md says under Gotchas.
+        data = self.moved("h4", 0.01, max_residual_s=1, max_position_shift_m=1000)
+        expected = self.residuals(data, [float(v) for v in self.solved(data)])
+        self.assertEqual(list(expected), ["h2", "h3", "h4"])
+        self.assertTrue(all(value < -0.005 for value in expected.values()), expected)
+        output = run(self.NAME, **data)
+        self.assert_outcome(output, "pass")
+        for name, value in expected.items():
+            self.assertAlmostEqual(output["residuals_s"][name], value, places=9)
+
+    def test_decimal_arrivals_of_a_source_in_line_are_not_flagged(self):
+        # By construction: the source is at (-900, 0) m and the sound speed is
+        # 1500 m/s. The sensors a, b and d are 900, 1200 and 750 m from it, and
+        # c is 1500 m away (300 times the triangle 3-4-5), so a call emitted at
+        # 0 s arrives at 0.6, 0.8, 1.0 and 0.5 s. The source is in line with a
+        # and b, which are 300 m apart: their arrivals differ by 0.2 s, exactly
+        # the time sound needs between them. The floats nearest to 0.6 and 0.8
+        # differ by a little more than 0.2, so the binary values would flag the
+        # pair. Property: both uncertainties are 0, so the largest shift is 0.
+        data = {
+            "sensors": {"a": [0, 0], "b": [300, 0], "c": [0, 1200], "d": [-900, 750]},
+            "arrivals_s": {"a": 0.6, "b": 0.8, "c": 1.0, "d": 0.5},
+            "sound_speed_m_s": 1500,
+            "sound_speed_uncertainty_m_s": 0,
+            "timing_uncertainty_s": 0,
+            "max_residual_s": 0.001,
+            "max_position_shift_m": 1,
+        }
+        # The same call on a clock that reads epoch seconds: a float holds
+        # these times to about 0.0000002 s only.
+        epoch = {"a": 1700000000.6, "b": 1700000000.8, "c": 1700000001.0}
+        epoch["d"] = 1700000000.5
+        for label, arrivals in [("from 0 s", data["arrivals_s"]), ("epoch", epoch)]:
+            with self.subTest(label):
+                output = run(self.NAME, **dict(data, arrivals_s=arrivals))
+                self.assert_outcome(output, "pass")
+                self.assertEqual(output["impossible_pairs"], [])
+                self.assertEqual(output["position_m"], [-900.0, 0.0])
+                self.assertAlmostEqual(output["worst_residual_s"], 0.0, places=12)
+                self.assertEqual(output["largest_position_shift_m"], 0.0)
+        # By construction: 0.001 s more at b is 0.001 s more than sound allows.
+        late = dict(data, arrivals_s=dict(data["arrivals_s"], b=0.801))
+        output = run(self.NAME, **late)
+        self.assert_outcome(
+            output,
+            "finding",
+            "arrivals at a and b differ by 0.201000000 s, "
+            "above the largest possible 0.200000000 s",
+        )
+        self.assertEqual(output["impossible_pairs"], [["a", "b"]])
 
     def test_difference_just_above_the_largest_possible(self):
         # By construction: the arrival at a is 1/1024 s later than sound allows.
@@ -2540,10 +2641,55 @@ class AnnotationFormatConversionTests(InputCheckTests):
                     self.event(3, 3.0, 6.0, None, None, "Parus major", 0.25, recording),
                 ]
                 self.assert_events(output, expected, ["Common name"])
-        # A table that is not converted has no rows to report.
-        output = self.convert("raven", "Begin Time (s)\n1\t2\n")
-        self.assert_not_read(output, "missing column 'End Time (s)'")
-        self.assertEqual(len(output["reasons"]), 1)
+        # A table that is not converted has no rows to report: none is read,
+        # so a cell that is not a number is not an error either.
+        for row in ("1\t2", "soon\t2", "\t\tx"):
+            with self.subTest(row=row):
+                output = self.convert("raven", f"Begin Time (s)\n{row}\n")
+                self.assert_not_read(output)
+                self.assertEqual(output["reasons"], ["missing column 'End Time (s)'"])
+        twice = self.BIRDNET_HEADER + ",File\n"
+        output = self.convert("birdnet", twice + "soon,3,Parus major,,0.5,a,b,c\n")
+        self.assert_not_read(output)
+        self.assertEqual(
+            output["reasons"], ["column 'File' is in the header more than once"]
+        )
+
+    def test_header_that_ends_in_a_separator(self):
+        # By hand: the header names three columns and ends in a tab, and so
+        # does each row. Nothing stands after the last column, and the column
+        # that was not read is Note alone.
+        header = (*self.TIMES, "Note", "")
+        events = [self.event(2, 1.0, 2.0), self.event(3, 3.0, 4.0)]
+        table = self.tsv(header, ("1", "2", "x", ""), ("3", "4", "y", " "))
+        output = self.convert("raven", table)
+        self.assert_outcome(output, "pass")
+        self.assert_events(output, events, ["Note"])
+        # Two tabs at the end, and blank cells of spaces, name no column either.
+        table = self.tsv((*header, " ", ""), ("1", "2", "x"), ("3", "4", "y"))
+        output = self.convert("raven", table)
+        self.assert_outcome(output, "pass")
+        self.assert_events(output, events, ["Note"])
+        # A cell under the separator belongs to no column, like any cell after
+        # the last column of the header.
+        table = self.tsv(header, ("1", "2", "x", "z"), ("3", "4", "y", ""))
+        output = self.convert("raven", table)
+        self.assert_outcome(output, "finding")
+        after = "row 2: a cell stands after the last column of the header"
+        self.assertEqual(output["reasons"], [after])
+        self.assert_events(output, events, ["Note"])
+        # A csv result whose header and row end in a comma.
+        table = self.BIRDNET_HEADER + "," + self.DETECTION.rstrip() + ",\n"
+        output = self.convert("birdnet", table)
+        self.assert_outcome(output, "pass")
+        expected = [self.event(2, 0.0, 3.0, None, None, "Parus major", 0.5, "a.wav")]
+        self.assert_events(output, expected, ["Common name"])
+        # A blank cell inside the header is a column without a name. It is
+        # listed, since its cells are not carried over.
+        table = self.tsv(("Begin Time (s)", "", "End Time (s)"), ("1", "x", "2"))
+        output = self.convert("raven", table)
+        self.assert_outcome(output, "pass")
+        self.assert_events(output, [self.event(2, 1.0, 2.0)], [""])
 
     def test_finding_for_a_start_at_or_after_the_end(self):
         # By hand: the label file has two lines. The second label is a point or
@@ -2778,6 +2924,20 @@ class AnnotationFormatConversionTests(InputCheckTests):
         header = self.BIRDNET_HEADER + ",File"
         output = self.convert("birdnet", header + self.DETECTION.rstrip() + ",b.wav\n")
         self.assert_not_read(output, "column 'File' is in the header more than once")
+        # label_column may name a column that the helper reads anyway. The
+        # column is then named once, whether it is there twice or not at all.
+        for named in ("Begin Time (s)", "End Time (s)", "Channel", "Begin File"):
+            with self.subTest(label_column=named):
+                header = [*self.TIMES, named, named][-4:]
+                table = self.tsv(header, row)
+                output = self.convert("raven", table, label_column=named)
+                self.assert_not_read(output)
+                twice = f"column {named!r} is in the header more than once"
+                self.assertEqual(output["reasons"], [twice])
+        table = self.tsv(("Begin Time (s)", "Note"), ("1", "x"))
+        output = self.convert("raven", table, label_column="End Time (s)")
+        self.assert_not_read(output)
+        self.assertEqual(output["reasons"], ["missing column 'End Time (s)'"])
         # A column that is not read may be there twice. Both are listed.
         table = self.tsv((*self.TIMES, "Note", "Note"), row)
         output = self.convert("raven", table)
@@ -3084,6 +3244,11 @@ class AnnotationFormatConversionTests(InputCheckTests):
             ("a time that is not a number", begin, "nan"),
             ("a time with an underscore", end, "4_0"),
             ("a time as a fraction", end, "5/2"),
+            # float() reads the digits of every script: these are 3, 4.5 and 100.
+            ("a time in Arabic-Indic digits", begin, "\u0663"),
+            ("a time in Devanagari digits", end, "\u096a.\u096b"),
+            ("a frequency in fullwidth digits", low, "\uff11\uff10\uff10"),
+            ("a channel in Arabic-Indic digits", channel, "\u0661"),
             ("a word as a frequency", low, "low"),
             ("a decimal comma in a frequency", low, "100,5"),
             ("a frequency that is not finite", low, "inf"),
@@ -3136,6 +3301,7 @@ class AnnotationFormatConversionTests(InputCheckTests):
             ("a label line with one cell", "1\t2\tsong\n3\n", "row 2: a time is"),
             ("a blank start", "1\t2\tsong\n\t3\tcall\n", "row 2: a time is"),
             ("an end that is not finite", "1\tinf\tsong\n", "row 1: a time is"),
+            ("Arabic-Indic digits", "\u0661\t\u0662\tsong\n", "row 1: a time is"),
             (
                 "a word as a frequency",
                 "1\t2\tsong\n\\\tlow\t2000\n",
@@ -3192,6 +3358,11 @@ class AnnotationFormatConversionTests(InputCheckTests):
                 "a score that is not a number",
                 "3.0,6.0,Parus major,Great Tit,nan,a.wav",
                 "row 3: Confidence is not a number: 'nan'",
+            ),
+            (
+                "a score in Arabic-Indic digits",
+                "3.0,6.0,Parus major,Great Tit,\u0660.\u0665,a.wav",
+                "row 3: Confidence is not a number: '\u0660.\u0665'",
             ),
         ]:
             with self.subTest(label, format="birdnet"):
@@ -4932,9 +5103,50 @@ class DetectorPerformanceEvaluationTests(InputCheckTests):
             with self.subTest(label):
                 with self.assertRaises(ValueError):
                     run(self.NAME, **self.case(detections=[dict(good, score=score)]))
-        # A reference event may carry a score, which is not read.
+        # A reference event may carry a score, which takes no part.
         output = run(self.NAME, **self.case(reference=[dict(good, score=None)]))
         self.assertEqual(check_outcome(output), [])
+
+    def test_optional_event_keys_take_no_part_and_are_checked(self):
+        # By construction: one reference event and one detection at the same
+        # time, so one true positive whatever the other keys hold. The events
+        # are as annotation-format-conversion writes them, with all nine keys,
+        # and they differ in the channel and in the frequency bounds.
+        marked = dict(self.event(1, 2), low_hz=2000.0, high_hz=6000.0, channel=1)
+        marked.update(score=None, source_row=2)
+        found = dict(self.event(1, 2, score=0.9), low_hz=100, high_hz=None)
+        found.update(channel=2, source_row=None)
+        self.assertEqual(sorted(marked), sorted(EVENT_KEYS))
+        self.assertEqual(sorted(found), sorted(EVENT_KEYS))
+        output = self.evaluate([marked], [found])
+        self.assertEqual(self.counts(output["pooled"]), [1, 0, 0])
+        # A reference event may carry a score that is a number.
+        output = self.evaluate([dict(marked, score=0.4)], [found])
+        self.assertEqual(self.counts(output["pooled"]), [1, 0, 0])
+        for key, label, value in [
+            ("low_hz", "text", "abc"),
+            ("low_hz", "a boolean", True),
+            ("high_hz", "not a number", math.nan),
+            ("high_hz", "infinite", math.inf),
+            ("high_hz", "a list", [6000]),
+            ("channel", "text", "1"),
+            ("channel", "a fraction", 1.5),
+            ("channel", "a float", 1.0),
+            ("channel", "a boolean", True),
+            ("source_row", "text", "2"),
+            ("source_row", "a fraction", 2.5),
+            ("source_row", "a list", [2]),
+        ]:
+            for name, good in (("reference", marked), ("detections", found)):
+                with self.subTest(key=key, value=label, events=name):
+                    data = self.case(**{name: [good, dict(good, **{key: value})]})
+                    with self.assertRaisesRegex(ValueError, f"^{name} 2: {key} must"):
+                        run(self.NAME, **data)
+        for label, value in [("text", "0.4"), ("not a number", math.nan)]:
+            with self.subTest("a score on a reference event", value=label):
+                data = self.case(reference=[dict(marked, score=value)])
+                with self.assertRaisesRegex(ValueError, "^reference 1: score must"):
+                    run(self.NAME, **data)
 
     def test_malformed_lists(self):
         for key in ("reference", "detections"):
@@ -5796,6 +6008,32 @@ class ScoreThresholdCalibrationTests(InputCheckTests):
                     run(self.NAME, **self.case(validated=rows, scale="confidence"))
                 self.calibrate(rows, scale="logit")
         self.calibrate([[0, 0], [0, 1], [1, 1], [1, 0], [1, 1]], scale="confidence")
+
+    def test_settings_that_json_cannot_hold(self):
+        # The settings are echoed, so a value that is not JSON would make the
+        # output something that is not JSON. json.loads reads NaN and Infinity
+        # from a file, so the command meets them as well.
+        full = self.MODEL
+        for label, settings in [
+            ("not a number", {"sensitivity": math.nan}),
+            ("infinite", {"sensitivity": math.inf}),
+            ("minus infinite", {"overlap_s": -math.inf}),
+            ("not a number in a list", {"bands": [[150, math.nan]]}),
+            ("not a number in an object", {"filter": {"low_hz": math.nan}}),
+        ]:
+            with self.subTest(label):
+                data = self.case(model={**full, "settings": settings})
+                with self.assertRaisesRegex(ValueError, "^model.settings must hold"):
+                    run(self.NAME, **data)
+                self.assert_command_rejects(data, "model.settings must hold JSON")
+        # Only a caller of analyze can supply a value of no JSON type.
+        with self.assertRaisesRegex(ValueError, "^model.settings must hold"):
+            run(self.NAME, **self.case(model={**full, "settings": {"x": {1, 2}}}))
+        # Every JSON type is accepted and comes back as it was given.
+        settings = {"a": None, "b": True, "c": [1, 2.5, "x"], "d": {"e": 1e300}}
+        output = run(self.NAME, **self.case(model={**full, "settings": settings}))
+        self.assertEqual(output["model"]["settings"], settings)
+        json.dumps(output, allow_nan=False)
 
     def test_malformed_target(self):
         for target in (0, 1, -0.1, 1.5, 90, None, "0.9", True, math.nan, [0.9]):

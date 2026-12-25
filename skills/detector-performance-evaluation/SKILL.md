@@ -48,13 +48,20 @@ outcome is `undetermined`.
 
 Events match only within one recording and one label. Both are compared as
 written, so `song` and `Song` are two labels. Times count from the start of
-the recording. The keys `low_hz`, `high_hz`, `channel` and `source_row` are
-not read, and neither is a `score` on a reference event.
+the recording.
+
+The other keys of the shared event format are optional in an event and may be
+`null`: `low_hz`, `high_hz`, `channel`, `source_row`, and `score` on a
+reference event. They take no part in the matching, so two events of one
+recording and label match whatever their channels and frequency bounds are.
+One that is present and not `null` is still checked: a frequency or a score is
+a finite number, and a channel or a source row is a whole number.
 
 These are malformed: `reference` or `detections` that is not a list; an event
 that is not an object; a `recording` or `label` that is not text or is blank;
 a time that is not a finite number; `start_s` not below `end_s`; a detection
-whose `score` is missing or not a finite number; a `match` that is not an
+whose `score` is missing or not a finite number; an optional key of an event
+that is neither `null` nor of the type given above; a `match` that is not an
 object, has an unknown `method` or lacks a key of its method; a threshold,
 tolerance, level or minimum outside the range given above.
 
@@ -196,13 +203,14 @@ reference lacks has no recall.
 
 ## Gotchas
 
-- Six rows of `references/sources.md` are marked `no`. No source read states
+- Seven rows of `references/sources.md` are marked `no`. No source read states
   how to match by score under the `onset_offset` rule, which reference event
   wins when two share the same amount of time, that F1 has no value when
   precision or recall has none, or the two edge cases of average precision.
   The pooled average precision carries a definition from classification over
   to events. That events within a recording make the intervals too narrow was
-  not read in a source either.
+  not read in a source either. Which type an optional key of an event has is
+  this helper's own rule.
 - Precision on a curated test set does not transfer to the field. In one
   published illustration the same classifier, with the same sensitivity and
   specificity, has a precision of 0.6 where half the cases are positive and
@@ -235,7 +243,7 @@ reference lacks has no recall.
   other is missed. Two detections on one reference event give one hit and one
   false positive. Merged and split events therefore count as errors.
 - Frequency and channel are ignored. Two events at the same time in different
-  bands match if their labels are the same.
+  bands or on different channels match if their labels are the same.
 - Average precision here is not interpolated. Values from tools that smooth
   the curve or sample it at fixed recall levels, such as the COCO code,
   differ.
