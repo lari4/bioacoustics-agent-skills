@@ -146,6 +146,9 @@ Find gaps between consecutive recording files. Use when checking whether a recor
 | `bioacoustics` | Bioacoustics |
 | `animal-communication` | Animal communication |
 | `research-quality` | Research quality |
+| `data-readiness` | Data readiness |
+
+A `data-readiness` skill checks an input before the analysis and can stop it.
 
 A new category needs a line in `CATEGORIES` in `tools/catalog.py` and a row here.
 A test compares the two.
@@ -436,3 +439,30 @@ third-party packages. These fail too:
 
 The check reads import statements and bare names. It does not follow attributes, such
 as `random._os`, so look for those in review.
+
+## Shared event format
+
+An event is an annotation or a detection with a start and an end in one
+recording. A helper that writes or reads events uses this format, so that the
+output of one skill can be the input of another. An event is a JSON object with
+these keys:
+
+| Key | Required | Value |
+| --- | --- | --- |
+| `recording` | yes | Name of the recording that holds the event. |
+| `start_s` | yes | Start of the event, in seconds from the start of `recording`. |
+| `end_s` | yes | End of the event, in seconds from the start of `recording`. |
+| `low_hz` | no | Lower frequency bound of the event, in hertz. |
+| `high_hz` | no | Upper frequency bound of the event, in hertz. |
+| `label` | yes | Class given to the event, such as a species or a call type. |
+| `channel` | no | Channel of the recording the event was marked on. |
+| `score` | no | Score that a detector or classifier gave the event. |
+| `source_row` | no | Row of the source table the event was read from. |
+
+- A helper that converts another format to this one writes all nine keys. A value
+  that the source does not supply is `null`.
+- A helper that reads events requires the four keys marked `yes`. The other five
+  are optional, unless its `## Input contract` says otherwise. The rules for
+  [required and optional keys](#malformed-input) apply to each event.
+- Both times count from the start of the recording, never from the start of a
+  deployment or of a table that covers several files.

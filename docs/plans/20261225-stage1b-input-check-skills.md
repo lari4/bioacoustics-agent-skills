@@ -469,22 +469,22 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
 - Create: `tests/test_input_checks.py`
 - Modify: `docs/skill-contract.md`
 
-- [ ] write a test that `data-readiness` is an accepted category, that it
+- [x] write a test that `data-readiness` is an accepted category, that it
       renders after the three existing sections under the title "Data
       readiness" when a skill uses it, and that the title is absent when none
       does. Use invented skills, as `GeneratorTests` does, not the committed
       README, which gains the section in task 2
-- [ ] add the category to `CATEGORIES` in `tools/catalog.py` and its row to the
+- [x] add the category to `CATEGORIES` in `tools/catalog.py` and its row to the
       category table in `docs/skill-contract.md`; `ContractTests` in
       `tests/test_checks.py` compares the two, so change both together
-- [ ] create `tests/test_input_checks.py` with the loader used by the existing
+- [x] create `tests/test_input_checks.py` with the loader used by the existing
       suite (`runpy.run_path` on `scripts/analyze.py`) and an outcome assertion
       that calls `check_outcome(output)` from `tools/checks.py`
-- [ ] add the shared event format to `docs/skill-contract.md` as its own `##`
+- [x] add the shared event format to `docs/skill-contract.md` as its own `##`
       section at the end of the page. Do not put its table between
       `### Outcomes` and `### Worked example`: `ContractTests` reads every table
       row there as an outcome
-- [ ] run tests - must pass before task 2
+- [x] run tests - must pass before task 2
 
 ### Task 2: Add `recorder-clock-alignment` (template pilot)
 
