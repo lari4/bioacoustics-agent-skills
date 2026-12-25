@@ -463,14 +463,14 @@ Every formula and threshold is traced to a primary source in
 - Modify: `skills/cross-species-comparison/SKILL.md`
 - Modify: `skills/compositionality-testing/SKILL.md`
 
-- [ ] extend the explicit-names test to these ten; run it and see it fail
-- [ ] rewrite each description in the three-part format, as in task 5
-- [ ] add `metadata.category: animal-communication`, `metadata.template: "1"`
+- [x] extend the explicit-names test to these ten; run it and see it fail
+- [x] rewrite each description in the three-part format, as in task 5
+- [x] add `metadata.category: animal-communication`, `metadata.template: "1"`
       and `metadata.status` (`cross-taxon-example` for `turn-taking-analysis`;
       `checked` for the rest)
-- [ ] change nothing below the frontmatter and nothing in `scripts/` or
+- [x] change nothing below the frontmatter and nothing in `scripts/` or
       `examples/`
-- [ ] run tests - must pass before task 7
+- [x] run tests - must pass before task 7
 
 ### Task 7: Migrate the nine research-quality skills and make metadata mandatory
 

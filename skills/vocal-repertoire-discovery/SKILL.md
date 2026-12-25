@@ -1,7 +1,11 @@
 ---
 name: vocal-repertoire-discovery
-description: "Estimate observed repertoire size and expected richness at equal sampling depth."
+description: "Estimate observed repertoire size and expected richness at equal sampling depth. Use when counting how many call types an animal or site has, comparing repertoire size when some animals have far more recorded calls than others, or running rarefaction on call labels. Not for finding candidate types in calls that have no labels yet (use unsupervised-unit-discovery)."
 license: MIT
+metadata:
+  category: animal-communication
+  status: checked
+  template: "1"
 ---
 
 # Repertoire richness

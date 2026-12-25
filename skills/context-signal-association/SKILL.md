@@ -1,7 +1,11 @@
 ---
 name: context-signal-association
-description: "Compare focal signal rates across behavioral contexts with unequal observation time."
+description: "Compare focal signal rates across behavioral contexts with unequal observation time. Use when comparing calls per minute during feeding, rest, flight or other behaviors, or when some behaviors were watched longer than others. Not for the share of recorded time with sound at each site (use soundscape-analysis) or for responses after a signal in matched windows (use animal-communication-analysis)."
 license: MIT
+metadata:
+  category: animal-communication
+  status: checked
+  template: "1"
 ---
 
 # Context rates

@@ -1,7 +1,11 @@
 ---
 name: animal-communication-analysis
-description: "Compare responses after a focal signal against matched control opportunities."
+description: "Compare responses after a focal signal against matched control opportunities. Use when asking whether animals respond more often after a call than in matched control windows, or comparing paired signal and control playback trials scored as response or no response. Not for gaps and overlaps between callers (use turn-taking-analysis) or for call rates by behavior (use context-signal-association)."
 license: MIT
+metadata:
+  category: animal-communication
+  status: checked
+  template: "1"
 ---
 
 # Response probability

@@ -1,7 +1,11 @@
 ---
 name: turn-taking-analysis
-description: "Quantify between-caller gaps and overlaps for adjacent vocalizations."
+description: "Quantify between-caller gaps and overlaps for adjacent vocalizations. Use when measuring the silence between one animal's call and the next caller, or counting overlapping calls in a duet, chorus or call exchange. Not for whether a signal changes the chance of a response (use animal-communication-analysis) or for the order of call types (use sequence-grammar-analysis)."
 license: MIT
+metadata:
+  category: animal-communication
+  status: cross-taxon-example
+  template: "1"
 ---
 
 # Turn timing

@@ -23,6 +23,16 @@ MIGRATED = [
     "perch-embeddings",
     "soundscape-analysis",
     "acoustic-noise-control",
+    "animal-communication-analysis",
+    "vocal-repertoire-discovery",
+    "unsupervised-unit-discovery",
+    "sequence-grammar-analysis",
+    "turn-taking-analysis",
+    "information-theory-analysis",
+    "context-signal-association",
+    "individual-identity-control",
+    "cross-species-comparison",
+    "compositionality-testing",
 ]
 
 
