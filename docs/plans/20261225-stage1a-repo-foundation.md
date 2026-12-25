@@ -512,28 +512,28 @@ Every formula and threshold is traced to a primary source in
 - Modify: `tests/test_catalog.py`
 - Modify: `tests/test_skills.py`
 
-- [ ] write tests for `build_catalog` on a synthetic tree: field set, ordering,
+- [x] write tests for `build_catalog` on a synthetic tree: field set, ordering,
       summary extraction, trailing newline, a category with no skills is absent
-- [ ] write tests for `render_readme`: content between the markers is replaced;
+- [x] write tests for `render_readme`: content between the markers is replaced;
       content outside is untouched; the headline count is updated; a `|` in a
       summary is escaped; a `sources-pending` skill is marked and the
       explanatory line appears only then
-- [ ] write one test per generator error listed under "README generation"
-- [ ] write a test that running the generator's entry point on a temporary tree
+- [x] write one test per generator error listed under "README generation"
+- [x] write a test that running the generator's entry point on a temporary tree
       writes both files
-- [ ] implement `build_catalog`, `render_readme` and the command-line entry
+- [x] implement `build_catalog`, `render_readme` and the command-line entry
       point
-- [ ] add the two markers around the three catalog sections in `README.md`,
+- [x] add the two markers around the three catalog sections in `README.md`,
       reword the "Tests cover the 27 examples" sentence, run the generator and
       commit `skills/catalog.json`
-- [ ] review `git diff README.md` once: the only changed table row is
+- [x] review `git diff README.md` once: the only changed table row is
       `bird-vocalization-segmentation`
-- [ ] write the staleness tests: the committed `skills/catalog.json` and
+- [x] write the staleness tests: the committed `skills/catalog.json` and
       `README.md` equal the generator output
-- [ ] replace `assertEqual(len(CASES), 27)` with equality between the keys of
+- [x] replace `assertEqual(len(CASES), 27)` with equality between the keys of
       `tests/cases.json` and the skill directories; drop the per-name README
       substring loop, now covered by staleness
-- [ ] run tests - must pass before task 9
+- [x] run tests - must pass before task 9
 
 ### Task 9: Enforce the offline, standard-library rule
 

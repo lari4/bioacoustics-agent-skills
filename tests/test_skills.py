@@ -76,11 +76,7 @@ def ci_python(workflow):
 
 class SkillTests(unittest.TestCase):
     def test_inventory(self):
-        self.assertEqual(len(CASES), 27)
         self.assertEqual(set(CASES), {p.parent.name for p in SKILLS.glob("*/SKILL.md")})
-        catalog = (ROOT / "README.md").read_text()
-        for name in CASES:
-            self.assertIn(f"(skills/{name}/SKILL.md)", catalog)
         self.assertEqual(broken_links(published_markdown(ROOT)), [])
 
     def test_links_only_in_published_markdown(self):

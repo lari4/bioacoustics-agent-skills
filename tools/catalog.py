@@ -1,7 +1,16 @@
-"""Read skill frontmatter, the single source of truth for the skill catalog."""
+"""Read skill frontmatter and generate the skill catalog from it.
+
+Run `python3 tools/catalog.py` to rewrite skills/catalog.json and the catalog
+section of README.md.
+"""
 
 import json
 import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+START = "<!-- catalog:start -->"
+END = "<!-- catalog:end -->"
 
 KEYS = ("name", "description", "license", "metadata")
 
@@ -96,3 +105,106 @@ def read_frontmatter(text):
     if front.get("metadata") == {}:
         raise ValueError("frontmatter: empty metadata block")
     return front
+
+
+def catalog_entry(name, text):
+    front = read_frontmatter(text)
+    metadata = front.get("metadata", {})
+    for key in ("category", "status", "template"):
+        if key not in metadata:
+            raise ValueError(f"{name}: missing metadata.{key}")
+    if metadata["category"] not in CATEGORIES:
+        raise ValueError(f"{name}: unknown category: {metadata['category']}")
+    return {
+        "name": name,
+        "summary": front["description"].split(" Use when ")[0],
+        "description": front["description"],
+        "category": metadata["category"],
+        "status": metadata["status"],
+        "template": metadata["template"],
+        "path": f"skills/{name}/SKILL.md",
+    }
+
+
+def build_catalog(root):
+    """Return one entry per skill, by category, then in tests/cases.json order."""
+    cases = list(json.loads((root / "tests/cases.json").read_text(encoding="utf-8")))
+    skills = []
+    for file in root.glob("skills/*/SKILL.md"):
+        name = file.parent.name
+        if name not in cases:
+            raise ValueError(f"{name}: missing from tests/cases.json")
+        skills.append(catalog_entry(name, file.read_text(encoding="utf-8")))
+    categories = list(CATEGORIES)
+    return sorted(
+        skills,
+        key=lambda skill: (
+            categories.index(skill["category"]),
+            cases.index(skill["name"]),
+        ),
+    )
+
+
+def catalog_row(skill):
+    mark = " (sources pending)" if skill["status"] == "sources-pending" else ""
+    summary = skill["summary"].replace("|", "\\|")
+    return f"| [{skill['name']}]({skill['path']}){mark} | {summary} |"
+
+
+def catalog_section(skills):
+    blocks = []
+    for slug, title in CATEGORIES.items():
+        rows = [catalog_row(skill) for skill in skills if skill["category"] == slug]
+        if rows:
+            table = ["| Skill | When to use it |", "| --- | --- |", *rows]
+            blocks += [f"## {title} · {len(rows)}", "\n".join(table)]
+    if any(skill["status"] == "sources-pending" for skill in skills):
+        blocks.append(
+            "Sources pending: at least one formula or threshold is not yet "
+            "confirmed against a primary source."
+        )
+    return "\n\n".join(blocks)
+
+
+def render_readme(text, skills):
+    """Return the README text with a current headline count and catalog section."""
+    for marker in (START, END):
+        if text.count(marker) != 1:
+            raise ValueError(
+                f"README.md: expected one {marker}, found {text.count(marker)}"
+            )
+    if text.index(END) < text.index(START):
+        raise ValueError(f"README.md: {END} is above {START}")
+    before, rest = text.split(START)
+    after = rest.split(END)[1]
+    text = f"{before}{START}\n\n{catalog_section(skills)}\n\n{END}{after}"
+    text, found = re.subn(
+        r"^\*\*\d+ portable skills",
+        f"**{len(skills)} portable skills",
+        text,
+        flags=re.MULTILINE,
+    )
+    if found != 1:
+        raise ValueError(
+            f"README.md: expected one headline '**<n> portable skills', found {found}"
+        )
+    return text
+
+
+def generate(root):
+    """Return the text of each generated file, keyed by path relative to root."""
+    skills = build_catalog(root)
+    readme = (root / "README.md").read_text(encoding="utf-8")
+    return {
+        "skills/catalog.json": json.dumps(
+            {"skills": skills}, indent=2, ensure_ascii=False
+        )
+        + "\n",
+        "README.md": render_readme(readme, skills),
+    }
+
+
+if __name__ == "__main__":
+    for path, content in generate(ROOT).items():
+        (ROOT / path).write_text(content, encoding="utf-8")
+        print(f"wrote {path}")

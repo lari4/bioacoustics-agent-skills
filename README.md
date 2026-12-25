@@ -48,13 +48,14 @@ data (samples, features, scores or annotations). BirdNET and Perch inference
 must be performed separately with suitable models. No universal animal detector
 or translation system is included.
 
+<!-- catalog:start -->
 
 ## Bioacoustics · 8
 
 | Skill | When to use it |
 | --- | --- |
 | [bioacoustic-analysis](skills/bioacoustic-analysis/SKILL.md) | Audit recording quality before comparing animal calls or selecting field recordings. |
-| [bird-vocalization-segmentation](skills/bird-vocalization-segmentation/SKILL.md) | Segment bird vocalizations from frame scores with hysteresis and minimum duration. |
+| [bird-vocalization-segmentation](skills/bird-vocalization-segmentation/SKILL.md) | Segment bird calls, insect pulses or other animal signals from frame scores with hysteresis and minimum duration. |
 | [spectrogram-analysis](skills/spectrogram-analysis/SKILL.md) | Inspect time-frequency structure and compute a small Hann-windowed spectrogram for a call excerpt. |
 | [acoustic-feature-extraction](skills/acoustic-feature-extraction/SKILL.md) | Extract interpretable spectral features from one annotated vocalization or frame. |
 | [birdnet-analysis](skills/birdnet-analysis/SKILL.md) | Plan BirdNET inference and filter exported detection windows for manual review. |
@@ -91,10 +92,12 @@ or translation system is included.
 | [negative-result-reporting](skills/negative-result-reporting/SKILL.md) | Distinguish imprecise negative findings from intervals confined to a negligible effect region. |
 | [scientific-claim-audit](skills/scientific-claim-audit/SKILL.md) | Trace manuscript claims to evidence and flag unsupported causal or semantic language. |
 
+<!-- catalog:end -->
+
 ## Verification
 
 Run `python3 -m unittest discover -s tests -v` from the repository root.
-Tests cover the 27 examples, invalid input, numerical checks and field scenarios.
+Tests cover every worked example, invalid input, numerical checks and field scenarios.
 These checks establish software behavior. Scientific validation requires
 independent labeled data from the target species and recording conditions.
 
