@@ -391,6 +391,12 @@ So a range check and a comparison see the number that the caller wrote, and
 `Fraction(str(x))` is that number. The helpers written before template 2 read
 their file with `json.loads` alone.
 
+The command reads its file as UTF-8, and a byte order mark at the start of
+the file is no part of the text: programs on Windows write one, and RFC 8259,
+section 8.1, lets a reader ignore it. The command block opens the file with
+`encoding="utf-8-sig"`, which reads a file with the mark and one without. The
+helpers written before template 2 refuse a file that starts with the mark.
+
 `analyze(d)` called in process takes what `load` returns. It cannot see what
 `load` refuses: a dict holds no key twice, and a float that never was text
 is taken for the shortest decimal that gives it, so `0.1 + 0.2` is
@@ -546,6 +552,16 @@ arithmetic that is right for all of them is long and is never used.
   the output is the exact value, rounded as `SKILL.md` says. Say in a comment
   why no result is beyond a float. An input that the contract accepts never
   ends in `ValueError` because a result overflowed (checked in review).
+- A whole number, such as a count, a channel, a row or an identifier, may be
+  written with a decimal point or an exponent: `1.0` and `2e3` are whole
+  numbers, and pandas writes a column of whole numbers that also holds nulls
+  that way ("Because NaN is a float, this forces an array of integers with
+  any missing values to become floating point", pandas user guide, "Nullable
+  integer data type"). `1.5`, `true` and `"1"` are not whole numbers. The
+  test is
+  `type(x) in (float, int) and x % 1 == 0`. The helper reads such a number
+  as the whole number, and writes it as one where the output carries it.
+  `## Input contract` says so for each such key (checked in review).
 - Test both ends of each range: the last number inside it and the first one
   outside (checked in review).
 
@@ -566,23 +582,56 @@ back: a recording, a label, an annotator, a sensor, an archive, a licence, a
 model, a version, an identifier.
 
 - A helper accepts a name in one form and refuses every other form as
-  malformed input. A name is 1 to 1000 characters that all show, with single
-  spaces between its words and none at its ends. A character shows when
-  `str.isprintable()` says so: a tab, a line end, a no-break space, a
-  zero-width space, a byte-order mark and every other control or format
-  character do not. Python goes by the category of a character, and lets by
-  268 letters and marks that Unicode does not draw (the property
-  Default_Ignorable_Code_Point: the grapheme joiner U+034F, the variation
-  selectors, the Hangul fillers, the Khmer inherent vowels). These do not
-  show either, nor does the blank Braille pattern U+2800. A helper holds
-  them as `UNSEEN`. The test is
-  `text.isprintable() and text == " ".join(text.split()) and not UNSEEN & {*text}`.
-  The rule ends there: a character that a font draws as a blank, and two
-  letters that look alike, such as a Latin and a Cyrillic `a`, are other
-  names, and the reader looks for those. The helper does
-  not trim, fold or repair a name: two names that differ only in what does
-  not show would be two recordings for one helper and one for the next
-  (checked in review).
+  malformed input. A name is 1 to 1000 characters, and each of them is of one
+  of three kinds:
+  - A character that shows. `str.isprintable()` says so, but for 267 letters
+    and marks that it lets by and Unicode does not draw (the property
+    Default_Ignorable_Code_Point: the grapheme joiner U+034F, the variation
+    selectors, the Hangul fillers, the Khmer inherent vowels) and the blank
+    Braille pattern U+2800. A helper holds these 268 as `UNSEEN`.
+  - A space: one of the 17 characters of the General Category Zs, by which
+    the Unicode Standard identifies its space characters (version 16.0,
+    section 6.2.3). They are U+0020, the no-break space U+00A0, U+1680, U+2000
+    to U+200A, U+202F, U+205F and the ideographic space U+3000, which a
+    Japanese keyboard types. A helper holds them as `SPACES`. Any number of
+    them may stand together: a path holds its folders as they are called.
+  - A joiner: U+200C or U+200D, the two characters of the property
+    Join_Control. They are part of the spelling of Persian, Sinhala and
+    Malayalam words, the three examples of Unicode Technical Standard #39,
+    section 3.1.1: a blanket exclusion of them "makes it impossible to create
+    identifiers with the correct visual appearance for common words or
+    phrases in those languages". A helper holds them as `JOINERS`.
+
+  A space or a joiner stands inside a name and not at either of its ends.
+  Nothing else is part of a name: a tab, a line end, a zero-width space, a
+  soft hyphen, a byte-order mark, a mark of direction and every other
+  control or format character, a variation selector, and a character that is
+  for private use or not assigned. The error names the first such character
+  by its place and its code point, in the same words in every helper:
+  `reference 1: recording: character 7 of 14, U+00AD, is no part of a name`,
+  and `... is no part of a name at an end of it` for a space or a joiner at
+  an end. The place counts the characters of the name in NFC. The rule ends
+  there: two letters that look alike, such as a Latin and a Cyrillic `a`,
+  are other names, and the reader looks for those. The helper does not trim,
+  fold or repair a name: a name that one helper repairs and the next does
+  not is two names (checked in review).
+- Two names can differ and look the same. A joiner asks for another shape of
+  the letters beside it, and "request a difference in display but do not
+  guarantee it" is what Unicode Standard Annex #31, section 2.3, says of
+  the joiners; between two Latin letters none shows. Two spaces, or two kinds
+  of space, look like one wherever a name is read in a table or on a web
+  page. So the look of a name is the name without its joiners and with each
+  run of spaces as one U+0020, in NFC. A helper that counts or compares the
+  names of one kind, such as recordings, labels, annotators, sensors or
+  identifiers, refuses an input in which two of them differ and have one
+  look, as malformed input. The error shows both, with what does not show
+  written as an escape: `recording 'rec  01.wav' and 'rec 01.wav' differ
+  only in spaces or joiners`. The helper never counts the two as two things
+  and never takes them for one: which of them is meant is for the caller to
+  say. One function does it, `apart`. A helper that matches a name against a
+  list without regard to case, such as a model, an archive or a licence,
+  matches it by its look as well and says so in `SKILL.md` (checked in
+  review).
 - A name is read in the Unicode form NFC, with `unicodedata.normalize`, so
   that an accented letter is the same name as one code point and as a letter
   with a combining mark. This is the only change a helper makes to a name.
@@ -607,14 +656,19 @@ model, a version, an identifier.
 - A cell of a table becomes a name when it is read:
   `annotation-format-conversion` takes a cell without the white space at its
   ends, the Unicode set that `str.strip()` uses, and applies the rule above
-  to what is left. A cell of white space only is blank.
+  to what is left. A cell of white space only is blank. The path of a file
+  is a name like any other: it becomes the recording of an event, and the
+  helper that reads the event applies the same rule.
 - Which characters show is what the Python that runs the helper knows. A
-  character that is newer than its Unicode tables does not show.
+  character that is newer than its Unicode tables does not show. The spaces
+  and the joiners are fixed lists, the same in every Python.
 - Test the rule by property, on generated strings that mix combining marks,
-  letters whose case folding is longer than the letter, and every kind of
-  space, and not on the strings of one bug. Then give the output of a helper
-  to the helper that reads it next, and check that they count the same names
-  (checked in review).
+  letters whose case folding is longer than the letter, joiners and every
+  kind of space, and not on the strings of one bug. Keep names as they are
+  really written among the tests: a Persian word with U+200C, a Sinhala one
+  with U+200D, a Japanese file name with U+3000 and a path with two spaces
+  in a row. Then give the output of a helper to the helper that reads it
+  next, and check that they count the same names (checked in review).
 
 ### Order
 

@@ -15,13 +15,16 @@ from itertools import permutations, product
 from pathlib import Path
 
 from test_input_checks import (
+    REAL_NAMES,
     InputCheckTests,
     command,
     example_input,
     example_output,
+    fault_text,
     generated_texts,
     is_name,
     load,
+    look_of,
     module,
     run,
 )
@@ -212,6 +215,22 @@ class CreativeCommonsLicensePropagationTests(InputCheckTests):
         want = "finding" if found else "undetermined" if open_checks else "pass"
         self.assertEqual(output["outcome"], want)
         return output
+
+    def error(self, records, use=None, **more):
+        """Return what the helper says of an input that is malformed."""
+        use = {**(self.PRIVATE if use is None else use), **more}
+        with self.assertRaises(ValueError) as caught:
+            module(self.NAME)["analyze"]({"records": records, "intended_use": use})
+        return str(caught.exception)
+
+    @staticmethod
+    def quoted(name):
+        """Return a name as a reason shows it: in quotes, each backslash twice.
+
+        Written apart from json.dumps, for a name that holds no quote and no
+        control character.
+        """
+        return '"' + name.replace("\\", "\\\\") + '"'
 
     def rules(self, licenses, use=None, recordist="A. Invented", **more):
         output = self.audit(licenses, use, recordist, **more)
@@ -1113,6 +1132,12 @@ class CreativeCommonsLicensePropagationTests(InputCheckTests):
         "\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
     )
     SEPARATORS = "\x1c\x1d\x1e\x1f"
+    # The 17 of the 25 that are spaces, of the General Category Zs in
+    # DerivedGeneralCategory.txt: a name holds them inside it.
+    SPACES = (
+        " \xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005"
+        "\u2006\u2007\u2008\u2009\u200a\u202f\u205f\u3000"
+    )
     # A name and an address of each kind that the helper reads, in lower case.
     SPELLINGS = (
         "cc by-nc-sa 4.0",
@@ -1120,6 +1145,8 @@ class CreativeCommonsLicensePropagationTests(InputCheckTests):
         "cc0 1.0",
         "https://www.creativecommons.org/licenses/by-sa/3.0/legalcode.zh-hans",
         "//creativecommons.org/publicdomain/zero/1.0/deed.en",
+        # Korean: the one k of a spelling, which the Kelvin sign could stand for.
+        "http://creativecommons.org/licenses/by/4.0/deed.ko",
     )
 
     def read(self, value):
@@ -1138,47 +1165,114 @@ class CreativeCommonsLicensePropagationTests(InputCheckTests):
         every = (chr(point) for point in range(sys.maxunicode + 1))
         found = "".join(char for char in every if char.isspace())
         self.assertEqual(found, "".join(sorted(spaces)))
+        # 17 of the 29 are spaces, which a name holds inside it. The other 12
+        # are tabs, line ends and separators, and no part of a name.
+        self.assertEqual(len(set(self.SPACES)), 17)
+        self.assertLessEqual(set(self.SPACES), set(spaces))
+        self.assertEqual({unicodedata.category(c) for c in self.SPACES}, {"Zs"})
+        others = [char for char in spaces if char not in self.SPACES]
+        self.assertEqual(len(others), 12)
         good = self.records(["CC BY 4.0"])[0]
-        use = dict(self.ADAPT)
-        analyze = module(self.NAME)["analyze"]
-        for space in spaces.replace(" ", ""):
-            # A licence is a name: one space stands between two of its words,
-            # and no other white space is in it or at its ends. The helper
-            # does not make a space of it, so the input is malformed, for a
-            # record and for the outbound licence.
+
+        def nfc(text):
+            return unicodedata.normalize("NFC", text)
+
+        # By the Unicode Character Database the en quad and the em quad are
+        # the en space and the em space in NFC, the form a name is read in.
+        self.assertEqual(nfc("\u2000\u2001"), "\u2002\u2003")
+        for space in self.SPACES:
+            code = f"U+{ord(nfc(space)):04X}"
+            # A licence is read by its look: a space of any kind, and any
+            # number of them, where the spelling has one space. By hand, from
+            # the spelling with one plain space at each of these places.
+            for written, name in (
+                (f"CC{space}BY-NC-SA{space}4.0", "CC BY-NC-SA 4.0"),
+                (f"cc-by-nc-sa{space}{space}4.0", "CC BY-NC-SA 4.0"),
+                (f"CC BY{space} 4.0", "CC BY 4.0"),
+                (f"CC {space}{space} BY 4.0", "CC BY 4.0"),
+                (f"CC0{space}1.0", "CC0 1.0"),
+            ):
+                with self.subTest(written=written):
+                    self.assertEqual(self.read(nfc(written)), name)
+                    output = self.audit([written, name])
+                    self.assert_outcome(output, "pass")
+                    self.assertEqual(output["license_counts"], {name: 2})
+                    self.assertEqual(output["unrecognized_records"], 0)
+                    # As the outbound licence of material under that licence:
+                    # the row of each of the three is green under itself.
+                    output = self.audit([name], self.ADAPT, outbound_license=written)
+                    self.assert_outcome(output, "pass")
+            # No space stands where the spelling has none: inside a version,
+            # an address or the letters CC, or in place of a hyphen of the
+            # code. That is text that names no licence, listed in its form.
             for written in (
-                f"CC{space}BY-NC-SA{space}4.0",
-                f"CC BY 4.0{space}",
-                f"{space}CC BY 4.0",
-                f"CC BY{space} 4.0",
-                f"{space}//creativecommons.org/licenses/by/3.0/",
+                f"CC BY 4.{space}0",
+                f"C{space}C BY 4.0",
+                f"CC{space}0 1.0",
+                f"CC BY-NC{space}SA 4.0",
+                f"//creativecommons.org/licenses/{space}by/3.0/",
+                f"//creativecommons.org/licenses/by/3.0/{space}deed.en",
                 f"all{space}rights reserved",
             ):
                 with self.subTest(written=written):
-                    rows = [{**good, "license": written}]
-                    wrong = "records 1: license must be text of 1 to 1000"
-                    with self.assertRaisesRegex(ValueError, wrong):
-                        analyze({"records": rows, "intended_use": use})
-                    declared = {**use, "outbound_license": written}
-                    with self.assertRaisesRegex(ValueError, "^outbound_license must"):
-                        analyze({"records": [good], "intended_use": declared})
-                    # The pattern of a licence takes it for no space either.
-                    self.assertIsNone(self.read(written), repr(written))
-        # A space at an end, or two together, are malformed in the same way.
-        for written in (" CC BY 4.0", "CC BY 4.0 ", "CC  BY 4.0", "CC BY  4.0", " "):
-            with self.subTest(written=written):
-                with self.assertRaisesRegex(ValueError, "records 1: license must"):
-                    self.audit([written])
-                with self.assertRaisesRegex(ValueError, "^outbound_license must"):
-                    self.audit(["CC BY 4.0"], self.ADAPT, outbound_license=written)
-        # By hand: one space or one hyphen stands after the letters CC and
-        # before the version. A space is not a hyphen of the code, and none
-        # is inside an address, a version or the letters CC: those are text
-        # that names no licence, and the record is counted as unrecognized.
+                    self.assertIsNone(self.read(nfc(written)))
+                    output = self.audit([written, "CC BY 4.0"])
+                    self.assert_outcome(output, "undetermined")
+                    want = f'licence not recognized: 1 of 2 records: "{nfc(written)}"'
+                    self.assertEqual(output["reasons"], [want])
+                    output = self.audit(
+                        ["CC BY 4.0"], self.ADAPT, outbound_license=written
+                    )
+                    want = f'outbound licence: "{nfc(written)}" is not recognized'
+                    self.assertEqual(output["reasons"], [want])
+            # A space at an end is no part of a name: malformed, for a record
+            # and for the outbound licence. By hand: CC BY 4.0 is 9 characters
+            # and the address 38, so the space is the first or the last of 10
+            # or of 39.
+            address = "//creativecommons.org/licenses/by/3.0/"
+            self.assertEqual((len("CC BY 4.0"), len(address)), (9, 38))
+            for written, place in (
+                (f"CC BY 4.0{space}", "10 of 10"),
+                (f"{space}CC BY 4.0", "1 of 10"),
+                (f"{space}{address}", "1 of 39"),
+                (f"{address}{space}", "39 of 39"),
+                (space, "1 of 1"),
+            ):
+                wrong = f"character {place}, {code}, is no part of a name"
+                wrong += " at an end of it"
+                with self.subTest(written=written):
+                    found = self.error([{**good, "license": written}])
+                    self.assertEqual(found, f"records 1: license: {wrong}")
+                    found = self.error([good], self.ADAPT, outbound_license=written)
+                    self.assertEqual(found, f"outbound_license: {wrong}")
+        # Any other white space is no part of a name, wherever it stands: the
+        # helper does not make a space of it, so the input is malformed. The
+        # error names its place, counted from 1, and its code point.
+        for other in others:
+            for written in (
+                f"CC{other}BY-NC-SA{other}4.0",
+                f"CC BY 4.0{other}",
+                f"{other}CC BY 4.0",
+                f"CC BY{other} 4.0",
+                f"{other}//creativecommons.org/licenses/by/3.0/",
+                f"all{other}rights reserved",
+            ):
+                place = f"{written.index(other) + 1} of {len(written)}"
+                wrong = f"character {place}, U+{ord(other):04X}, is no part of a name"
+                with self.subTest(written=written):
+                    self.assertEqual(nfc(written), written)
+                    found = self.error([{**good, "license": written}])
+                    self.assertEqual(found, f"records 1: license: {wrong}")
+                    found = self.error([good], self.ADAPT, outbound_license=written)
+                    self.assertEqual(found, f"outbound_license: {wrong}")
+        # By hand, for the plain space: one space or one hyphen stands after
+        # the letters CC and before the version, and two spaces look like one.
         for written, name in (
             ("CC BY-NC-SA 4.0", "CC BY-NC-SA 4.0"),
             ("cc-by-nc-sa 4.0", "CC BY-NC-SA 4.0"),
             ("CC0 1.0", "CC0 1.0"),
+            ("CC  BY 4.0", "CC BY 4.0"),
+            ("CC BY  4.0", "CC BY 4.0"),
         ):
             self.assertEqual(self.read(written), name)
         for written in (
@@ -1186,6 +1280,7 @@ class CreativeCommonsLicensePropagationTests(InputCheckTests):
             "C C BY 4.0",
             "CC BY 4. 0",
             "CC 0 1.0",
+            "CC - BY 4.0",
             "//creativecommons.org/licenses/ by/3.0/",
             "//creativecommons.org/licenses/by/3.0/ deed.en",
         ):
@@ -1195,8 +1290,9 @@ class CreativeCommonsLicensePropagationTests(InputCheckTests):
                 self.assert_outcome(output, "undetermined")
                 want = f'licence not recognized: 1 of 2 records: "{written}"'
                 self.assertEqual(output["reasons"], [want])
-        # A character that shows nothing and is not white space is malformed
-        # too: zero-width space, word joiner, byte-order mark, soft hyphen.
+        # A character that shows nothing and is neither white space nor a
+        # joiner is malformed too: zero-width space, word joiner, byte-order
+        # mark, soft hyphen, Mongolian vowel separator.
         for hidden in "\u200b\u2060\ufeff\u00ad\u180e":
             self.assertFalse(hidden.isspace())
             for written in (
@@ -1204,22 +1300,26 @@ class CreativeCommonsLicensePropagationTests(InputCheckTests):
                 f"CC BY 4.0{hidden}",
                 f"CC {hidden}BY 4.0",
             ):
+                place = f"{written.index(hidden) + 1} of {len(written)}"
+                wrong = f"character {place}, U+{ord(hidden):04X}, is no part of a name"
                 with self.subTest(written=written):
                     self.assertIsNone(self.read(written))
-                    with self.assertRaisesRegex(ValueError, "records 1: license must"):
-                        self.audit([written, "CC BY 4.0"])
+                    found = self.error(self.records([written, "CC BY 4.0"]))
+                    self.assertEqual(found, f"records 1: license: {wrong}")
 
     def test_a_licence_is_written_in_ascii(self):
         # The spellings are read as their licences. By hand, from the name or
         # the address of each.
-        names = "CC BY-NC-SA 4.0,CC BY-ND 2.5,CC0 1.0,CC BY-SA 3.0,CC0 1.0"
+        names = "CC BY-NC-SA 4.0,CC BY-ND 2.5,CC0 1.0,CC BY-SA 3.0,CC0 1.0,CC BY 4.0"
         read = [self.read(text) for text in self.SPELLINGS]
         self.assertEqual(read, names.split(","))
 
         # Property: a spelling in which one or more characters are replaced
-        # by a character outside ASCII that is not white space names no
-        # licence, whatever lower case, upper case, case folding or a
-        # compatibility form (NFKC) makes of that character. Every code point
+        # by a character outside ASCII that is neither white space nor a
+        # joiner names no licence, whatever lower case, upper case, case
+        # folding or a compatibility form (NFKC) makes of that character. A
+        # space and a joiner are left out because a licence is read by its
+        # look: test_a_licence_is_read_by_its_look. Every code point
         # that one of these turns into ASCII text is put in each place where
         # that text stands: the long s for s, a letter of full width, a
         # ligature, a digit of another script. The ASCII letters around it
@@ -1252,6 +1352,13 @@ class CreativeCommonsLicensePropagationTests(InputCheckTests):
         self.assertIsNone(self.read("CC BY-NC-\u017fA 4.0"))
         self.assertIsNone(self.read("//creativecommon\u017f.org/licenses/by/4.0/"))
         self.assertGreater(tried["s"], 10)
+        # The Kelvin sign (U+212A) is k in lower case, and k is in one
+        # spelling, once.
+        self.assertEqual("\u212a".lower(), "k")
+        kelvin = "http://creativecommons.org/licenses/by/4.0/deed.\u212ao"
+        self.assertIsNone(self.read(kelvin))
+        self.assertIsNone(self.read(kelvin.upper()))
+        self.assertGreater(tried["k"], 0)
         self.assertGreater(tried["4"], 50)
         self.assertGreater(sum(tried.values()), 5000)
         # A character outside ASCII that is put in at any place, or that
@@ -1261,6 +1368,8 @@ class CreativeCommonsLicensePropagationTests(InputCheckTests):
         while draws < 20000:
             char = chr(rng.randrange(128, sys.maxunicode + 1))
             if char.isspace() or 0xD800 <= ord(char) <= 0xDFFF:
+                continue
+            if char in "\u200c\u200d":  # A joiner is no part of the look.
                 continue
             spelling = rng.choice(self.SPELLINGS)
             place = rng.randrange(len(spelling) + 1)
@@ -1280,30 +1389,87 @@ class CreativeCommonsLicensePropagationTests(InputCheckTests):
         output = self.audit(["CC BY-NC-SA 4.0"], self.ADAPT, outbound_license=written)
         self.assert_outcome(output, "undetermined")
         self.assertIn("is not recognized", output["reasons"][0])
+        # The look of a licence does not make it one either: with two spaces
+        # and a joiner the long s still is no s.
+        for written in ("CC  BY-NC-\u017fA 4.0", "CC BY-NC-\u200c\u017fA\u00a04.0"):
+            self.assertIsNone(self.read(written))
+            output = self.audit([written, "CC BY 4.0"])
+            self.assert_outcome(output, "undetermined")
+            want = f'licence not recognized: 1 of 2 records: "{written}"'
+            self.assertEqual(output["reasons"], [want])
 
-    def test_text_with_a_character_that_does_not_show_is_malformed(self):
-        # A no-break space, a zero-width space, a byte-order mark, a word
-        # joiner, a soft hyphen, a line separator and a control character
-        # print nothing. A licence, a recordist or an identifier of them is
-        # malformed, and so is one that holds one of them. A recordist of
-        # them would otherwise count as a name to credit.
+    def test_text_with_a_character_that_is_no_part_of_a_name_is_malformed(self):
+        # A zero-width space, a byte-order mark, a word joiner, a soft hyphen,
+        # a line separator, a tab, marks of direction and a control character
+        # print nothing and are no part of a name. A licence, a recordist or
+        # an identifier of them is malformed, and so is one that holds one of
+        # them at any place. A recordist of them would otherwise count as a
+        # name to credit. Three more print nothing although Python calls them
+        # printable: a variation selector, the grapheme joiner and the Hangul
+        # filler. The error is that of fault_text() of
+        # tests/test_input_checks.py, the second writing of the rule.
         good = self.records(["CC BY 4.0"])[0]
-        analyze = module(self.NAME)["analyze"]
-        hiddens = ("\u00a0", "\u200b", "\ufeff", "\u2060", "\u00ad", "\u2028")
-        hiddens += ("\x00", "\u3000", " \u200b\t\u00a0 ", "\u200e\u200f", "\x1c")
+        hiddens = ("\u200b", "\ufeff", "\u2060", "\u00ad", "\u2028", "\t", "\x00")
+        hiddens += ("\u200b\t\u00a0", "\u200e\u200f", "\x1c")
+        unseen = ("\ufe0f", "\u034f", "\u3164")
         for hidden in hiddens:
             self.assertFalse(any(c.isprintable() and c != " " for c in hidden))
+        for hidden in unseen:
+            self.assertTrue(hidden.isprintable())
+        for hidden in hiddens + unseen:
             for text in (hidden, hidden + "A", "A" + hidden, "A" + hidden + "B"):
                 for key in ("id", "license", "recordist"):
                     with self.subTest(key=key, text=text):
-                        data = {"records": [{**good, key: text}]}
-                        data["intended_use"] = dict(self.COLLECT)
-                        wrong = f"records 1: {key} must be text of 1 to 1000"
-                        with self.assertRaisesRegex(ValueError, wrong):
-                            analyze(data)
+                        wrong = fault_text(f"records 1: {key}", text)
+                        self.assertFalse(wrong.endswith("at an end of it"))
+                        found = self.error([{**good, key: text}], self.COLLECT)
+                        self.assertEqual(found, wrong)
                 with self.subTest(outbound=text):
-                    with self.assertRaisesRegex(ValueError, "^outbound_license must"):
-                        self.audit(["CC BY 4.0"], self.ADAPT, outbound_license=text)
+                    wrong = fault_text("outbound_license", text)
+                    found = self.error([good], self.ADAPT, outbound_license=text)
+                    self.assertEqual(found, wrong)
+        # By hand, one of them: the zero-width space is the second of three.
+        wrong = "records 1: license: character 2 of 3, U+200B, is no part of a name"
+        self.assertEqual(self.error([{**good, "license": "A\u200bB"}]), wrong)
+        # A space of any kind and a joiner print nothing either, and are part
+        # of a name inside it only. Alone or at an end of a text they are
+        # malformed, with the words "at an end of it".
+        insides = ("\u00a0", "\u3000", " ", "\u200c", "\u200d", "\u00a0\u200d ")
+        for inside in insides:
+            for text in (inside, inside + "A", "A" + inside):
+                for key in ("id", "license", "recordist"):
+                    with self.subTest(key=key, text=text):
+                        wrong = fault_text(f"records 1: {key}", text)
+                        self.assertTrue(wrong.endswith(" at an end of it"))
+                        found = self.error([{**good, key: text}], self.COLLECT)
+                        self.assertEqual(found, wrong)
+                with self.subTest(outbound=text):
+                    wrong = fault_text("outbound_license", text)
+                    found = self.error([good], self.ADAPT, outbound_license=text)
+                    self.assertEqual(found, wrong)
+            # Between two letters it is part of a name. By hand: as a
+            # recordist the name is one to credit, so shared material under
+            # CC BY has what it needs; as an identifier it is one; as a
+            # licence it names none and is listed as it is written.
+            text = "A" + inside + "B"
+            with self.subTest(name=text):
+                output = self.audit(["CC BY 4.0"], self.COLLECT, recordist=text)
+                self.assert_outcome(output, "pass")
+                rows = [{**good, "id": text}, {**good, "id": "zz"}]
+                output = run(self.NAME, records=rows, intended_use=self.PRIVATE)
+                self.assert_outcome(output, "pass")
+                self.assertEqual(output["license_counts"], {"CC BY 4.0": 2})
+                output = self.audit([text, "CC BY 4.0"])
+                want = f'licence not recognized: 1 of 2 records: "{text}"'
+                self.assertEqual(output["reasons"], [want])
+        # By hand, two of them: a no-break space after the name, and a joiner
+        # before it.
+        wrong = "character 12 of 12, U+00A0, is no part of a name at an end of it"
+        found = self.error([{**good, "recordist": "A. Invented\u00a0"}])
+        self.assertEqual(found, f"records 1: recordist: {wrong}")
+        wrong = "character 1 of 6, U+200C, is no part of a name at an end of it"
+        found = self.error([{**good, "id": "\u200cIBA-1"}])
+        self.assertEqual(found, f"records 1: id: {wrong}")
 
     def test_identifiers_that_are_the_same(self):
         good = self.records(["CC BY 4.0"])[0]
@@ -1325,21 +1491,37 @@ class CreativeCommonsLicensePropagationTests(InputCheckTests):
             audit("\u212b-1", "\u00c5-1")
         # Everything else that is a name is another identifier: a capital,
         # a space between two words, an accent, a letter of full width, a
-        # number against its digits.
+        # number against its digits. No two of these have one look.
         idents = ["IBA-1", "iba-1", "IBA 1", "IBA1", "IB\u00c1-1"]
         idents += ["IBA-\uff11", 1, "1", "01", 0, "0"]
         output = audit(*idents)
         self.assert_outcome(output, "pass")
         # By hand: eleven rows under CC BY 4.0.
         self.assertEqual(output["license_counts"], {"CC BY 4.0": 11})
-        # A space at an end or a no-break space does not make another
-        # identifier: the row is malformed, beside IBA-1 or alone.
-        for ident in ("IBA-1 ", " IBA-1", "IBA\u00a01", "IBA-1\n"):
+        # A space or a line end at an end, or a tab, does not make another
+        # identifier: the row is malformed, beside IBA-1 or alone. By hand:
+        # IBA-1 is 5 characters.
+        at_end = "is no part of a name at an end of it"
+        for ident, wrong in (
+            ("IBA-1 ", f"character 6 of 6, U+0020, {at_end}"),
+            (" IBA-1", f"character 1 of 6, U+0020, {at_end}"),
+            ("IBA-1\u00a0", f"character 6 of 6, U+00A0, {at_end}"),
+            ("IBA-1\n", "character 6 of 6, U+000A, is no part of a name"),
+            ("IBA\t1", "character 4 of 5, U+0009, is no part of a name"),
+        ):
             with self.subTest(ident=ident):
-                with self.assertRaisesRegex(ValueError, "records 2: id must be text"):
+                with self.assertRaises(ValueError) as caught:
                     audit("IBA-1", ident)
-                with self.assertRaisesRegex(ValueError, "records 1: id must be text"):
+                self.assertEqual(str(caught.exception), f"records 2: id: {wrong}")
+                with self.assertRaises(ValueError) as caught:
                     audit(ident)
+                self.assertEqual(str(caught.exception), f"records 1: id: {wrong}")
+        # A no-break space inside it is part of an identifier. It is another
+        # one than IBA-1, where a hyphen stands. Beside IBA 1 it is refused:
+        # test_two_identifiers_with_one_look_are_refused_together.
+        output = audit("IBA-1", "IBA\u00a01")
+        self.assert_outcome(output, "pass")
+        self.assertEqual(output["license_counts"], {"CC BY 4.0": 2})
         # The message names the identifier in its form: a whole number as
         # it is, and text in NFC.
         with self.assertRaisesRegex(ValueError, 'records 2: id "IBA-S\u00e3o-1" is'):
@@ -1348,6 +1530,153 @@ class CreativeCommonsLicensePropagationTests(InputCheckTests):
             {"records": [{**good, "id": 7}, {**good, "id": 7}], "intended_use": use},
             "records 2: id 7 is listed twice",
         )
+
+    def test_two_identifiers_with_one_look_are_refused_together(self):
+        # Two identifiers that differ only in joiners or in spaces look the
+        # same in a manifest, so the helper takes them neither for two
+        # recordings nor for one: the input is malformed, and the error shows
+        # both, the one that is first by its code points first, with what
+        # does not show as an escape. By hand: a space, U+0020, is before
+        # every digit, letter and other space, and a joiner after every
+        # letter of these names; the en quad U+2000 is the en space U+2002
+        # in NFC.
+        good = self.records(["CC BY 4.0"])[0]
+        use = dict(self.PRIVATE)
+
+        def audit(*idents):
+            rows = [{**good, "id": ident} for ident in idents]
+            return run(self.NAME, records=rows, intended_use=use)
+
+        def error(*idents):
+            return self.error([{**good, "id": ident} for ident in idents])
+
+        word = REAL_NAMES["a Persian word with U+200C"]
+        self.assertEqual(word, "\u0645\u06cc\u200c\u062e\u0648\u0627\u0646\u062f")
+        bare = "\u0645\u06cc\u062e\u0648\u0627\u0646\u062f"
+        escaped = "\u0645\u06cc\\u200c\u062e\u0648\u0627\u0646\u062f"
+        pairs = (
+            ("IBA 1", "IBA  1", "id 'IBA  1' and 'IBA 1'"),
+            ("IBA 1", "IBA\u00a01", "id 'IBA 1' and 'IBA\\xa01'"),
+            ("IBA 1", "IBA\u30001", "id 'IBA 1' and 'IBA\\u30001'"),
+            ("IBA\u20001", "IBA 1", "id 'IBA 1' and 'IBA\\u20021'"),
+            ("IBA-1", "IBA\u200c-1", "id 'IBA-1' and 'IBA\\u200c-1'"),
+            ("IBA-1", "IB\u200dA-1", "id 'IBA-1' and 'IB\\u200dA-1'"),
+            ("IB\u200cA-1", "IB\u200dA-1", "id 'IB\\u200cA-1' and 'IB\\u200dA-1'"),
+            ("rec  01.wav", "rec 01.wav", "id 'rec  01.wav' and 'rec 01.wav'"),
+            (word, bare, f"id '{bare}' and '{escaped}'"),
+            # A joiner between a letter and its accent keeps the two apart in
+            # NFC. Without it they are the one letter U+00E9, and e is before
+            # that letter.
+            ("Jos\u00e9", "Jose\u200d\u0301", "id 'Jose\\u200d\u0301' and 'Jos\u00e9'"),
+        )
+        for one, other, shown in pairs:
+            wrong = f"{shown} differ only in spaces or joiners"
+            with self.subTest(one=one, other=other):
+                self.assertNotEqual(one, other)
+                self.assertEqual(look_of(one), look_of(other))
+                # In either order of the records, and with records between.
+                self.assertEqual(error(one, other), wrong)
+                self.assertEqual(error(other, one), wrong)
+                self.assertEqual(error("zz", one, "A", other, 1), wrong)
+                self.assertEqual(error(other, 1, "zz", one, "A"), wrong)
+                # Each alone is an identifier. By hand: two rows, CC BY 4.0.
+                for ident in (one, other):
+                    output = audit(ident, "zz")
+                    self.assert_outcome(output, "pass")
+                    self.assertEqual(output["license_counts"], {"CC BY 4.0": 2})
+        # Three of one look are refused as well.
+        found = error("IBA 1", "IBA\u00a01", "IBA  1")
+        self.assertTrue(found.endswith(" differ only in spaces or joiners"), found)
+        self.assertTrue(found.startswith("id '"), found)
+        # The same identifier twice is listed twice, and the row says so.
+        wrong = 'records 2: id "IBA  1" is listed twice'
+        self.assertEqual(error("IBA  1", "IBA  1"), wrong)
+        # Identifiers that differ in what shows are other identifiers,
+        # whatever their spaces: a letter, a capital, a digit, a hyphen for a
+        # space, and a space where the other has none. By hand: seven rows.
+        idents = ["IBA 1", "IBB  1", "iba\u00a01", "IBA 2", "IBA-1", "IBA1", "I BA 1"]
+        self.assertEqual(len({look_of(ident) for ident in idents}), 7)
+        output = audit(*idents)
+        self.assert_outcome(output, "pass")
+        self.assertEqual(output["license_counts"], {"CC BY 4.0": 7})
+        # A whole number has no look: 1 beside the text "1" is another one.
+        # By hand: four rows, and the looks of the two texts are 1 and 11.
+        output = audit(1, "1", 11, "1\u200c1")
+        self.assert_outcome(output, "pass")
+        self.assertEqual(output["license_counts"], {"CC BY 4.0": 4})
+        # Recordists are not told apart by the helper, so two of one look
+        # are not refused. By hand: two rows with a recordist each.
+        rows = [
+            {**good, "id": "IBA-1", "recordist": "A. Invented"},
+            {**good, "id": "IBA-2", "recordist": "A.  Invented"},
+        ]
+        output = run(self.NAME, records=rows, intended_use=dict(self.COLLECT))
+        self.assert_outcome(output, "pass")
+        # The command reports the pair in the same words.
+        rows = [{**good, "id": "IBA 1"}, {**good, "id": "IBA\u00a01"}]
+        wrong = "id 'IBA 1' and 'IBA\\xa01' differ only in spaces or joiners"
+        self.assert_command_rejects(
+            {"records": rows, "intended_use": use}, f"Input error: {wrong}\n"
+        )
+
+    def test_an_identifier_written_as_a_float_is_the_whole_number(self):
+        # docs/skill-contract.md, "Numeric ranges": a whole number may be
+        # written with a decimal point or an exponent, as pandas writes a
+        # column of whole numbers that also holds a null. 7.0 is the
+        # identifier 7, and an error names it as the whole number.
+        good = self.records(["CC BY 4.0"])[0]
+        use = dict(self.PRIVATE)
+
+        def error(*idents):
+            return self.error([{**good, "id": ident} for ident in idents])
+
+        for first, second, shown in (
+            (7, 7.0, "7"),
+            (7.0, 7, "7"),
+            (7.0, 7.0, "7"),
+            (0, 0.0, "0"),
+            (0, -0.0, "0"),
+            (0.0, -0.0, "0"),
+            (2000, 2e3, "2000"),
+            (10**15, 1e15, "1000000000000000"),
+        ):
+            with self.subTest(first=first, second=second):
+                wrong = f"records 2: id {shown} is listed twice"
+                self.assertEqual(error(first, second), wrong)
+        # Beside text it is another identifier, as the whole number 7 is. By
+        # hand: six rows under CC BY 4.0, each with an identifier of its own.
+        rows = [{**good, "id": ident} for ident in (7.0, "7", "7.0", 0.0, "0", 1e15)]
+        output = run(self.NAME, records=rows, intended_use=use)
+        self.assert_outcome(output, "pass")
+        self.assertEqual(output["license_counts"], {"CC BY 4.0": 6})
+        # A float that is no whole number from 0 to 1e15 is malformed: a
+        # fraction, a negative number, a number beyond the range, and what
+        # is no number. By hand: 1e15 + 1 and 999999999999999.875 are exact
+        # in a float.
+        wrong = "records 1: id as a whole number must be from 0 to 1e15"
+        bad = (1.5, 0.5, -0.5, -1.0, 1e16, 1e15 + 1, 999999999999999.875, 1e300)
+        bad += (float("nan"), float("inf"), -float("inf"))
+        for ident in bad:
+            with self.subTest(id=ident):
+                self.assertEqual(error(ident), wrong)
+        # true is no whole number either, and no text.
+        wrong = "records 1: id must be text of 1 to 1000 characters"
+        for ident in (True, False):
+            self.assertEqual(error(ident), wrong)
+        # Through the command, as JSON writes them: 7.0 and 1e3.
+        for first, second, shown in (("7", "7.0", "7"), ("1000", "1e3", "1000")):
+            text = (
+                '{"records": [{"id": %s, "license": null, "recordist": null}, '
+                '{"id": %s, "license": null, "recordist": null}], "intended_use": '
+                '{"commercial": false, "modify": false, "redistribute": false}}'
+            ) % (first, second)
+            with tempfile.TemporaryDirectory() as folder:
+                file = Path(folder) / "input.json"
+                file.write_text(text, encoding="utf-8")
+                result = command(self.NAME, str(file))
+            self.assertEqual(result.stdout, "")
+            wrong = f"Input error: records 2: id {shown} is listed twice\n"
+            self.assertEqual(result.stderr, wrong)
 
     def test_range_of_a_whole_number_identifier(self):
         # The range that SKILL.md states: a whole number from 0 to 1e15.
@@ -1481,21 +1810,27 @@ class CreativeCommonsLicensePropagationTests(InputCheckTests):
             name = nfc(text)
             spellings = (text, name, nfd(text))
             shown = json.dumps(name, ensure_ascii=False)
-            if name.lower() in ("cc by", "cc-by"):  # A licence without a version.
+            # A licence without a version, by its look.
+            if look_of(name).lower() in ("cc by", "cc-by"):
                 continue
             if not is_name(name):
                 refused += 1
+                # What is wrong, from the second writing of the rule: the
+                # length of the NFC text, or its first character that is no
+                # part of a name.
+                long = not 0 < len(name) <= 1000
                 for spelling in spellings:
-                    for key in ("id", "license", "recordist"):
+                    for key in (*("id", "license", "recordist"), "outbound_license"):
+                        what = key if key[0] == "o" else f"records 1: {key}"
+                        wrong = f"{what} must be text of 1 to 1000 characters"
+                        wrong = wrong if long else fault_text(what, name)
                         with self.subTest(key=key, refused=spelling[:20]):
-                            data = {"records": [{**good, key: spelling}]}
-                            data["intended_use"] = dict(self.COLLECT)
-                            wrong = f"records 1: {key} must be text of 1 to 1000"
-                            with self.assertRaisesRegex(ValueError, wrong):
-                                analyze(data)
-                    use = {**self.ADAPT, "outbound_license": spelling}
-                    with self.assertRaisesRegex(ValueError, "^outbound_license must"):
-                        analyze({"records": [good], "intended_use": use})
+                            if key[0] == "o":
+                                more = {"outbound_license": spelling}
+                                found = self.error([good], self.ADAPT, **more)
+                            else:
+                                found = self.error([{**good, key: spelling}])
+                            self.assertEqual(found, wrong)
                 continue
             names += 1
             with self.subTest(name=name[:20], length=len(name)):
@@ -1529,34 +1864,343 @@ class CreativeCommonsLicensePropagationTests(InputCheckTests):
         self.assertGreater(names, 100)
         self.assertGreater(refused, 80)
 
+    def test_names_as_they_are_really_written(self):
+        # REAL_NAMES of tests/test_input_checks.py holds the names of the
+        # last review, which the helper refused: a Persian word and a Windows
+        # path with the non-joiner U+200C, a Sinhala file name with the
+        # joiner U+200D, a Japanese one with the ideographic space U+3000 and
+        # a file name with two spaces. Each is a name.
+        self.assertEqual(len(REAL_NAMES), 5)
+        held = "".join(REAL_NAMES.values())
+        for part in ("\u200c", "\u200d", "\u3000", "  ", "\\"):
+            self.assertIn(part, held)
+        analyze = module(self.NAME)["analyze"]
+        # The output of the worked example, which test_worked_example derives.
+        want = example_output(self.NAME)
+        nd = (
+            "no-derivatives: 1 of 6 records under CC BY-NC-ND 4.0 may not be "
+            "shared in modified form"
+        )
+        self.assertEqual(want["reasons"], [nd])
+        self.assertEqual(want["license_counts"]["CC BY 4.0"], 2)
+        for label, name in REAL_NAMES.items():
+            self.assertEqual(unicodedata.normalize("NFC", name), name)
+            shown = self.quoted(name)
+            # By hand: the output holds no identifier and no recordist, so
+            # with the name as the identifier of a record, as its recordist
+            # or as the recordist of every record it is the output of the
+            # worked example.
+            with self.subTest(label, key="id"):
+                data = self.case()
+                data["records"][0]["id"] = name
+                self.assertEqual(analyze(data), want)
+                # It is an identifier like any other: the same one twice.
+                data["records"][5]["id"] = name
+                wrong = f"records 6: id {shown} is listed twice"
+                self.assertEqual(
+                    self.error(data["records"], data["intended_use"]), wrong
+                )
+            with self.subTest(label, key="recordist"):
+                data = self.case()
+                data["records"][0]["recordist"] = name
+                self.assertEqual(analyze(data), want)
+                for row in data["records"]:
+                    row["recordist"] = name
+                self.assertEqual(analyze(data), want)
+                # It is a name to credit: shared material under CC BY needs
+                # one. With it the record passes, and without it does not.
+                output = self.audit(["CC BY 4.0"], self.COLLECT, recordist=name)
+                self.assert_outcome(output, "pass")
+                rules = self.rules(["CC BY 4.0"], self.COLLECT, recordist=None)
+                self.assertEqual(rules, ["missing-recordist"])
+            # As the licence of IBA-101 it names no licence. By hand: one of
+            # the two records under CC BY 4.0 is no longer counted there, the
+            # conflict of IBA-105 stays, and one more reason lists the text
+            # as it is written, in quotes as JSON writes it.
+            with self.subTest(label, key="license"):
+                data = self.case()
+                data["records"][0]["license"] = name
+                listed = f"licence not recognized: 1 of 6 records: {shown}"
+                changed = {
+                    **want,
+                    "reasons": [nd, listed],
+                    "license_counts": {**want["license_counts"], "CC BY 4.0": 1},
+                    "unrecognized_records": 1,
+                }
+                output = analyze(data)
+                self.assert_form(output)
+                self.assertEqual(output, changed)
+            # As the outbound licence it names none either. By hand: the
+            # conflict of IBA-105 needs no outbound licence and stays, and
+            # the last reason says that the outbound licence is not known.
+            with self.subTest(label, key="outbound_license"):
+                data = self.case()
+                data["intended_use"]["outbound_license"] = name
+                unknown = f"outbound licence: {shown} is not recognized"
+                output = analyze(data)
+                self.assert_form(output)
+                self.assertEqual(output, {**want, "reasons": [nd, unknown]})
+        # By hand, two of them as a reason shows them: the joiner is written
+        # as it is, and each backslash of the path twice.
+        word = REAL_NAMES["a Persian word with U+200C"]
+        self.assertEqual(self.quoted(word), '"' + word + '"')
+        path = REAL_NAMES["a Windows path with a Persian folder"]
+        self.assertEqual(self.quoted(path).count("\\\\"), 4)
+        self.assertEqual(self.quoted(path).replace("\\\\", "\\"), '"' + path + '"')
+        # Through the command, from a file as a program on Windows writes it:
+        # in UTF-8, the letters as they are, and a byte order mark first. The
+        # five names are identifiers and recordists of the worked example.
+        data = self.case()
+        for row, name in zip(data["records"], REAL_NAMES.values()):
+            row["id"] = row["recordist"] = name
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / "input.json"
+            text = json.dumps(data, ensure_ascii=False)
+            file.write_bytes(b"\xef\xbb\xbf" + text.encode("utf-8"))
+            result = command(self.NAME, str(file))
+        self.assertEqual(result.stderr, "")
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(json.loads(result.stdout), want)
+
+    def test_a_licence_is_read_by_its_look(self):
+        # A licence is read by its look: without the joiners U+200C and
+        # U+200D, and with each run of spaces as one space. For each of the
+        # six licences in version 4.0 and for CC0 1.0, spellings with two and
+        # three spaces, a no-break space, an ideographic space, three kinds
+        # of space together and a joiner at five places are that licence, as
+        # an abbreviation, with hyphens and as an address. Each has the look
+        # of the plain spelling: look_of() of tests/test_input_checks.py says
+        # so from the Unicode category of each character.
+        analyze = module(self.NAME)["analyze"]
+
+        def nfc(text):
+            return unicodedata.normalize("NFC", text)
+
+        def output_of(licence, flags, outbound):
+            use = dict(zip(("commercial", "modify", "redistribute"), flags))
+            use["outbound_license"] = outbound
+            return analyze({"records": self.records([licence]), "intended_use": use})
+
+        tried = 0
+        for kind, version in [*product(list(CC_CHART)[1:], ["4.0"]), ("PD", "1.0")]:
+            plain = cc_name(kind, version)
+            code = "publicdomain/zero" if kind == "PD" else f"licenses/{kind.lower()}"
+            address = f"https://creativecommons.org/{code}/{version}/"
+            hyphens = plain.replace(" ", "-")
+            first, last = plain.index(" "), plain.rindex(" ")
+            written = {
+                plain.replace(" ", "  "): plain,
+                plain[:last] + "   " + plain[last + 1 :]: plain,
+                plain.replace(" ", "\u00a0"): plain,
+                plain[:first] + "\u3000" + plain[first + 1 :]: plain,
+                plain[:last] + " \u2003\u00a0" + plain[last + 1 :]: plain,
+                plain[:1] + "\u200d" + plain[1:]: plain,
+                plain[:-2] + "\u200c" + plain[-2:]: plain,
+                plain[:first] + "\u200c \u200d" + plain[first + 1 :]: plain,
+                plain[:first] + " \u200d " + plain[first + 1 :]: plain,
+                hyphens[:2] + "\u200d" + hyphens[2:]: hyphens,
+                address[:16] + "\u200d" + address[16:]: address,
+                address[:-1] + "\u200c/": address,
+            }
+            self.assertEqual(len(written), 12)
+            for text, look in written.items():
+                self.assertEqual(nfc(text), text)
+                self.assertNotEqual(text, look)
+                self.assertEqual(look_of(text), look)
+            # What the licence gives, apart from the helper: its conditions
+            # are the elements of its name, and expected_rules() above reads
+            # its rules from the chart of the FAQ.
+            elements = set() if kind == "PD" else set(kind.split("-"))
+            conditions = {
+                "attribution": "BY" in elements,
+                "non_commercial": "NC" in elements,
+                "no_derivatives": "ND" in elements,
+                "share_alike": "SA" in elements,
+            }
+            for flags in product([False, True], repeat=3):
+                for out in (None, (kind, version)):
+                    rules, open_checks = expected_rules(kind, version, *flags, out)
+                    declared = out and plain
+                    same = output_of(plain, flags, declared)
+                    # The licence of the record in each spelling, and then
+                    # the outbound licence in each: the name of the licence,
+                    # the conditions and the rules are those of the plain
+                    # spelling, and so is the whole output.
+                    outputs = [output_of(text, flags, declared) for text in written]
+                    if out:
+                        outputs += [output_of(plain, flags, text) for text in written]
+                    for output in outputs:
+                        self.assert_form(output)
+                        self.assertEqual(output["license_counts"], {plain: 1})
+                        self.assertEqual(output["unrecognized_records"], 0)
+                        self.assertEqual(output["conditions"], conditions)
+                        got = [conflict["rule"] for conflict in output["conflicts"]]
+                        self.assertEqual(got, rules, (plain, flags, out))
+                        self.assertEqual(
+                            len(output["reasons"]), len(rules) + open_checks
+                        )
+                        self.assertEqual(output, same)
+                        tried += 1
+            # The look makes no licence of a text that is none. A space where
+            # the spelling has none, of any kind, and a long s for an s: the
+            # text is not recognized and is listed as it is written.
+            texts = [
+                address.replace(".org/", ".org/ "),
+                address.replace(".org/", ".org/\u00a0"),
+                address.replace(".org/", ".org/\u3000"),
+                address[:5] + " " + address[5:],
+                plain[:1] + " " + plain[1:],
+                plain[:-2] + " " + plain[-2:],
+                address.replace("commons", "common\u017f"),
+                address.replace("commons", "common\u200d\u017f"),
+            ]
+            if "S" in plain:
+                texts.append(plain.replace("S", "\u017f"))
+                texts.append(plain.replace(" ", "  ").replace("S", "\u017f"))
+            for text in texts:
+                with self.subTest(no_licence=text):
+                    self.assertEqual(nfc(text), text)
+                    self.assertIsNone(self.read(text))
+                    output = self.audit([text, plain])
+                    want = f'licence not recognized: 1 of 2 records: "{text}"'
+                    self.assertEqual(output["reasons"], [want])
+                    self.assertEqual(output["license_counts"], {plain: 1})
+                    self.assertEqual(output["unrecognized_records"], 1)
+                    output = self.audit([plain], self.COLLECT, outbound_license=text)
+                    want = f'outbound licence: "{text}" is not recognized'
+                    self.assertEqual(output["reasons"], [want])
+                    self.assertEqual(output["conflicts"], [])
+            # A tab, a zero-width space and a soft hyphen are no part of a
+            # name, so the input is malformed. By hand: the place of each,
+            # counted from 1, in a text of that many characters.
+            size, long = len(plain), len(address) + 1
+            hyphen = plain[:first] + "\u00ad" + plain[first + 1 :]
+            faults = (
+                (plain.replace(" ", "\t"), first + 1, size, "U+0009"),
+                (plain[:1] + "\u200b" + plain[1:], 2, size + 1, "U+200B"),
+                (hyphen, first + 1, size, "U+00AD"),
+                (address[:16] + "\u200b" + address[16:], 17, long, "U+200B"),
+                (address + "\t", long, long, "U+0009"),
+            )
+            for text, place, length, point in faults:
+                wrong = f"character {place} of {length}, {point}, is no part of a name"
+                with self.subTest(malformed=text):
+                    found = self.error(self.records([text]))
+                    self.assertEqual(found, f"records 1: license: {wrong}")
+                    found = self.error(
+                        self.records([plain]), self.ADAPT, outbound_license=text
+                    )
+                    self.assertEqual(found, f"outbound_license: {wrong}")
+            # The Kelvin sign U+212A is k in lower case, and the pattern of a
+            # licence does not read it as the k of the language ko. A name is
+            # read in NFC, though, and by the Unicode Character Database the
+            # Kelvin sign is the letter K there: the helper sees the address
+            # with a K, which is that licence.
+            self.assertEqual(self.read(address + "deed.ko"), plain)
+            self.assertIsNone(self.read(address + "deed.\u212ao"))
+            self.assertEqual(nfc("\u212a"), "K")
+            output = self.audit([address + "deed.\u212ao"])
+            self.assertEqual(output["license_counts"], {plain: 1})
+        # 7 licences, 8 uses and 12 spellings: as the licence of the record
+        # without and with an outbound licence, and as the outbound licence.
+        self.assertEqual(tried, 7 * 8 * 12 * 3)
+        # A licence without a version is read by its look as well, and is
+        # listed as it is written. By hand: one of two records.
+        output = self.audit(["CC \u200c BY", "CC BY 4.0"])
+        want = 'licence without a version: 1 of 2 records: "CC \u200c BY"'
+        self.assertEqual(output["reasons"], [want])
+
+    def test_the_error_names_the_character_and_its_place(self):
+        # The error for a text that is no name gives the first character that
+        # is no part of a name: its place, counted from 1, among the
+        # characters of the text in NFC, and its code point in four digits or
+        # more. For a space or a joiner at an end it ends in "at an end of
+        # it". Each by hand: Jose with a combining accent is 4 characters in
+        # NFC, U+FE0F is a variation selector, U+E0100 one above U+FFFF, and
+        # A. Invented is 11 characters.
+        good = self.records(["CC BY 4.0", "CC BY 4.0"])
+        no_part = "is no part of a name"
+        at_end = no_part + " at an end of it"
+        cases = (
+            ("license", "CC\tBY-SA 4", f"character 3 of 10, U+0009, {no_part}"),
+            ("license", "CC BY 4.0\ufe0f", f"character 10 of 10, U+FE0F, {no_part}"),
+            ("license", " \tCC BY 4.0", f"character 1 of 11, U+0020, {at_end}"),
+            ("recordist", "Jose\u0301\tB", f"character 5 of 6, U+0009, {no_part}"),
+            ("recordist", "A\tB\nC", f"character 2 of 5, U+0009, {no_part}"),
+            ("recordist", "A. Invented ", f"character 12 of 12, U+0020, {at_end}"),
+            ("recordist", "A. Invented\u3000", f"character 12 of 12, U+3000, {at_end}"),
+            ("id", "IBA\u200b-7", f"character 4 of 6, U+200B, {no_part}"),
+            ("id", "\u200dIBA-7", f"character 1 of 6, U+200D, {at_end}"),
+            ("id", "A\U000e0100", f"character 2 of 2, U+E0100, {no_part}"),
+            ("id", "\U0001f600\x7f", f"character 2 of 2, U+007F, {no_part}"),
+            ("id", "a" * 999 + "\t", f"character 1000 of 1000, U+0009, {no_part}"),
+        )
+        for key, text, wrong in cases:
+            with self.subTest(key=key, text=text[-12:]):
+                rows = [good[0], {**good[1], key: text}]
+                self.assertEqual(self.error(rows), f"records 2: {key}: {wrong}")
+                found = self.error(good, self.ADAPT, outbound_license=text)
+                self.assertEqual(found, f"outbound_license: {wrong}")
+        # What is not text, is empty or is longer than 1000 characters has
+        # no character to name: the error gives the form.
+        form = "must be text of 1 to 1000 characters"
+        for key, values in (
+            ("license", ("", "a" * 1001, "\t" * 1001, 4, 4.0, True, [], {})),
+            ("recordist", ("", "a" * 1001, "\t" * 1001, 4, 4.0, True, [], {})),
+            ("id", ("", "a" * 1001, "\t" * 1001, None, True, [], {})),
+        ):
+            for value in values:
+                with self.subTest(key=key, value=str(value)[:12]):
+                    rows = [{**good[0], key: value}]
+                    self.assertEqual(self.error(rows), f"records 1: {key} {form}")
+                    if value is not None:
+                        found = self.error(good, outbound_license=value)
+                        self.assertEqual(found, f"outbound_license {form}")
+        # The command prints the same line and no traceback.
+        data = {"records": [{**good[0], "license": "CC\tBY-SA 4"}]}
+        data["intended_use"] = dict(self.PRIVATE)
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / "input.json"
+            file.write_text(json.dumps(data), encoding="utf-8")
+            result = command(self.NAME, str(file))
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "")
+        wrong = "records 1: license: character 3 of 10, U+0009, is no part of a name"
+        self.assertEqual(result.stderr, f"Input error: {wrong}\n")
+
     def test_reviewer_input_and_the_order_of_licences_in_a_reason(self):
         # The input of the fifth external review: two licences that are not
         # recognized, one written with a tab and one with a space. The helper
         # put each in quotes before it sorted them, and listed the one with
         # the space first although a tab, U+0009, is before a space. A tab
-        # does not show, so the licence is now malformed.
+        # is no part of a name, so the licence is now malformed. By hand: the
+        # tab is the second of three characters.
         review = ["X\tC", "X C"]
-        with self.assertRaisesRegex(ValueError, "records 1: license must be text"):
-            self.audit(review)
+        wrong = "records 1: license: character 2 of 3, U+0009, is no part of a name"
+        self.assertEqual(self.error(self.records(review)), wrong)
         data = {"records": self.records(review), "intended_use": dict(self.PRIVATE)}
-        self.assert_command_rejects(data, "records 1: license must be text")
-        # The rule of the finding, with licences that show. By hand: of 9
-        # records one has no licence, two name a licence without a version
-        # and five hold text that is no licence, one text twice. What is
+        self.assert_command_rejects(data, wrong)
+        # The rule of the finding, with licences that are names. By hand: of
+        # 12 records one has no licence, two name a licence without a version
+        # and eight hold text that is no licence, one text twice. What is
         # wrong is listed in the order of its letters, and the licences of
         # each in the order of their code points: the quote, U+0022, is
-        # before B, the full-width A, U+FF21, before the Deseret letter
-        # U+10400, and C before c. In quotes the order would be another: a
-        # quote is written \" and stands after B.
-        names = ['A"x', "ABx", "\uff21", "\U00010400"]
+        # before B, the space U+0020 before the no-break space U+00A0 and
+        # that before the ideographic space U+3000, the full-width A, U+FF21,
+        # before the Deseret letter U+10400, and C before c. In quotes the
+        # order would be another: a quote is written \" and stands after B.
+        # The three texts with a space have one look and are no licence by
+        # it: each is listed as it is written, and none is left out.
+        names = ['A"x', "ABx", "X C", "X\u00a0C", "X\u3000C", "\uff21", "\U00010400"]
         self.assertEqual(sorted(names), names)
+        self.assertEqual(len({look_of(name) for name in names[2:5]}), 1)
         shown = [json.dumps(name, ensure_ascii=False) for name in names]
         self.assertNotEqual(sorted(shown), shown)
         self.assertNotEqual(sorted(names, key=json.dumps), names)
         want = [
-            "licence missing: 1 of 9 records: null",
-            f"licence not recognized: 5 of 9 records: {', '.join(shown)}",
-            'licence without a version: 2 of 9 records: "CC BY", "cc-by-sa"',
+            "licence missing: 1 of 12 records: null",
+            f"licence not recognized: 8 of 12 records: {', '.join(shown)}",
+            'licence without a version: 2 of 12 records: "CC BY", "cc-by-sa"',
         ]
         licences = [*names, 'A"x', None, "cc-by-sa", "CC BY", "CC0 1.0"]
         rng = random.Random(84)
@@ -1651,7 +2295,7 @@ class CreativeCommonsLicensePropagationTests(InputCheckTests):
                 rows = [{**good, "id": first}, {**good, "id": second}]
                 with self.assertRaises(ValueError):
                     run(self.NAME, records=rows, intended_use=use)
-        for ident in (None, "", "  ", True, 1.5, 7.0, ["IBA-1"], {}):
+        for ident in (None, "", "  ", True, 1.5, -7.0, ["IBA-1"], {}):
             with self.subTest(id=ident):
                 with self.assertRaises(ValueError):
                     run(self.NAME, records=[{**good, "id": ident}], intended_use=use)

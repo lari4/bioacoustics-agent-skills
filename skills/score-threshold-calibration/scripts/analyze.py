@@ -17,6 +17,9 @@ LONGEST = 1000  # The characters of the name of a model, a version or a species.
 # What str.isprintable() lets by and Unicode does not draw, and the blank U+2800.
 UNSEEN = {*"\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180f\u2800\u3164\uffa0"}
 UNSEEN |= {*map(chr, range(0xFE00, 0xFE10)), *map(chr, range(0xE0100, 0xE01F0))}
+# Inside a name and not at an end: a space (category Zs) and the two joiners.
+SPACES = {0x20, 0xA0, 0x1680, *range(0x2000, 0x200B), 0x202F, 0x205F, 0x3000}
+JOINERS = {0x200C: None, 0x200D: None}
 # The fit is worked out in decimal arithmetic of 100 digits. Each result is
 # rounded correctly, exp and ln too, so it is the same on every machine and
 # in every version of Python, and it does not depend on the order of the rows.
@@ -57,9 +60,13 @@ def check(ok, message):
 def form(value, what):
     """Return a name in the one form that is compared, counted and written: NFC."""
     text = unicodedata.normalize("NFC", value) if isinstance(value, str) else ""
-    ok = text.isprintable() and text == " ".join(text.split()) and not UNSEEN & {*text}
-    limits = f"1 to {LONGEST} characters that all show, with single spaces"
-    check(ok and 0 < len(text) <= LONGEST, f"{what} must be text of {limits}")
+    check(0 < len(text) <= LONGEST, f"{what} must be text of 1 to {LONGEST} characters")
+    plain = text.isprintable() and text == text.strip() and UNSEEN.isdisjoint(text)
+    for at, c in enumerate("" if plain else text, 1):
+        inside = ord(c) in SPACES or ord(c) in JOINERS
+        ok = 1 < at < len(text) if inside else c.isprintable() and c not in UNSEEN
+        where = f"{what}: character {at} of {len(text)}, U+{ord(c):04X},"
+        check(ok, f"{where} is no part of a name" + " at an end of it" * inside)
     return text
 
 
@@ -98,8 +105,9 @@ def read_validated(rows, scale):
         check(isinstance(row, list) and len(row) == 2, f"{at} not a pair")
         score = number(row[0], f"{at} score")
         check(scale == "logit" or 0 <= score <= 1, f"{at} confidence beyond 0 to 1")
-        check(type(row[1]) is int and row[1] in (0, 1), f"{at} outcome must be 0 or 1")
-        groups[row[1]].append(score)
+        ok = type(row[1]) in (float, int) and row[1] in (0, 1)  # Also 0.0 and 1.0.
+        check(ok, f"{at} outcome must be 0 or 1")
+        groups[int(row[1])].append(score)
     return groups[1], groups[0]
 
 
@@ -335,7 +343,7 @@ if __name__ == "__main__":
     if len(sys.argv) != 2:
         sys.exit("Usage: python3 analyze.py INPUT.json")
     try:
-        result = analyze(load(Path(sys.argv[1]).read_text(encoding="utf-8")))
+        result = analyze(load(Path(sys.argv[1]).read_text(encoding="utf-8-sig")))
         print(json.dumps(result, indent=2, allow_nan=False))
     except (*ERRORS, RecursionError) as error:  # JSON nested deeper than Python reads.
         sys.exit(f"Input error: {error}")

@@ -21,6 +21,9 @@ LONGEST = 1000  # The characters of a name: a model, a version, an archive, an i
 # What str.isprintable() lets by and Unicode does not draw, and the blank U+2800.
 UNSEEN = {*"\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180f\u2800\u3164\uffa0"}
 UNSEEN |= {*map(chr, range(0xFE00, 0xFE10)), *map(chr, range(0xE0100, 0xE01F0))}
+# Inside a name and not at an end: a space (category Zs) and the two joiners.
+SPACES = {0x20, 0xA0, 0x1680, *range(0x2000, 0x200B), 0x202F, 0x205F, 0x3000}
+JOINERS = {0x200C: None, 0x200D: None}
 show = partial(json.dumps, ensure_ascii=False)  # A name as it is written in JSON.
 BEFORE = "uploaded on or before a cutoff of the archive"
 NOT_LISTED = "the archive is not in training_sources and sources_complete is not true"
@@ -39,9 +42,13 @@ def check(ok, message):
 def form(value, what):
     """Return a name in the one form that is compared, counted and written: NFC."""
     text = unicodedata.normalize("NFC", value) if isinstance(value, str) else ""
-    ok = text.isprintable() and text == " ".join(text.split()) and not UNSEEN & {*text}
-    limits = f"1 to {LONGEST} characters that all show, with single spaces"
-    check(ok and 0 < len(text) <= LONGEST, f"{what} must be text of {limits}")
+    check(0 < len(text) <= LONGEST, f"{what} must be text of 1 to {LONGEST} characters")
+    plain = text.isprintable() and text == text.strip() and UNSEEN.isdisjoint(text)
+    for at, c in enumerate("" if plain else text, 1):
+        inside = ord(c) in SPACES or ord(c) in JOINERS
+        ok = 1 < at < len(text) if inside else c.isprintable() and c not in UNSEEN
+        where = f"{what}: character {at} of {len(text)}, U+{ord(c):04X},"
+        check(ok, f"{where} is no part of a name" + " at an end of it" * inside)
     return text
 
 
@@ -121,8 +128,9 @@ def analyze(d):
         written = form(row["archive"], f"{where}: archive")
         archive = archive_key(written, where)
         catalog_id = row["catalog_id"]
-        if type(catalog_id) is int:
-            check(0 <= catalog_id <= 10**15, f"{where}: {ID_RANGE}")
+        if type(catalog_id) in (float, int):  # 7.0 is the whole number 7.
+            check(catalog_id % 1 == 0 <= catalog_id <= 10**15, f"{where}: {ID_RANGE}")
+            catalog_id = int(catalog_id)
         else:
             catalog_id = form(catalog_id, f"{where}: catalog_id")
         uploaded = day(row["uploaded"], f"{where}: uploaded")
@@ -172,7 +180,7 @@ if __name__ == "__main__":
     if len(sys.argv) != 2:
         sys.exit("Usage: python3 analyze.py INPUT.json")
     try:
-        result = analyze(load(Path(sys.argv[1]).read_text(encoding="utf-8")))
+        result = analyze(load(Path(sys.argv[1]).read_text(encoding="utf-8-sig")))
         print(json.dumps(result, indent=2, allow_nan=False))
     except (*ERRORS, RecursionError) as error:  # JSON nested deeper than Python reads.
         sys.exit(f"Input error: {error}")

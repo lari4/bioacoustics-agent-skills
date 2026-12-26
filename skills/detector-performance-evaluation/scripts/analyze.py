@@ -30,6 +30,9 @@ LONGEST = 1000  # The characters of the name of a recording or of a label.
 # What str.isprintable() lets by and Unicode does not draw, and the blank U+2800.
 UNSEEN = {*"\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180f\u2800\u3164\uffa0"}
 UNSEEN |= {*map(chr, range(0xFE00, 0xFE10)), *map(chr, range(0xE0100, 0xE01F0))}
+# Inside a name and not at an end: a space (category Zs) and the two joiners.
+SPACES = {0x20, 0xA0, 0x1680, *range(0x2000, 0x200B), 0x202F, 0x205F, 0x3000}
+JOINERS = {0x200C: None, 0x200D: None}
 
 
 def check(ok, message):
@@ -46,10 +49,24 @@ def number(value, name, rule, ok):
 def form(value, what):
     """Return a name in the one form that is compared, counted and written: NFC."""
     text = unicodedata.normalize("NFC", value) if isinstance(value, str) else ""
-    ok = text.isprintable() and text == " ".join(text.split()) and not UNSEEN & {*text}
-    limits = f"1 to {LONGEST} characters that all show, with single spaces"
-    check(ok and 0 < len(text) <= LONGEST, f"{what} must be text of {limits}")
+    check(0 < len(text) <= LONGEST, f"{what} must be text of 1 to {LONGEST} characters")
+    plain = text.isprintable() and text == text.strip() and UNSEEN.isdisjoint(text)
+    for at, c in enumerate("" if plain else text, 1):
+        inside = ord(c) in SPACES or ord(c) in JOINERS
+        ok = 1 < at < len(text) if inside else c.isprintable() and c not in UNSEEN
+        where = f"{what}: character {at} of {len(text)}, U+{ord(c):04X},"
+        check(ok, f"{where} is no part of a name" + " at an end of it" * inside)
     return text
+
+
+def apart(names, what):
+    """Refuse two names of one kind that differ only in joiners or in spaces."""
+    looks = {}
+    for b in sorted(names):
+        look = " ".join(b.translate(JOINERS).split())
+        a = looks.setdefault(unicodedata.normalize("NFC", look), b)
+        if a != b:
+            raise ValueError(f"{what} {a!r} and {b!r} differ only in spaces or joiners")
 
 
 def read_events(events, kind, scored):
@@ -70,8 +87,8 @@ def read_events(events, kind, scored):
             if item.get(key) is not None:
                 number(item[key], f"{kind} {n}: {key}", *rule)
         for key in ("channel", "source_row"):
-            whole = type(item.get(key)) is int and 0 <= item[key] <= WHOLE
-            ok = item.get(key) is None or whole
+            x = item.get(key)  # 1.0 is a whole number as well as 1.
+            ok = x is None or type(x) in (float, int) and x % 1 == 0 <= x <= WHOLE
             check(ok, f"{kind} {n}: {key} must be a whole number from 0 to 1e15")
         yield Event(*names, start, end, score)
 
@@ -248,6 +265,8 @@ def analyze(d):
     check(isinstance(d, dict), "the input must be a JSON object")
     reference = list(read_events(d["reference"], "reference", False))
     detections = list(read_events(d["detections"], "detections", True))
+    for kind in ("recording", "label"):
+        apart({getattr(event, kind) for event in reference + detections}, kind)
     scored = match_events(reference, detections, *read_match(d["match"]))
     threshold = number(d["score_threshold"], "score_threshold", *SCORE)
     level = number(d["confidence_level"], "confidence_level", *INSIDE)
@@ -311,7 +330,7 @@ if __name__ == "__main__":
     if len(sys.argv) != 2:
         sys.exit("Usage: python3 analyze.py INPUT.json")
     try:
-        result = analyze(load(Path(sys.argv[1]).read_text(encoding="utf-8")))
+        result = analyze(load(Path(sys.argv[1]).read_text(encoding="utf-8-sig")))
         print(json.dumps(result, indent=2, allow_nan=False))
     except (*ERRORS, RecursionError) as error:  # JSON nested deeper than Python reads.
         sys.exit(f"Input error: {error}")

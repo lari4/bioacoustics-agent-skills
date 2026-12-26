@@ -112,18 +112,18 @@ def free_text(name, path):
 def generated_texts(count, seed=20261226):
     """Return texts that mix what the Text rule is about.
 
-    Letters, a space, combining marks (U+0345 folds to a letter), letters
-    whose NFC form is another code point (the angstrom sign) or whose case
-    folding is longer (sharp s, dotted capital I), Hangul jamo that NFC joins,
-    a letter above U+FFFF, and characters that do not show: a tab, a line
-    feed, a no-break space, a zero-width space, a soft hyphen, a byte-order
-    mark, and five that str.isprintable() lets by: the grapheme joiner, a
-    variation selector of each block, a Hangul filler and the blank Braille
-    pattern.
+    Letters, combining marks (U+0345 folds to a letter), letters whose NFC
+    form is another code point (the angstrom sign) or whose case folding is
+    longer (sharp s, dotted capital I), Hangul jamo that NFC joins, a letter
+    above U+FFFF, four kinds of space and the two joiners, which are part of
+    a name inside it, and characters that are no part of one: a tab, a line
+    feed, a zero-width space, a soft hyphen, a byte-order mark, and five that
+    str.isprintable() lets by: the grapheme joiner, a variation selector of
+    each block, a Hangul filler and the blank Braille pattern.
     """
     shown = "abcXY e\u0301\u0323\u0345\u00e9\u212b\u00df\u0130\u1100\u1161"
-    shown += "\U0001f600 \"\\"
-    hidden = "\t\n\u00a0\u200b\u00ad\ufeff\u034f\ufe0f\U000e0100\u3164\u2800"
+    shown += "\U0001f600 \"\\" + "abcXY" + " \u00a0\u2003\u3000\u200c\u200d"
+    hidden = "\t\n\u200b\u00ad\ufeff\u034f\ufe0f\U000e0100\u3164\u2800"
     rng = random.Random(seed)
     texts = []
     for n in range(count):
@@ -151,25 +151,68 @@ NOT_DRAWN = (
 )
 
 
-def is_name(text):
-    """The rule of docs/skill-contract.md, "Text", written a second time.
+# Names as they are really written, from the review that found them refused:
+# Persian is spelled with the zero-width non-joiner U+200C and Sinhala with
+# the zero-width joiner U+200D, a Japanese keyboard types the ideographic
+# space U+3000, and a folder may be called with two spaces in a row.
+REAL_NAMES = {
+    "a Persian word with U+200C": "\u0645\u06cc\u200c\u062e\u0648\u0627\u0646\u062f",
+    "a Windows path with a Persian folder": (
+        "C:\\Users\\Ali\\\u0636\u0628\u0637\u200c\u0647\u0627\\rec1.wav"
+    ),
+    "a Sinhala file name with U+200D": (
+        "\u0dc1\u0dca\u200d\u0dbb\u0dd3 \u0dbd\u0d82\u0d9a\u0dcf.wav"
+    ),
+    "a Japanese file name with U+3000": "\u9332\u97f3\u300001.wav",
+    "a file name with two spaces": "rec  01.wav",
+}
+JOINERS = "\u200c\u200d"
 
-    Character by character, from the Unicode category of each: a letter, a
+
+def first_fault(text):
+    """Return what is no part of a name in a text, or None for a name.
+
+    The rule of docs/skill-contract.md, "Text", written a second time,
+    character by character from the Unicode category of each. A letter, a
     mark, a number, a punctuation mark or a symbol shows (L, M, N, P, S)
-    unless it is one of NOT_DRAWN, and of the separators only the space
-    (U+0020) does. No space stands at an end or beside another one.
+    unless it is one of NOT_DRAWN. A space (Zs) and the two joiners are part
+    of a name anywhere but at its ends. The fault is the place of the first
+    other character, counted from 1, its code point, and whether it is a
+    space or a joiner at an end.
     """
-    if not 0 < len(text) <= 1000:
-        return False
-    for at, c in enumerate(text):
-        if c == " ":
-            if at in (0, len(text) - 1) or text[at - 1] == " ":
-                return False
-        elif unicodedata.category(c)[0] not in "LMNPS":
-            return False
-        elif any(first <= ord(c) <= last for first, last in NOT_DRAWN):
-            return False
-    return True
+    for at, c in enumerate(text, 1):
+        inside = unicodedata.category(c) == "Zs" or c in JOINERS
+        if inside and at in (1, len(text)):
+            return at, ord(c), True
+        hidden = any(first <= ord(c) <= last for first, last in NOT_DRAWN)
+        if not inside and (unicodedata.category(c)[0] not in "LMNPS" or hidden):
+            return at, ord(c), False
+    return None
+
+
+def fault_text(what, text):
+    """Return the error of form() for a text of 1 to 1000 characters that is no name."""
+    at, code, end = first_fault(text)
+    tail = " at an end of it" if end else ""
+    return f"{what}: character {at} of {len(text)}, U+{code:04X}, is no part of a name{tail}"
+
+
+def is_name(text):
+    """Say whether a text is a name: 1 to 1000 characters and none at fault."""
+    return 0 < len(text) <= 1000 and first_fault(text) is None
+
+
+def look_of(name):
+    """Return the look of a name, written a second time: the name without its
+    joiners and with each run of spaces as one U+0020, in NFC."""
+    seen = []
+    for c in name:
+        if unicodedata.category(c) == "Zs":
+            if seen[-1:] != [" "]:
+                seen.append(" ")
+        elif c not in JOINERS:
+            seen.append(c)
+    return unicodedata.normalize("NFC", "".join(seen))
 
 
 def run(name, **data):
@@ -428,6 +471,32 @@ class EveryInputCheckTests(unittest.TestCase):
                         self.assertTrue(result.stderr.startswith("Input error: "))
                         self.assertNotIn("Traceback", result.stderr)
 
+    def test_command_reads_a_file_that_starts_with_a_byte_order_mark(self):
+        # docs/skill-contract.md, "Helper": programs on Windows write the
+        # three bytes EF BB BF before the text, and the command takes them as
+        # no part of it: the worked example prints its output. One mark is
+        # taken; a second one is a character where JSON allows none.
+        mark = b"\xef\xbb\xbf"
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / "input.json"
+            for name in self.NAMES:
+                plain = (SKILLS / name / "examples/input.json").read_bytes()
+                self.assertFalse(plain.startswith(mark), name)
+                wanted = read_utf8(SKILLS / name / "examples/output.json")
+                file.write_bytes(mark + plain)
+                self.assertEqual(file.read_bytes()[:4], mark + b"{")
+                with self.subTest(skill=name, marks=1):
+                    result = command(name, str(file))
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertEqual(result.stdout, wanted)
+                file.write_bytes(mark + mark + plain)
+                with self.subTest(skill=name, marks=2):
+                    result = command(name, str(file))
+                    self.assertNotEqual(result.returncode, 0)
+                    self.assertEqual(result.stdout, "")
+                    self.assertTrue(result.stderr.startswith("Input error: "))
+                    self.assertNotIn("Traceback", result.stderr)
+
     def test_value_nested_deeper_than_python_reads(self):
         # docs/skill-contract.md, "Cost": whichever key holds it, a value that
         # is nested deeper than Python reads is malformed input. Each place of
@@ -530,11 +599,10 @@ class EveryInputCheckTests(unittest.TestCase):
 class NameTests(unittest.TestCase):
     """docs/skill-contract.md, "Text": one form of a name, in every helper."""
 
-    # What can stand at or in a text without showing: white space, a format
-    # character, and four that str.isprintable() lets by (the grapheme
-    # joiner, a variation selector, a Hangul filler, the blank Braille
-    # pattern). The last two need a space in the text: two spaces together
-    # and another kind of space.
+    # What makes a text no name: a space or a joiner at an end, a line end,
+    # a format character, and four that str.isprintable() lets by (the
+    # grapheme joiner, a variation selector, a Hangul filler, the blank
+    # Braille pattern).
     DECORATED = (
         lambda text: text + " ",
         lambda text: " " + text,
@@ -547,8 +615,18 @@ class NameTests(unittest.TestCase):
         lambda text: text + "\ufe0f",
         lambda text: text[:1] + "\u3164" + text[1:],
         lambda text: "\u2800" + text,
+        lambda text: text + "\u200d",
+        lambda text: "\u200c" + text,
+    )
+    # What makes a name another name with the same look: a joiner or a space
+    # inside it. The last two need a space in the text: two spaces together
+    # and another kind of space.
+    ALIKE = (
+        lambda text: text[:1] + "\u200c" + text[1:] if len(text) > 1 else text,
+        lambda text: text[:-1] + "\u200d" + text[-1:] if len(text) > 1 else text,
         lambda text: text.replace(" ", "  ", 1),
         lambda text: text.replace(" ", "\u2003", 1),
+        lambda text: text.replace(" ", "\u00a0\u3000", 1),
     )
 
     def test_form_is_the_stated_rule_in_every_helper(self):
@@ -561,6 +639,8 @@ class NameTests(unittest.TestCase):
         nfc = functools.partial(unicodedata.normalize, "NFC")
         texts = generated_texts(1500) + ["", " ", "a" * 1000, "a" * 1001]
         texts += ["e\u0301" * 1000, "\u0958" * 500]  # NFC: 1000 and 1500 long.
+        texts += REAL_NAMES.values()
+        texts += ["a" + "\u200c" * 998 + "b", "a" + " " * 999 + "b"]  # 1000, 1001.
         nfd = functools.partial(unicodedata.normalize, "NFD")
         spellings = {s for t in texts for s in (t, nfc(t), nfd(t))}
         refused = "refused"
@@ -593,6 +673,145 @@ class NameTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         form(value, "a name")
 
+    def test_names_as_they_are_really_written(self):
+        # The names of the review that found them refused: each is a name in
+        # every helper and is written back as it is. By hand: each is in NFC
+        # already, so the form is the text itself, with its joiner, its
+        # ideographic space or its two spaces.
+        for name in NAMED:
+            form = module(name)["form"]
+            for label, text in REAL_NAMES.items():
+                self.assertTrue(unicodedata.is_normalized("NFC", text), label)
+                with self.subTest(skill=name, name=label):
+                    self.assertEqual(form(text, "a name"), text)
+        held = "".join(REAL_NAMES.values())
+        for character in ("\u200c", "\u200d", "\u3000", "  "):
+            self.assertIn(character, held)
+
+    def test_the_spaces_and_the_joiners_of_every_helper(self):
+        # docs/skill-contract.md, "Text": the spaces are the characters of
+        # the General Category Zs and the joiners those of Join_Control. By
+        # hand from PropList.txt and DerivedGeneralCategory.txt of Unicode
+        # 14.0 and 15.1, which agree: 17 spaces and 2 joiners. The helpers
+        # hold fixed lists, so the Python that runs them does not matter;
+        # its own tables give the same 17 on 3.11 and on 3.13.
+        spaces = {0x20, 0xA0, 0x1680, 0x202F, 0x205F, 0x3000}
+        spaces |= {0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005}
+        spaces |= {0x2006, 0x2007, 0x2008, 0x2009, 0x200A}
+        self.assertEqual(len(spaces), 17)
+        every = map(chr, range(sys.maxunicode + 1))
+        zs = {ord(c) for c in every if unicodedata.category(c) == "Zs"}
+        self.assertEqual(zs, spaces)
+        for name in NAMED:
+            names = module(name)
+            with self.subTest(skill=name):
+                self.assertEqual(names["SPACES"], spaces)
+                self.assertEqual(set(names["JOINERS"]), {0x200C, 0x200D})
+                # A table for str.translate that drops the two.
+                self.assertEqual("a\u200cb\u200dc".translate(names["JOINERS"]), "abc")
+
+    def test_the_error_names_the_character_and_its_place(self):
+        # The same words in every helper: the place of the first character
+        # that is no part of a name, counted from 1 in the NFC form, of how
+        # many, and its code point; "at an end of it" for a space or a
+        # joiner at an end. The expected text of each case is written by
+        # hand; fault_text() above then gives it for generated texts.
+        by_hand = {
+            "record\u00ading.wav": "character 7 of 14, U+00AD, is no part of a name",
+            "a\tb": "character 2 of 3, U+0009, is no part of a name",
+            "ab\u200b": "character 3 of 3, U+200B, is no part of a name",
+            "\ufeffab": "character 1 of 3, U+FEFF, is no part of a name",
+            "bird \u2764\ufe0f": "character 7 of 7, U+FE0F, is no part of a name",
+            "a\U000e0100": "character 2 of 2, U+E0100, is no part of a name",
+            "ab\u200c": "character 3 of 3, U+200C, is no part of a name at an end of it",
+            "\u200dab": "character 1 of 3, U+200D, is no part of a name at an end of it",
+            "\u200c": "character 1 of 1, U+200C, is no part of a name at an end of it",
+            # NFC makes one character of the first two, so the tab is the second.
+            "e\u0301\tb": "character 2 of 3, U+0009, is no part of a name",
+            # The first fault is named, not the last.
+            "a\nb\tc\u200d": "character 2 of 6, U+000A, is no part of a name",
+        }
+        ends = {
+            " ab": "character 1 of 3, U+0020, is no part of a name at an end of it",
+            "ab\u3000": "character 3 of 3, U+3000, is no part of a name at an end of it",
+            "\u00a0": "character 1 of 1, U+00A0, is no part of a name at an end of it",
+        }
+        nfc = functools.partial(unicodedata.normalize, "NFC")
+        for text, wanted in {**by_hand, **ends}.items():
+            self.assertEqual(fault_text("x", nfc(text)), f"x: {wanted}", text)
+        generated = [nfc(t) for t in generated_texts(600, seed=9)]
+        generated = [t for t in generated if first_fault(t)]
+        self.assertGreater(len(generated), 150)
+        for name in NAMED:
+            form = module(name)["form"]
+            cells = name == "annotation-format-conversion"
+            cases = dict(by_hand) if cells else {**by_hand, **ends}
+            cases.update({text: fault_text("", text)[2:] for text in generated})
+            for text, wanted in cases.items():
+                if cells and text.strip() != text:
+                    continue  # A cell is read without the white space at its ends.
+                with self.subTest(skill=name, text=text):
+                    with self.assertRaises(ValueError) as caught:
+                        form(text, "row 2: File")
+                    self.assertEqual(str(caught.exception), f"row 2: File: {wanted}")
+            # A text that is not 1 to 1000 characters long is refused whole.
+            for text in ("", "a" * 1001, "\u00ad" * 1001):
+                if cells and not text:
+                    continue  # A blank cell is None, and no error.
+                with self.subTest(skill=name, length=len(text)):
+                    with self.assertRaises(ValueError) as caught:
+                        form(text, "k")
+                    limit = "at most 1000" if cells else "text of 1 to 1000"
+                    self.assertEqual(str(caught.exception), f"k must be {limit} characters")
+
+    def test_two_names_with_one_look_are_refused_together(self):
+        # docs/skill-contract.md, "Text": apart() of a helper refuses names
+        # of one kind of which two differ and have one look, and takes every
+        # other set. look_of() above is the second writing of the look. By
+        # hand: 'ab' and 'a' + U+200C + 'b', 'a b' and 'a  b', 'a b' and 'a' +
+        # U+3000 + 'b' have one look each; 'ab' and 'a b' do not, and 'a b'
+        # twice is one name.
+        zwnj, wide = "\u200c", "\u3000"
+        same_look = [("ab", f"a{zwnj}b"), ("a b", "a  b"), ("a b", f"a{wide}b")]
+        same_look += [(f"a{zwnj}b", "a\u200db"), ("\u00e9b", f"e{zwnj}\u0301b")]
+        told_apart = [("ab", "a b"), ("a b", "a b"), ("ab", "Ab"), ("a", "b")]
+        for a, b in same_look:
+            self.assertEqual(look_of(a), look_of(b))
+            self.assertNotEqual(a, b)
+        for a, b in told_apart:
+            self.assertTrue(a == b or look_of(a) != look_of(b))
+        nfc = functools.partial(unicodedata.normalize, "NFC")
+        names = [t for t in map(nfc, generated_texts(900, seed=12)) if is_name(t)]
+        rng = random.Random(12)
+        pairs = same_look + told_apart
+        for name in names[:300]:
+            other = rng.choice(self.ALIKE)(name)
+            pairs.append((name, other if is_name(other) else rng.choice(names)))
+        alike = [look_of(a) == look_of(b) and a != b for a, b in pairs]
+        self.assertGreater(sum(alike), 100)
+        self.assertGreater(len(alike) - sum(alike), 50)
+        have = [name for name in NAMED if "apart" in module(name)]
+        # By hand: the five helpers that count or compare names of one kind.
+        self.assertEqual(len(have), 5)
+        for name in have:
+            apart = module(name)["apart"]
+            for (a, b), refused in zip(pairs, alike):
+                with self.subTest(skill=name, a=a, b=b):
+                    if not refused:
+                        self.assertIsNone(apart([a, b, "zz"], "label"))
+                        continue
+                    first, second = sorted((a, b))
+                    wanted = f"label {first!r} and {second!r} differ only in spaces"
+                    for order in ([a, b, "zz"], ["zz", b, a]):
+                        with self.assertRaises(ValueError) as caught:
+                            apart(order, "label")
+                        self.assertEqual(str(caught.exception), f"{wanted} or joiners")
+        # The escapes that the message shows, by hand.
+        with self.assertRaises(ValueError) as caught:
+            module(have[0])["apart"](["a\u200cb", "ab"], "recording")
+        wanted = "recording 'ab' and 'a\\u200cb' differ only in spaces or joiners"
+        self.assertEqual(str(caught.exception), wanted)
+
     def test_a_character_that_is_not_drawn_is_no_part_of_a_name(self):
         # Every code point of NOT_DRAWN and the two beside each range, after
         # a letter: form() refuses the first and takes the second, in every
@@ -620,11 +839,11 @@ class NameTests(unittest.TestCase):
         self.assertLessEqual({0x034E, 0x0350, 0x2801}, beside)
 
     def test_text_that_differs_only_in_what_does_not_show(self):
-        # Every text of every worked example, with something that does not
-        # show put at its ends or between its characters. A helper may refuse
-        # the input, give the result it gives for the text as it was, or say
-        # that it could not decide. It never reads the text as another name
-        # and goes on to a pass or a finding of its own.
+        # Every text of every worked example, with something that is no part
+        # of a name put at its ends or between its characters. A helper may
+        # refuse the input, give the result it gives for the text as it was,
+        # or say that it could not decide. It never reads the text as another
+        # name and goes on to a pass or a finding of its own.
         tried = 0
         for name in self.names():
             analyze = module(name)["analyze"]
@@ -645,6 +864,39 @@ class NameTests(unittest.TestCase):
                     with self.subTest(skill=name, place=path, decoration=number):
                         self.assertTrue(ok, found[:300])
         self.assertGreater(tried, 500)
+
+    def test_text_that_differs_only_in_a_joiner_or_a_space_inside_it(self):
+        # Every text of every worked example, at one place, with a joiner or
+        # a space put inside it: another name with the same look. Where the
+        # example holds the text as it was among the names of the same kind,
+        # the helper refuses the two together. Where the name stands alone or
+        # is matched by its look, the outcome is the one of the example, or
+        # the helper could not decide: such a name never turns a finding into
+        # a pass.
+        tried, together = 0, 0
+        for name in self.names():
+            analyze = module(name)["analyze"]
+            data = example_input(name)
+            plain = json.loads(outcome_of(analyze, data))["outcome"]
+            for path in places(data):
+                value = functools.reduce(lambda node, key: node[key], path, data)
+                if not isinstance(value, str) or free_text(name, path):
+                    continue
+                for number, decorate in enumerate(self.ALIKE):
+                    changed = decorate(value)
+                    if changed == value:
+                        continue
+                    tried += 1
+                    try:
+                        found = analyze(put(data, path, changed))["outcome"]
+                    except (ValueError, KeyError) as error:
+                        together += "differ only in spaces or joiners" in str(error)
+                        continue
+                    with self.subTest(skill=name, place=path, decoration=number):
+                        self.assertIn(found, (plain, "undetermined"))
+        self.assertGreater(tried, 300)
+        # By construction the examples repeat their recordings and labels.
+        self.assertGreater(together, 50)
 
     def test_two_unicode_spellings_of_one_text_give_one_result(self):
         # Every text of every worked example is replaced by a generated one,
@@ -705,10 +957,22 @@ class NameTests(unittest.TestCase):
                 both = renamed("r\u00e9ef", also="re\u0301ef")
                 self.assertEqual(len(both[objects[0]]), len(data[objects[0]]) + 1)
                 self.assertEqual(outcome_of(analyze, both), "ValueError")
-            for number, decorate in enumerate(self.DECORATED[:11]):
+            for number, decorate in enumerate(self.DECORATED):
                 with self.subTest(skill=name, decoration=number):
                     found = outcome_of(analyze, renamed(decorate(first)))
                     self.assertEqual(found, "ValueError")
+            # A key with a joiner or two spaces inside it is a name. It is the
+            # only change, so the outcome is that of the example. Beside the
+            # key as it was, the two have one look: malformed.
+            usual = json.loads(outcome_of(analyze, data))["outcome"]
+            for key in (first[:1] + "\u200c" + first[1:], first + "  x", "\u3000".join(first)):
+                alike = key.replace("\u200c", "\u200d").replace("  ", "\u00a0")
+                alike = alike.replace("\u3000", " \u3000")
+                self.assertNotEqual(alike, key)
+                with self.subTest(skill=name, key=key):
+                    self.assertEqual(analyze(renamed(key))["outcome"], usual)
+                    with self.assertRaisesRegex(ValueError, "differ only in spaces or"):
+                        analyze(renamed(key, also=alike))
 
     def names(self):
         """Return the data-readiness skills, with a check that all ten are there."""
@@ -801,6 +1065,88 @@ class ChainTests(unittest.TestCase):
                 # converter, so its count is the count of these names.
                 less = convert(dict(data, source_files=len(used) - 1))
                 self.assertEqual(less["outcome"], "finding")
+
+    def test_names_as_they_are_really_written_go_through_the_chain(self):
+        # Each name of REAL_NAMES is the file of a BirdNET csv result and of a
+        # Raven table, where it is also the folder of the path, and the label
+        # of both. The converter writes it to its events as it is, and the
+        # detector reads the events as the reference and, with a score, as
+        # the detections: one recording and one label under that name, and by
+        # construction every detection is its own reference event. Beside the
+        # same name written with one plain space, or without its joiner, the
+        # two have one look, and both helpers refuse the input.
+        convert = module("annotation-format-conversion")["analyze"]
+        evaluate = module("detector-performance-evaluation")["analyze"]
+        rest = {
+            "match": {"method": "iou", "threshold": 0.5},
+            "score_threshold": 0.5,
+            "confidence_level": 0.95,
+            "minimum_precision": 1,
+            "minimum_recall": 1,
+        }
+        csv_head = "Start (s),End (s),Scientific name,Common name,Confidence,File\n"
+        tsv_head = "Selection\tBegin Time (s)\tEnd Time (s)\tBegin File\tBegin Path"
+        tsv_head += "\tFile Offset (s)\tSpecies\n"
+        for label, name in REAL_NAMES.items():
+            alike = name.replace("\u200c", "").replace("\u200d", "")
+            alike = alike.replace("\u3000", " ").replace("  ", " ")
+            self.assertNotEqual(alike, name)
+            self.assertEqual(look_of(alike), look_of(name))
+            tables = {
+                "birdnet": csv_head + f"0.0,3.0,{name},x,0.9,{name}\n"
+                f"3.0,6.0,{name},x,0.8,{name}\n",
+                "raven": tsv_head + f"1\t1.0\t2.0\t{name}\t{name}/{name}\t1.0\t{name}\n"
+                f"2\t4.0\t5.0\t{name}\t{name}/{name}\t4.0\t{name}\n",
+            }
+            for kind, table in tables.items():
+                data = {"format": kind, "table": table, "source_files": 1}
+                data["recording"] = {"duration_s": 10}
+                if kind == "raven":
+                    data["label_column"] = "Species"
+                with self.subTest(name=label, table=kind):
+                    converted = convert(data)
+                    self.assertEqual(converted["outcome"], "pass", converted["reasons"])
+                    events = converted["events"]
+                    self.assertEqual([e["recording"] for e in events], [name, name])
+                    self.assertEqual([e["label"] for e in events], [name, name])
+                    scored = [dict(e, score=0.9) for e in events]
+                    result = evaluate({"reference": events, "detections": scored, **rest})
+                    self.assertEqual(result["outcome"], "pass", result["reasons"])
+                    self.assertEqual(list(result["recordings"]), [name])
+                    self.assertEqual(list(result["labels"]), [name])
+                    self.assertEqual(result["pooled"]["true_positives"], 2)
+                    # The last cell of the table under the other spelling,
+                    # the file of the csv result and the label of the Raven
+                    # table: two names with one look. The converter names
+                    # the file column that holds the two recordings.
+                    at = table.rindex(name)
+                    other = table[:at] + alike + table[at + len(name) :]
+                    kind_of = "File" if kind == "birdnet" else "label"
+                    with self.assertRaisesRegex(ValueError, f"^{kind_of} .* differ only"):
+                        convert(dict(data, table=other, source_files=2))
+                    for key in ("recording", "label"):
+                        other = [dict(scored[0], **{key: alike}), scored[1]]
+                        with self.assertRaisesRegex(ValueError, f"^{key} .* differ only"):
+                            evaluate({"reference": events, "detections": other, **rest})
+        # The model that one helper echoes is the model of the next two, and
+        # a rater and a sensor are names by the same rule: with the Persian
+        # word as the name, each helper gives the outcome of its example.
+        word = REAL_NAMES["a Persian word with U+200C"]
+        check = module("model-input-contract-check")["analyze"]
+        data = example_input("model-input-contract-check")
+        usual = check(data)["outcome"]
+        data["registry"]["models"][0]["name"] = data["model"]["name"] = word
+        checked = check(data)
+        self.assertEqual(checked["outcome"], usual)
+        self.assertEqual(checked["model"]["name"], word)
+        for name in ("score-threshold-calibration", "pretraining-contamination-audit"):
+            given = example_input(name)
+            wanted = module(name)["analyze"](given)["outcome"]
+            given["model"] = dict(given["model"], **checked["model"])
+            found = module(name)["analyze"](given)
+            with self.subTest(next=name):
+                self.assertEqual(found["outcome"], wanted)
+                self.assertEqual(found["model"]["name"], word)
 
     def test_a_name_is_a_name_for_every_helper(self):
         # A name that one helper accepts and writes is accepted by every

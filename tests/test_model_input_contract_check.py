@@ -5,6 +5,7 @@ published example, or an independent calculation. The scaffold is in
 tests/test_input_checks.py.
 """
 
+import functools
 import json
 import math
 import random
@@ -17,10 +18,15 @@ from datetime import date, timedelta
 from pathlib import Path
 
 from test_input_checks import (
+    REAL_NAMES,
     SKILLS,
     InputCheckTests,
+    command,
     example_input,
     example_output,
+    fault_text,
+    is_name,
+    look_of,
     read_utf8,
     run,
     write_input,
@@ -144,6 +150,12 @@ class ModelInputContractCheckTests(InputCheckTests):
             self.assertEqual(list(output["licenses"]), self.LICENSES)
         self.assertIn(output["mixed_checkpoints"], (None, False, True))
         return output
+
+    def assert_refused(self, message, **changes):
+        """Check that the helper refuses an input with exactly this message."""
+        with self.assertRaises(ValueError) as caught:
+            self.compare(**changes)
+        self.assertEqual(str(caught.exception), message)
 
     def shipped(self):
         path = SKILLS / self.NAME / "references/model-registry.json"
@@ -422,7 +434,7 @@ class ModelInputContractCheckTests(InputCheckTests):
         shown = "embedding_size: declared 1" + "0" * 15 + ", the registry has 256"
         self.assertEqual(output["reasons"], [shown])
 
-    def test_text_is_matched_without_case_and_in_no_other_way(self):
+    def test_text_is_matched_without_case_and_is_not_repaired(self):
         for scheme in ("invented frog list 2024", "INVENTED FROG LIST 2024"):
             with self.subTest(scheme=scheme):
                 self.assert_outcome(self.compare(label_scheme=scheme), "pass")
@@ -430,17 +442,26 @@ class ModelInputContractCheckTests(InputCheckTests):
             with self.subTest(scheme=scheme):
                 output = self.compare(label_scheme=scheme)
                 self.assert_outcome(output, "finding", "label_scheme: declared")
-        # Spacing is not repaired: a name with a space at an end, two spaces
-        # or a tab is no name, and is not matched with the one it resembles.
-        for scheme in (
-            " Invented Frog List 2024",
-            "Invented Frog List 2024 ",
-            "Invented  Frog List 2024",
-            "Invented Frog\tList 2024",
-        ):
+        # A name is not repaired: one with a space at an end or with a tab is
+        # no name, and is not matched with the one it resembles. By hand: the
+        # scheme has 23 characters, and "Invented Frog" 13 of them.
+        end = "is no part of a name at an end of it"
+        for scheme, fault in [
+            (" Invented Frog List 2024", f"character 1 of 24, U+0020, {end}"),
+            ("Invented Frog List 2024 ", f"character 24 of 24, U+0020, {end}"),
+            (
+                "Invented Frog\tList 2024",
+                "character 14 of 23, U+0009, is no part of a name",
+            ),
+        ]:
             with self.subTest(scheme=scheme):
-                with self.assertRaisesRegex(ValueError, self.NO_NAME):
-                    self.compare(label_scheme=scheme)
+                self.assert_refused(
+                    f"declared.label_scheme: {fault}", label_scheme=scheme
+                )
+        # Two spaces between two words are part of a name, and the name looks
+        # like the one with one space: test_names_are_matched_by_their_look.
+        output = self.compare(label_scheme="Invented  Frog List 2024")
+        self.assert_outcome(output, "pass")
 
     def test_text_is_compared_in_either_unicode_form(self):
         # By the Unicode Character Database: the letter o with an acute accent
@@ -666,18 +687,44 @@ class ModelInputContractCheckTests(InputCheckTests):
                 )
                 self.assertEqual(output["skipped"], [field])
                 self.assertEqual(output["mismatches"], [])
-        # In no other spelling: with other spacing the word is no name, and
-        # where a number belongs it is no number.
-        for field, word, wrong in [
-            ("label_scheme", "NOT  STATED", self.NO_NAME),
-            ("label_scheme", " variable", self.NO_NAME),
-            ("window_s", "variable ", "window_s.value must be a positive number"),
-            (self.RATE, "not\u00a0stated", "value must be a positive number"),
-            ("channels", "notstated", "channels.value must be a positive integer"),
+        # And by their look, as names are: with two spaces, with a no-break
+        # space or with a joiner the word is the same word.
+        for field, word in [
+            ("label_scheme", "NOT  STATED"),
+            (self.RATE, "not\u00a0stated"),
+            ("window_s", "Vari\u200cable"),
+            ("embedding_size", "Not\u3000 \u200dStated"),
         ]:
             with self.subTest(field=field, word=word):
-                with self.assertRaisesRegex(ValueError, wrong):
-                    self.compare(registry=self.registry(**{field: word}))
+                output = self.compare(registry=self.registry(**{field: word}))
+                self.assert_outcome(output, "undetermined")
+                self.assertEqual(
+                    output["reasons"],
+                    [f"{field} is '{word}' in the registry entry: not compared"],
+                )
+                self.assertEqual(output["skipped"], [field])
+        # In no other spelling: with a space at an end the word is no name,
+        # and without its space it is no word, so where a number belongs it
+        # is no number. By hand: " variable" and "variable " have 9 characters.
+        at = "registry model 1 contract"
+        end = "U+0020, is no part of a name at an end of it"
+        whole = " must be a positive integer, at most 1000000000000000"
+        for field, word, wrong in [
+            ("label_scheme", " variable", f": character 1 of 9, {end}"),
+            ("window_s", "variable ", f": character 9 of 9, {end}"),
+            ("channels", "notstated", whole),
+            # A zero-width space, U+200B, is no joiner and no space.
+            (
+                "window_s",
+                "Vari\u200bable",
+                " must be a positive number, at most 10000000000",
+            ),
+        ]:
+            with self.subTest(field=field, word=word):
+                self.assert_refused(
+                    f"{at}.{field}.value{wrong}",
+                    registry=self.registry(**{field: word}),
+                )
         # A rate that the registry does not state is no rate for the note.
         output = self.compare(
             registry=self.registry(**{self.RATE: "Not Stated"}),
@@ -773,14 +820,26 @@ class ModelInputContractCheckTests(InputCheckTests):
                 self.assert_outcome(output, "pass")
                 # The model is echoed as it was given, not as the entry has it.
                 self.assertEqual(output["model"], model)
-        # And in no other way: other spacing makes no name.
-        for model in (
-            {"name": " Invented  Frog Net ", "version": "1.2"},
-            {"name": "Invented Frog Net", "version": " 1.2 "},
-        ):
+        # And is not repaired: a space at an end makes no name. By hand: the
+        # name has 17 characters and 20 with its three spaces more, and the
+        # version 3 and 5.
+        end = "U+0020, is no part of a name at an end of it"
+        for model, wrong in [
+            (
+                {"name": " Invented  Frog Net ", "version": "1.2"},
+                f"model.name: character 1 of 20, {end}",
+            ),
+            (
+                {"name": "Invented Frog Net", "version": " 1.2 "},
+                f"model.version: character 1 of 5, {end}",
+            ),
+            (
+                {"name": "Invented Frog Net ", "version": "1.2"},
+                f"model.name: character 18 of 18, {end}",
+            ),
+        ]:
             with self.subTest(model=model):
-                with self.assertRaisesRegex(ValueError, self.NO_NAME):
-                    self.compare(model=model, registry=registry)
+                self.assert_refused(wrong, model=model, registry=registry)
         # Other keys of the model and of the declared inputs are ignored.
         output = self.compare(
             model={**self.MODEL, "settings": {"overlap_s": 0}},
@@ -952,60 +1011,68 @@ class ModelInputContractCheckTests(InputCheckTests):
             text = "".join(rng.choice(rng.choice(kinds)) for _ in range(length))
             yield text, rng, spaces, formats
 
-    # What the helper says of text that is no name.
-    NO_NAME = (
-        "must be text of 1 to 1000 characters that all show, with single spaces$"
-    )
-
-    @staticmethod
-    def is_name(text):
-        """Say whether a text is a name, written here apart from the helper.
-
-        docs/skill-contract.md, "Text": 1 to 1000 characters that all show,
-        with single spaces between the words and none at the ends. By the
-        Unicode Character Database a character does not show when its
-        general category is Other (Cc, Cf, Cs, Co, Cn) or Separator (Zs, Zl,
-        Zp), except the space U+0020. The helper asks str.isprintable.
-        """
-        shown = all(c == " " or unicodedata.category(c)[0] not in "CZ" for c in text)
-        spaced = text[:1] != " " and text[-1:] != " " and "  " not in text
-        return shown and spaced and 1 <= len(text) <= 1000
+    # What the helper says of what is no text of 1 to 1000 characters. Of a
+    # text of that length that is no name it names the first character that
+    # is no part of one: fault_text() of tests/test_input_checks.py gives
+    # those words from the rule written a second time, by the Unicode
+    # category of each character and not with str.isprintable().
+    NO_TEXT = "x must be text of 1 to 1000 characters"
 
     def helper(self, name):
         return runpy.run_path(str(SKILLS / self.NAME / "scripts/analyze.py"))[name]
 
+    def assert_no_form(self, form, text):
+        """Check that form refuses a text, with the words of the rule."""
+        name = unicodedata.normalize("NFC", text) if isinstance(text, str) else ""
+        wrong = fault_text("x", name) if 0 < len(name) <= 1000 else self.NO_TEXT
+        with self.assertRaises(ValueError) as caught:
+            form(text, "x")
+        self.assertEqual(str(caught.exception), wrong, ascii(text))
+
     def test_a_name_has_one_form(self):
         # Properties of form, the one function that reads a name. They are
         # stated in docs/skill-contract.md, "Text", and need no expected
-        # number: a text whose NFC form is a name by is_name above is read as
-        # that NFC form, and every other text is refused; the form of a form
-        # is itself; NFC and NFD of one text have one form.
+        # number: a text whose NFC form is a name by is_name() of
+        # tests/test_input_checks.py is read as that NFC form, and every
+        # other text is refused, with the place and the code point of its
+        # first character that is no part of a name; the form of a form is
+        # itself; NFC and NFD of one text have one form.
         form = self.helper("form")
-        accepted = refused = 0
+        nfc = functools.partial(unicodedata.normalize, "NFC")
+        accepted = refused = inside = 0
         for text, rng, spaces, formats in self.generated_texts(6000, 4):
-            want = unicodedata.normalize("NFC", text)
             texts = [text, text.strip(), " ".join(text.split())]
             texts.append("".join(c for c in text if c == " " or c.isprintable()))
             for text in texts:
-                want = unicodedata.normalize("NFC", text)
-                if not self.is_name(want):
+                want = nfc(text)
+                if not is_name(want):
                     refused += 1
-                    with self.assertRaisesRegex(ValueError, "^x " + self.NO_NAME):
-                        form(text, "x")
+                    self.assert_no_form(form, text)
                     continue
                 accepted += 1
                 self.assertEqual(form(text, "x"), want, ascii(text))
                 self.assertEqual(form(want, "x"), want, ascii(text))
                 other = unicodedata.normalize("NFD", text)
                 self.assertEqual(form(other, "x"), want, ascii(text))
-                # One character that does not show, anywhere, and it is no name.
+                # One character more, a format character and a white-space
+                # character, anywhere. By the rule: a space of the category
+                # Zs or one of the two joiners between two characters of a
+                # name gives a name, and every other one, or one at an end,
+                # gives none.
                 at = rng.randint(0, len(text))
-                for hidden in (rng.choice(formats), rng.choice(spaces)):
-                    if hidden != " " or at in (0, len(text)):
-                        with self.assertRaisesRegex(ValueError, self.NO_NAME):
-                            form(text[:at] + hidden + text[at:], "x")
-        # Both kinds were generated, some thousands of each.
-        self.assertGreater(min(accepted, refused), 3000)
+                for more in (rng.choice(formats), rng.choice(spaces)):
+                    changed = text[:at] + more + text[at:]
+                    part = unicodedata.category(more) == "Zs" or more in "\u200c\u200d"
+                    self.assertEqual(is_name(nfc(changed)), part and 0 < at < len(text))
+                    if is_name(nfc(changed)):
+                        inside += 1
+                        self.assertEqual(
+                            form(changed, "x"), nfc(changed), ascii(changed)
+                        )
+                    else:
+                        self.assert_no_form(form, changed)
+        # Every kind was generated, some thousands of each.
+        self.assertGreater(min(accepted, refused, inside), 2000)
         # By hand: the ends of the length, 1 and 1000 characters and the
         # first lengths outside, 0 and 1001; a length is counted in the form,
         # so 1000 letters each with a combining acute accent are 1000
@@ -1015,26 +1082,70 @@ class ModelInputContractCheckTests(InputCheckTests):
         self.assertEqual(form("e\u0301" * 1000, "x"), "\u00e9" * 1000)
         for text in ("", "a" * 1001, "e\u0301" * 1001, None, 1, 2.5, True, ["a"], {}):
             with self.subTest(text=ascii(text)[:20]):
-                with self.assertRaisesRegex(ValueError, "^x " + self.NO_NAME):
+                with self.assertRaises(ValueError) as caught:
                     form(text, "x")
+                self.assertEqual(str(caught.exception), self.NO_TEXT)
+        # By hand, the three kinds of character of a name: one that shows, a
+        # space, any number of them together, and a joiner; the last two
+        # between two others only. The words name the first character that
+        # is no part of the name by its place, counted from 1 in NFC.
+        for text in (
+            "a  b",
+            "a\u3000b",
+            "a \u00a0\u2003b",
+            "a\u200cb",
+            "a\u200d\u200cb",
+        ):
+            self.assertEqual(form(text, "x"), text)
+        for text, wrong in [
+            ("a ", "x: character 2 of 2, U+0020, is no part of a name at an end of it"),
+            (
+                "\u200da",
+                "x: character 1 of 2, U+200D, is no part of a name at an end of it",
+            ),
+            (
+                "\u3000",
+                "x: character 1 of 1, U+3000, is no part of a name at an end of it",
+            ),
+            ("a\tb", "x: character 2 of 3, U+0009, is no part of a name"),
+            ("a\u200bb", "x: character 2 of 3, U+200B, is no part of a name"),
+            ("ab\ufe0f", "x: character 3 of 3, U+FE0F, is no part of a name"),
+            # In NFC the first two are one character, so the tab is the second.
+            ("e\u0301\t", "x: character 2 of 2, U+0009, is no part of a name"),
+        ]:
+            with self.subTest(text=ascii(text)):
+                with self.assertRaises(ValueError) as caught:
+                    form(text, "x")
+                self.assertEqual(str(caught.exception), wrong)
 
     def test_the_form_that_names_are_matched_in_is_a_fixed_point(self):
         # Properties of fold, which gives the second form of a name, for
-        # matching only: without case. The fold of a fold is itself, and the
-        # NFC and NFD spellings of one name have one fold. Every name here is
-        # a form first, as in the helper.
+        # matching only: its look, without case. The fold of a fold is
+        # itself, and the NFC and NFD spellings of one name have one fold.
+        # Every name here is a form first, as in the helper.
         form, fold = self.helper("form"), self.helper("fold")
-        tried = 0
+        tried = looks = 0
         for text, _, _, _ in self.generated_texts(6000, 5):
-            text = unicodedata.normalize("NFC", " ".join(text.split()))
-            if not self.is_name(text):
+            text = unicodedata.normalize("NFC", text.strip())
+            if not is_name(text):
                 continue
             folded = fold(form(text, "x"))
             self.assertEqual(fold(folded), folded, ascii(text))
             other = form(unicodedata.normalize("NFD", text), "x")
             self.assertEqual(fold(other), folded, ascii(text))
+            # A name is matched by its look: look_of() of
+            # tests/test_input_checks.py is the name without its joiners and
+            # with each run of spaces as one space, written a second time.
+            self.assertEqual(fold(look_of(text)), folded, ascii(text))
             tried += 1
+            looks += look_of(text) != text
         self.assertGreater(tried, 1000)
+        self.assertGreater(looks, 300)
+        # By hand: a joiner and the number and the kind of the spaces are no
+        # part of the look; a space against none is.
+        self.assertEqual(fold("a\u200cb\u200d"), "ab")
+        self.assertEqual(fold("A  b\u3000\u00a0c"), "a b c")
+        self.assertNotEqual(fold("a b"), fold("ab"))
         # By the case folding of the Unicode Character Database, file
         # CaseFolding.txt: U+00DF folds to "ss", and U+0391, capital alpha,
         # to U+03B1.
@@ -1054,45 +1165,64 @@ class ModelInputContractCheckTests(InputCheckTests):
         # By the Unicode Character Database: U+200B (zero-width space),
         # U+FEFF (byte-order mark), U+2060 (word joiner) and U+00AD (soft
         # hyphen) are format characters, category Cf; U+0000 and U+007F
-        # are control characters, category Cc; U+00A0 (no-break space),
-        # U+2003 (em space), U+3000 (ideographic space) and the control
-        # characters tab, line feed, U+001F and U+0085 are white space. A
-        # name, a version, a label scheme and a checkpoint version with one
-        # of them is refused, and is not matched with the name it looks like.
+        # are control characters, category Cc; the control characters tab,
+        # line feed, U+001F and U+0085 are white space and no space of the
+        # category Zs. A name, a version, a label scheme and a checkpoint
+        # version with one of them is refused, and is not matched with the
+        # name it looks like. So is one with a space at an end, here the
+        # no-break space U+00A0. The error names the first such character
+        # by its place and its code point. By hand: the scheme has 23
+        # characters, "Inven" 5, "Invented Frog Lis" 17 and "Invented" 8.
         stated = "Invented Frog List 2024"
-        for scheme in (
-            "Invented\u00a0Frog List 2024",
-            "Invented\u2003Frog\u3000List  2024\u00a0",
-            "\ufeffInvented Frog List 2024",
-            "Inven\u200bted Frog List\u2060 2024",
-            "Invented Frog Lis\u00adt 2024",
-            "Invented\tFrog\nList\x1f2024\x85",
-            "Inv\x00ented Frog List\x7f 2024",
-        ):
+        part = "is no part of a name"
+        for scheme, fault in [
+            (
+                "Invented\u2003Frog\u3000List  2024\u00a0",
+                f"character 25 of 25, U+00A0, {part} at an end of it",
+            ),
+            ("\ufeffInvented Frog List 2024", f"character 1 of 24, U+FEFF, {part}"),
+            (
+                "Inven\u200bted Frog List\u2060 2024",
+                f"character 6 of 25, U+200B, {part}",
+            ),
+            ("Invented Frog Lis\u00adt 2024", f"character 18 of 24, U+00AD, {part}"),
+            ("Invented\tFrog\nList\x1f2024\x85", f"character 9 of 24, U+0009, {part}"),
+            ("Inv\x00ented Frog List\x7f 2024", f"character 4 of 25, U+0000, {part}"),
+        ]:
             with self.subTest(scheme=ascii(scheme)):
                 self.assertNotEqual(scheme, stated)
-                wrong = "^declared.label_scheme " + self.NO_NAME
-                with self.assertRaisesRegex(ValueError, wrong):
-                    self.compare(label_scheme=scheme)
-                wrong = "^registry model 1 contract.label_scheme.value " + self.NO_NAME
-                with self.assertRaisesRegex(ValueError, wrong):
-                    self.compare(registry=self.registry(label_scheme=scheme))
+                self.assert_refused(
+                    f"declared.label_scheme: {fault}", label_scheme=scheme
+                )
+                self.assert_refused(
+                    f"registry model 1 contract.label_scheme.value: {fault}",
+                    registry=self.registry(label_scheme=scheme),
+                )
         for wrong, changes in [
-            ("^model.name ", {"model": {"name": "\ufeffInvented Frog Net"}}),
-            ("^model.version ", {"model": {**self.MODEL, "version": "1.2\u200b"}}),
-            ("^a checkpoint version ", {"checkpoint_versions": ["1.2", "1.2\u200b"]}),
             (
-                "^a checkpoint version ",
+                f"model.name: character 1 of 18, U+FEFF, {part}",
+                {"model": {"name": "\ufeffInvented Frog Net"}},
+            ),
+            (
+                f"model.version: character 4 of 4, U+200B, {part}",
+                {"model": {**self.MODEL, "version": "1.2\u200b"}},
+            ),
+            (
+                f"a checkpoint version: character 4 of 4, U+200B, {part}",
+                {"checkpoint_versions": ["1.2", "1.2\u200b"]},
+            ),
+            (
+                f"a checkpoint version: character 1 of 5, U+FEFF, {part}",
                 {"checkpoint_versions": ["\ufeff1.2\u00a0", "1.2"]},
             ),
             (
-                "^registry model 1 contract.window_s.value must be a positive number",
+                "registry model 1 contract.window_s.value must be a positive number, "
+                "at most 10000000000",
                 {"registry": self.registry(window_s="Vari\u200bable")},
             ),
         ]:
             with self.subTest(wrong=wrong):
-                with self.assertRaisesRegex(ValueError, wrong):
-                    self.compare(**changes)
+                self.assert_refused(wrong, **changes)
         # A character that is shown makes another name: a hyphen, and a space
         # inside a word.
         for scheme in ("Invented-Frog List 2024", "Invented Frog Li st 2024"):
@@ -1132,33 +1262,49 @@ class ModelInputContractCheckTests(InputCheckTests):
         self.assertEqual(self.helper("fold")(capital), small)
 
     def test_text_without_a_character_that_is_shown_is_no_name(self):
-        # docs/skill-contract.md, "Text": a name holds 1 to 1000 characters
-        # that all show. By the Unicode Character Database these are white
-        # space (U+00A0, U+2003, U+2028, U+3000), control characters (U+0000,
-        # U+0085) or format characters (U+200B, U+FEFF, U+2060, U+00AD), alone
-        # or together.
-        blank = ["", " ", "\t\n", "\u00a0", "\u2003", "\u2028", "\u3000", "\x00"]
-        blank += ["\x85", "\u200b", "\ufeff", "\u2060", "\u00ad"]
-        blank += ["\u200b \ufeff\u00a0"]
-        # One character that is shown beside one that is not is no name
-        # either, and so is a name that is too long by one character.
-        blank += ["\u200ba", "\u00a0x\u00a0", "x" * 1001]
-        for text in blank:
+        # docs/skill-contract.md, "Text": a name holds 1 to 1000 characters,
+        # and a space or a joiner stands between two others. By the Unicode
+        # Character Database these are spaces (U+0020, U+00A0, U+2003,
+        # U+3000), joiners (U+200C, U+200D), other white space (tab, line
+        # feed, U+2028), control characters (U+0000, U+0085) or format
+        # characters (U+200B, U+FEFF, U+2060, U+00AD), alone or together.
+        # What the helper says of each is written here by hand: no text of
+        # 1 to 1000 characters, or the first character that is no part of a
+        # name, with " at an end of it" for a space or a joiner.
+        part = "is no part of a name"
+        end = part + " at an end of it"
+        blank = {
+            "": None,
+            " ": f"character 1 of 1, U+0020, {end}",
+            "\t\n": f"character 1 of 2, U+0009, {part}",
+            "\u00a0": f"character 1 of 1, U+00A0, {end}",
+            "\u2003": f"character 1 of 1, U+2003, {end}",
+            "\u2028": f"character 1 of 1, U+2028, {part}",
+            "\u3000": f"character 1 of 1, U+3000, {end}",
+            "\x00": f"character 1 of 1, U+0000, {part}",
+            "\x85": f"character 1 of 1, U+0085, {part}",
+            "\u200b": f"character 1 of 1, U+200B, {part}",
+            "\ufeff": f"character 1 of 1, U+FEFF, {part}",
+            "\u2060": f"character 1 of 1, U+2060, {part}",
+            "\u00ad": f"character 1 of 1, U+00AD, {part}",
+            "\u200c": f"character 1 of 1, U+200C, {end}",
+            "\u200d\u200c": f"character 1 of 2, U+200D, {end}",
+            "\u200b \ufeff\u00a0": f"character 1 of 4, U+200B, {part}",
+            # One character that is shown beside one that is no part of a
+            # name is no name either, and so is a name that is too long by
+            # one character.
+            "\u200ba": f"character 1 of 2, U+200B, {part}",
+            "\u00a0x\u00a0": f"character 1 of 3, U+00A0, {end}",
+            "x\u200d": f"character 2 of 2, U+200D, {end}",
+            "x" * 1001: None,
+        }
+        for text, fault in blank.items():
             with self.subTest(text=ascii(text)[:40]):
-                for changes in (
-                    {"model": {"name": text, "version": "1.2"}},
-                    {"model": {"name": "Invented Frog Net", "version": text}},
-                    {"label_scheme": text},
-                    {"checkpoint_versions": ["1.2", text]},
-                    {"registry": self.registry(label_scheme=text)},
-                    {"registry": self.registry(code=text)},
-                    {"registry": self.registry({**self.entry(), "name": text})},
-                    {"registry": self.registry({**self.entry(), "version": text})},
-                    {"registry": self.registry(self.sourced("source", text))},
-                    {"registry": self.registry(self.sourced("checked", text))},
-                ):
-                    with self.assertRaisesRegex(ValueError, self.NO_NAME):
-                        self.compare(**changes)
+                for what, changes in self.as_each_name(text):
+                    wrong = f"{what} must be text of 1 to 1000 characters"
+                    if fault is not None:
+                        wrong = f"{what}: {fault}"
+                    self.assert_refused(wrong, **changes)
         # A name of one character that is shown, also a combining mark, and
         # one of 1000 characters.
         for text in ("x", "\u0301", "\u00e9", "x" * 1000):
@@ -1178,6 +1324,341 @@ class ModelInputContractCheckTests(InputCheckTests):
         entry = self.entry()
         entry["licenses"]["weights"][key] = text
         return entry
+
+    def as_each_name(self, text):
+        """Return a text as each name the helper reads: what the helper calls
+        the place, and the changes of the input that put the text there."""
+        at = "registry model 1"
+        named = {**self.entry(), "name": text}
+        versioned = {**self.entry(), "version": text}
+        return [
+            ("model.name", {"model": {"name": text, "version": "1.2"}}),
+            (
+                "model.version",
+                {"model": {"name": "Invented Frog Net", "version": text}},
+            ),
+            ("declared.label_scheme", {"label_scheme": text}),
+            ("a checkpoint version", {"checkpoint_versions": ["1.2", text]}),
+            (
+                f"{at} contract.label_scheme.value",
+                {"registry": self.registry(label_scheme=text)},
+            ),
+            (f"{at} licenses.code.value", {"registry": self.registry(code=text)}),
+            (f"{at}: name", {"registry": self.registry(named)}),
+            (f"{at}: version", {"registry": self.registry(versioned)}),
+            (
+                f"{at} licenses.weights.source",
+                {"registry": self.registry(self.sourced("source", text))},
+            ),
+            (
+                f"{at} licenses.weights.checked",
+                {"registry": self.registry(self.sourced("checked", text))},
+            ),
+        ]
+
+    def test_the_error_names_the_character_and_its_place(self):
+        # The words of every helper for a text that is no name. By hand:
+        # "record" has 6 characters, so the soft hyphen U+00AD is the 7th of
+        # the 14 of the text. It is a format character, and a text with it
+        # looks like the text without it.
+        text = "record\u00ading.wav"
+        fault = "character 7 of 14, U+00AD, is no part of a name"
+        for what, changes in self.as_each_name(text):
+            with self.subTest(what=what):
+                self.assert_refused(f"{what}: {fault}", **changes)
+        # The entry is named by its place in the list.
+        registry = self.registry(self.entry(), {**self.entry("1.3"), "name": text})
+        self.assert_refused(f"registry model 2: name: {fault}", registry=registry)
+        # The place is counted in NFC, in which the letter e and U+0301 are
+        # one character, and the first such character is named: the tab, not
+        # the line feed after it.
+        self.assert_refused(
+            "model.name: character 3 of 4, U+0009, is no part of a name",
+            model={"name": "e\u0301x\t\n"},
+        )
+        # A joiner at an end, which is part of a name between two others.
+        self.assert_refused(
+            "declared.label_scheme: character 5 of 5, U+200C, is no part of a name"
+            " at an end of it",
+            label_scheme="List\u200c",
+        )
+        # The command prints the same words on one line.
+        data = self.case(model={"name": text, "version": "1.2"})
+        self.assert_command_rejects(data, f"Input error: model.name: {fault}\n")
+
+    def test_names_as_they_are_really_written(self):
+        # The names of the review that found them refused, REAL_NAMES of
+        # tests/test_input_checks.py: a Persian word with U+200C, a Windows
+        # path with a Persian folder, a Sinhala file name with U+200D, a
+        # Japanese one with U+3000 and one with two spaces. Each is the name
+        # and the version of the model and of its entry, the label scheme
+        # and the checkpoint version. By hand, as with the ASCII names of
+        # test_pass: all that is declared is what the entry states, so the
+        # outcome is a pass, and the model is written back as it was given.
+        show = functools.partial(json.dumps, ensure_ascii=False)
+        for label, text in REAL_NAMES.items():
+            with self.subTest(name=label):
+                entry = {**self.entry(label_scheme=text), "name": text, "version": text}
+                registry, model = self.registry(entry), {"name": text, "version": text}
+                output = self.compare(
+                    model=model,
+                    registry=registry,
+                    label_scheme=text,
+                    checkpoint_versions=[text],
+                )
+                self.assert_outcome(output, "pass")
+                self.assertEqual(output["model"], model)
+                self.assertIs(output["mixed_checkpoints"], False)
+                # Wherever a name is written it is written unchanged: in a
+                # mismatch and its reason and in the list of the versions.
+                # By hand: "0", U+0030, is before the first character of
+                # each of the five names, so it is listed first.
+                output = self.compare(
+                    model=model,
+                    registry=registry,
+                    label_scheme="Other list",
+                    checkpoint_versions=[text, "0"],
+                )
+                self.assert_outcome(output, "finding")
+                row = {"field": "label_scheme", "declared": "Other list"}
+                row = {**row, "registry": text, "source": self.PAGE}
+                self.assertEqual(output["mismatches"], [row])
+                declared = 'label_scheme: declared "Other list", the registry has'
+                self.assertEqual(
+                    output["reasons"],
+                    [
+                        f"{declared} {show(text)}",
+                        f'checkpoint_versions lists 2 versions: "0", {show(text)}',
+                    ],
+                )
+                # And in what the registry holds, for a model that it does not.
+                output = self.compare(model={"name": "x"}, registry=registry)
+                self.assert_outcome(output, "undetermined")
+                held = f'model "x" is not in the registry, which holds: {text} {text}'
+                self.assertEqual(output["reasons"], [held])
+
+    def test_names_are_matched_by_their_look(self):
+        # docs/skill-contract.md, "Text": two names that a reader could not
+        # tell apart are one name. The look of a name is the name without
+        # its joiners (U+200C, U+200D) and with each run of spaces as one
+        # space; look_of() of tests/test_input_checks.py writes it a second
+        # time. By hand from the worked example: its model is in the
+        # registry, its label scheme is the one of the entry in small
+        # letters and its window of 2 s is not the 3 s of the entry, so the
+        # outcome is a finding with one reason. A name that was not found
+        # would give "undetermined", and a label scheme that was not matched
+        # a second reason.
+        window = ["window_s: declared 2.0, the registry has 3.0"]
+        names = [
+            "Invented  Frog Net",
+            "Invented\u00a0Frog Net",
+            "Invented\u3000Frog\u2003Net",
+            "Inven\u200cted Frog Net",
+            "I\u200dnvented Frog \u200cNet",
+            "invented\u2009 frog  NET",
+        ]
+        versions = ["1\u200c.2", "1.\u200d2", "1\u200c\u200d.2"]
+        schemes = [
+            "Invented  Frog List 2024",
+            "Invented\u00a0Frog List 2024",
+            "Invented Frog\u3000List 2024",
+            "Invented Frog Li\u200cst 2024",
+            "INVENTED\u2003FROG \u200dLIST   2024",
+        ]
+        alike = [("name", "Invented Frog Net", names), ("version", "1.2", versions)]
+        alike.append(("label_scheme", "Invented Frog List 2024", schemes))
+        for key, plain, spellings in alike:
+            for spelling in spellings:
+                self.assertNotEqual(spelling.casefold(), plain.casefold())
+                self.assertEqual(look_of(spelling).casefold(), plain.casefold())
+                with self.subTest(key=key, spelling=ascii(spelling)):
+                    # Declared in the spelling, with the entry as it is.
+                    data = self.case()
+                    data["declared" if key == "label_scheme" else "model"][key] = (
+                        spelling
+                    )
+                    output = run(self.NAME, **data)
+                    self.assert_outcome(output, "finding")
+                    self.assertEqual(output["reasons"], window)
+                    self.assertEqual(output["skipped"], [])
+                    # The model is written back as it was given.
+                    self.assertEqual(output["model"], data["model"])
+                    # The entry in the spelling, with the input as it is.
+                    if key == "label_scheme":
+                        entry = self.entry(label_scheme=spelling)
+                    else:
+                        entry = {**self.entry(), key: spelling}
+                    data = self.case(registry=self.registry(entry))
+                    output = run(self.NAME, **data)
+                    self.assert_outcome(output, "finding")
+                    self.assertEqual(output["reasons"], window)
+        # A difference that shows is a difference: a space against none, a
+        # joiner in the place of a space, one letter more. By hand: such a
+        # model is not in the registry, and such a label scheme is a
+        # mismatch, written as it was declared.
+        held = "is not in the registry, which holds: Invented Frog Net 1.2"
+        for name in (
+            "Invented FrogNet",
+            "Inven ted Frog Net",
+            "Invented\u200cFrog Net",
+            "Invented Frog Nets",
+        ):
+            with self.subTest(name=ascii(name)):
+                output = self.compare(model={"name": name, "version": "1.2"})
+                self.assert_outcome(output, "undetermined")
+                show = json.dumps(name, ensure_ascii=False)
+                self.assertEqual(output["reasons"], [f"model {show} {held}"])
+        output = self.compare(model={**self.MODEL, "version": "1. 2"})
+        self.assert_outcome(output, "undetermined")
+        why = f'version "1. 2" of model "Invented Frog Net" {held}'
+        self.assertEqual(output["reasons"], [why])
+        for scheme in ("Invented FrogList 2024", "Invented Frog List 2 024"):
+            with self.subTest(scheme=scheme):
+                output = self.compare(label_scheme=scheme)
+                self.assert_outcome(output, "finding")
+                stated = 'the registry has "Invented Frog List 2024"'
+                why = f'label_scheme: declared "{scheme}", {stated}'
+                self.assertEqual(output["reasons"], [why])
+        # A mismatch writes both names as they were given, spaces and all.
+        output = self.compare(
+            label_scheme="Invented  Frog List 2021",
+            registry=self.registry(label_scheme="Invented\u3000Frog List 2024"),
+        )
+        why = 'label_scheme: declared "Invented  Frog List 2021", the registry has '
+        self.assertEqual(output["reasons"], [why + '"Invented\u3000Frog List 2024"'])
+        # Two entries of a registry that differ only so are one model version
+        # listed twice, whichever is first and whichever model is looked up.
+        # The error names the second as it is written.
+        for key, spelling in [
+            ("name", "Invented  Frog Net"),
+            ("name", "Inven\u200cted Frog Net"),
+            ("name", "invented\u3000frog net"),
+            ("version", "1\u200d.2"),
+        ]:
+            twin = {**self.entry(), key: spelling}
+            for entries in ([self.entry(), twin], [twin, self.entry()]):
+                second = f"{entries[1]['name']} {entries[1]['version']}"
+                for model in (
+                    self.MODEL,
+                    {"name": "Invented Newt Net", "version": "1"},
+                ):
+                    with self.subTest(spelling=ascii(spelling), model=model):
+                        self.assert_refused(
+                            f"the registry holds {second} more than once",
+                            registry=self.registry(*entries),
+                            model=model,
+                        )
+        # Two entries that differ in a space against none are two.
+        others = [{**self.entry(), "name": "Invented FrogNet"}]
+        others.append({**self.entry(), "version": "1. 2"})
+        output = self.compare(registry=self.registry(self.entry(), *others))
+        self.assert_outcome(output, "pass")
+        # Checkpoint versions that differ only so are one version, listed in
+        # its first spelling by code point: by hand "1.2" is before "1" +
+        # U+200C + ".2", because the full stop U+002E is before U+200C.
+        for same in (
+            ["1.2", "1\u200c.2", "1.\u200d2"],
+            ["v 1", "v  1", "v\u30001", "V\u00a01"],
+        ):
+            with self.subTest(versions=ascii(same)):
+                output = self.compare(checkpoint_versions=same)
+                self.assert_outcome(output, "pass")
+                self.assertIs(output["mixed_checkpoints"], False)
+        for mixed, listed in [
+            (["v 1", "v1"], '"v 1", "v1"'),
+            (["1.3", "1\u200c.2", "1.2"], '"1.2", "1.3"'),
+            (["1.2", "1.3", "1\u200c.2"], '"1.2", "1.3"'),
+        ]:
+            with self.subTest(versions=ascii(mixed)):
+                output = self.compare(checkpoint_versions=mixed)
+                self.assert_outcome(output, "finding")
+                self.assertIs(output["mixed_checkpoints"], True)
+                why = f"checkpoint_versions lists 2 versions: {listed}"
+                self.assertEqual(output["reasons"], [why])
+
+    def test_a_whole_number_may_be_written_as_a_float(self):
+        # SKILL.md: the two counts are whole numbers, and a whole number may
+        # be written as a float, 1.0 or 2e3, as pandas writes a column that
+        # holds nulls. It is read as the whole number: 256.0 declared is the
+        # 256 of the registry, in either place.
+        for field, pairs in [
+            ("channels", [(1.0, 1), (1, 1.0), (1.0, 1.0)]),
+            (
+                "embedding_size",
+                [(256.0, 256), (256, 256.0), (2e3, 2000), (1e15, 10**15)],
+            ),
+        ]:
+            for declared, stated in pairs:
+                with self.subTest(field=field, declared=declared, stated=stated):
+                    registry = self.registry(**{field: stated})
+                    output = self.compare(registry=registry, **{field: declared})
+                    self.assert_outcome(output, "pass")
+        # And it is written as the whole number, in a mismatch and its reason.
+        output = self.compare(
+            registry=self.registry(embedding_size=256.0),
+            embedding_size=512.0,
+            channels=2.0,
+        )
+        self.assert_outcome(output, "finding")
+        self.assertEqual(
+            output["reasons"],
+            [
+                "channels: declared 2, the registry has 1",
+                "embedding_size: declared 512, the registry has 256",
+            ],
+        )
+        rows = [(row["declared"], row["registry"]) for row in output["mismatches"]]
+        self.assertEqual(rows, [(2, 1), (512, 256)])
+        for pair in rows:
+            self.assertEqual(list(map(type, pair)), [int, int])
+        # By hand: 1e15 is 1 and 15 zeros.
+        output = self.compare(embedding_size=1e15)
+        shown = "embedding_size: declared 1" + "0" * 15 + ", the registry has 256"
+        self.assertEqual(output["reasons"], [shown])
+        # The command writes it so too: the file holds 512.0.
+        data = self.case()
+        data["declared"]["embedding_size"] = 512.0
+        with tempfile.TemporaryDirectory() as folder:
+            file = write_input(folder, data)
+            self.assertIn('"embedding_size": 512.0', read_utf8(Path(file)))
+            result = command(self.NAME, file)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('"declared": 512,', result.stdout)
+        self.assertNotIn("512.0", result.stdout)
+        # A number that is not whole, no number, and a whole number outside
+        # the range are malformed, declared and in the registry. NaN and
+        # the two infinities are no whole numbers.
+        most = "1" + "0" * 15
+        outside = [1.5, 0.5, 256.5, True, "1", "1.0", math.nan, math.inf, -math.inf]
+        outside += [1e16, 0.0, -0.0, -1.0, [1.0]]
+        for field in ("channels", "embedding_size"):
+            for value in outside:
+                with self.subTest(field=field, value=value):
+                    wrong = f"must be a positive integer, at most {most}"
+                    self.assert_refused(f"declared.{field} {wrong}", **{field: value})
+                    self.assert_refused(
+                        f"registry model 1 contract.{field}.value {wrong}",
+                        registry=self.registry(**{field: value}),
+                    )
+        # The rate and the window are no whole numbers: a float stays one.
+        # By hand: 22050.0 is the 22050 of the entry; 24000.0 is not, and it
+        # is written as it was declared, as the 3.0 of the entry is.
+        self.assert_outcome(self.compare(**{self.RATE: 22050.0}), "pass")
+        output = self.compare(**{self.RATE: 24000.0}, window_s=2)
+        self.assertEqual(
+            output["reasons"],
+            [
+                f"{self.RATE}: declared 24000.0, the registry has 22050",
+                "window_s: declared 2, the registry has 3.0",
+            ],
+        )
+        rows = [(row["declared"], row["registry"]) for row in output["mismatches"]]
+        self.assertEqual(
+            [list(map(type, pair)) for pair in rows], [[float, int], [int, float]]
+        )
+        self.assertIs(
+            type(self.compare(window_s=3.5)["mismatches"][0]["declared"]), float
+        )
 
     def test_the_output_carries_the_form_of_each_name(self):
         # By the Unicode Character Database the letter e with an acute accent
@@ -1396,7 +1877,7 @@ class ModelInputContractCheckTests(InputCheckTests):
             (self.RATE, "unknown"),
             ("window_s", [3.0]),
             ("window_s", 0.0),
-            ("channels", 1.0),
+            ("channels", 1.5),
             ("channels", 0),
             ("channels", "mono"),
             ("embedding_size", 256.5),
@@ -1498,12 +1979,11 @@ class ModelInputContractCheckTests(InputCheckTests):
             ("window_s", 0),
             ("window_s", -3.0),
             ("window_s", False),
-            ("channels", 1.0),
             ("channels", 1.5),
             ("channels", 0),
             ("channels", "mono"),
             ("channels", True),
-            ("embedding_size", 256.0),
+            ("embedding_size", 256.5),
             ("embedding_size", -256),
             ("embedding_size", "256"),
             ("embedding_size", [256]),

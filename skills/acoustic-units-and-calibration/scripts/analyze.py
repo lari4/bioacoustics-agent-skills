@@ -119,9 +119,10 @@ def read_input(d):
         check(ok, "band_hz must be [low_hz, high_hz]")
         band = [number(f, "each frequency of band_hz", *HERTZ) for f in band]
         check(band[0] < band[1], "band_hz must have its low frequency below its high")
-    clipped = d.get("clipped_samples")
-    ok = clipped is None or type(clipped) is int and 0 <= clipped <= 10**15
+    x = d.get("clipped_samples")
+    ok = x is None or type(x) in (float, int) and x % 1 == 0 <= x <= 10**15
     check(ok, "clipped_samples must be a whole number from 0 to 1e15")
+    clipped = None if x is None else int(x)  # 3.0 is the whole number 3.
     parts, squares, combined = d.get("uncertainties_db"), None, None
     if parts is not None:
         ok = isinstance(parts, list) and parts
@@ -224,7 +225,7 @@ if __name__ == "__main__":
     if len(sys.argv) != 2:
         sys.exit("Usage: python3 analyze.py INPUT.json")
     try:
-        result = analyze(load(Path(sys.argv[1]).read_text(encoding="utf-8")))
+        result = analyze(load(Path(sys.argv[1]).read_text(encoding="utf-8-sig")))
         sys.stdout.reconfigure(encoding="utf-8")  # The references hold µ and ².
         print(json.dumps(result, indent=2, ensure_ascii=False, allow_nan=False))
     except (*ERRORS, RecursionError) as error:  # JSON nested deeper than Python reads.

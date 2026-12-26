@@ -34,8 +34,10 @@ Supply five keys. Each is required and may not be `null`:
   With `confidence` every score lies from 0 to 1.
 - `validated`: a list of `[score, outcome]` pairs, one for each detection that
   a person checked. `score` is a number from -1e12 to 1e12, which is
-  -1000000000000 to 1000000000000. `outcome` is the integer 1 for a correct
-  detection and 0 for an incorrect one.
+  -1000000000000 to 1000000000000. `outcome` is the number 1 for a correct
+  detection and 0 for an incorrect one. It may be written `1.0` or `0.0`, as
+  pandas writes a column that also holds nulls: the helper reads the whole
+  number.
 - `target_probability`: the lowest probability of being correct that a kept
   detection may have, a number above 0 and below 1, such as 0.9.
 
@@ -50,28 +52,38 @@ limit is the resolution of the fit: where the fitted slope is too small for
 the spread of the scores to be told from 0, the outcome is `undetermined`
 and no fitted number is returned (see "The helper decides as follows").
 
-A name is 1 to 1000 characters that all show, with single spaces between
-the words and none at the ends. A tab, a line end, a no-break space, a
-zero-width space, a byte-order mark and every other control or format
-character do not show.
-Neither do the characters that Unicode does not draw and that Python still
-calls printable (the grapheme joiner U+034F, the variation selectors, the
-Hangul fillers and the Khmer inherent vowels), nor the blank Braille pattern
-U+2800.
-Any other name is malformed: the helper does not trim
-or repair one. A name is read in the Unicode form NFC, in which the 1000
-characters are counted, and the output carries it in that form: an accented
-letter written as one character and the same letter written with a combining
-mark are one name. The helper compares no name, and the case of its letters
-stays as it was written. Which characters show is what the Python that runs
-the helper knows, so a character newer than its Unicode tables does not
-show. Text inside `settings` is no name: it is echoed as it was written.
+A name is 1 to 1000 characters, and each of them is of one of three kinds.
+The first is a character that shows. The second is a space: one of the 17
+space characters of Unicode (General Category Zs), such as U+0020, the
+no-break space U+00A0 and the ideographic space U+3000, and any number of
+them may stand together. The third is a joiner, U+200C or U+200D, which the
+spelling of Persian and Sinhala words needs. A space or a joiner stands
+inside a name and at neither of its ends. Nothing else is part of a name: a
+tab, a line end, a zero-width space, a soft hyphen, a byte-order mark and
+every other control or format character, the characters that Unicode does
+not draw and that Python still calls printable (the grapheme joiner U+034F,
+the variation selectors, such as the U+FE0F of an emoji, the Hangul fillers
+and the Khmer inherent vowels), and the blank Braille pattern U+2800.
+Such a name is malformed: the helper does not trim or repair one. The error
+names the first such character by its place and its code point: `species:
+character 6 of 11, U+00AD, is no part of a name`, and `... is no part of a
+name at an end of it` for a space or a joiner at an end. A name is read in
+the Unicode form NFC, in which the 1000 characters and the place in an error
+are counted, and the output carries it in that form: an accented letter
+written as one character and the same letter written with a combining mark
+are one name. The helper compares no name with another, so two names that
+differ only in a joiner or in their spaces are each echoed as written, and
+the case of the letters stays as it was written. Which characters show is
+what the Python that runs the helper knows, so a character newer than its
+Unicode tables does not show; the spaces and the joiners are fixed lists.
+Text inside `settings` is no name: it is echoed as it was written.
 
-The command reads the file more strictly than JSON asks. A key that one
-object holds twice is malformed, and so is a number with a decimal point or
-an exponent that a floating-point number does not hold, such as `1e-400`,
-`1e400` or `0.10000000000000001`. The rule is under "Helper" in
-`docs/skill-contract.md` of this repository.
+The command reads the file as UTF-8. A byte order mark at its start, which
+programs on Windows write, is no part of the text. The rest it reads more
+strictly than JSON asks. A key that one object holds twice is malformed, and
+so is a number with a decimal point or an exponent that a floating-point
+number does not hold, such as `1e-400`, `1e400` or `0.10000000000000001`. The
+rules are under "Helper" in `docs/skill-contract.md` of this repository.
 
 An empty `validated` is malformed. There is no minimum number of pairs: no
 published minimum exists, so the helper refuses nothing on the size of the
@@ -85,8 +97,8 @@ or one of 1001 characters; `settings` that is not an object, holds `NaN` or
 other `scale`; a pair that is not a list of two; a score that is not a
 number or lies outside -1e12 to 1e12, such as 1000000000001, `NaN` or
 `Infinity`, or a confidence score outside 0 to 1; an outcome other than the
-integers 0 and 1, including `true`, `1.0` and `"1"`; a `target_probability`
-of 0, of 1 or outside them, or one that is not a number.
+numbers 0 and 1, including `true`, `0.5`, `2.0` and `"1"`; a
+`target_probability` of 0, of 1 or outside them, or one that is not a number.
 
 Follow `examples/input.json`.
 
@@ -330,17 +342,18 @@ checked them, and the whole output.
 
 ## Gotchas
 
-- Thirteen rows of `references/sources.md` are marked `no`. No source read
+- Fourteen rows of `references/sources.md` are marked `no`. No source read
   gives the closed form for two score values that the worked example is
   derived from, or the rule that gives the sign of the slope, which the helper
-  and the tests use; both follow from the score equations. Ten rules are the
-  helper's own: reversed separation is a finding, the slope is read at the
+  and the tests use; both follow from the score equations. Eleven rules are
+  the helper's own: reversed separation is a finding, the slope is read at the
   nine decimals reported, no threshold is given outside the validated scores,
   the settings of the iteration, no decision on a number within 1e-20 of its
   limit, the resolution of the fit, the range of a score, the largest depth
-  of the settings, the form of a name, and what the command refuses when it
-  reads the file. That grouped detections make the standard error too small
-  was not read in a source either.
+  of the settings, the form of a name, an outcome written with a decimal
+  point, and what the command refuses when it reads the file. That grouped
+  detections make the standard error too small was not read in a source
+  either.
 - A threshold belongs to one species, one model version and one set of
   settings. Scores are not transferable among species or recording settings.
   Fit each species by itself, and fit again after a change of model version,

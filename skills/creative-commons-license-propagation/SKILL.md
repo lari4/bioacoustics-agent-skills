@@ -25,12 +25,14 @@ Supply two required keys. Neither may be `null`:
 - `records`: the recordings of the dataset, as a list of objects. An empty
   list is malformed. Each object has three required keys:
   - `id`: the identifier of the recording, as a name or as a whole number
-    from 0 to 1e15. No two records share one. Two identifiers are the same
-    when they are the same whole number or the same name. Nothing else is
-    brought into line: a capital, a space between two words, and the number 7
-    against the text "7" each make another identifier. A larger whole number
-    is not exact in the floats that other readers of JSON use, so write a
-    longer identifier as text.
+    from 0 to 1e15. A whole number may be written with a decimal point or an
+    exponent, as pandas writes a column that also holds nulls: `7.0` is read
+    as the whole number 7, and an error names it as `7`. No two records share
+    an identifier. Two identifiers are the same when they are the same whole
+    number or the same name. Nothing else is brought into line: a capital, a
+    space between two words, and the number 7 against the text "7" each make
+    another identifier. A larger whole number is not exact in the floats that
+    other readers of JSON use, so write a longer identifier as text.
   - `license`: the licence as the archive writes it, as a name. Give `null`
     when the manifest has no licence for the recording. The key itself must be
     there.
@@ -52,24 +54,50 @@ One key of `intended_use` is optional:
   check a record whose licence limits the outbound licence, and the outcome
   is then `undetermined` at best.
 
-A name is 1 to 1000 characters that all show, with single spaces between
-the words and none at the ends. A tab, a line end, a no-break space, a
-zero-width space, a byte-order mark and every other control or format
-character do not show.
-Neither do the characters that Unicode does not draw and that Python still
-calls printable (the grapheme joiner U+034F, the variation selectors, the
-Hangul fillers and the Khmer inherent vowels), nor the blank Braille pattern
-U+2800.
-Any other name is malformed: the helper does not trim
-or repair one. A name is read in the Unicode form NFC, in which the 1000
-characters are counted: an accented letter written as one character and the
-same letter written with a combining mark are one name, and a reason gives a
-name in NFC.
+A name is 1 to 1000 characters, each of one of three kinds:
 
-A licence is compared as that name. It must be ASCII, and its capitals and
-small letters are the same. A text with any other character is not
-recognized, whatever the character looks like: a letter of full width, the
-long s.
+- a character that shows: a letter, a mark, a number, a punctuation mark or
+  a symbol;
+- a space: U+0020, the no-break space U+00A0, the ideographic space U+3000
+  or one of the 14 other characters that Unicode calls a space (U+1680,
+  U+2000 to U+200A, U+202F and U+205F), in any number;
+- a joiner: U+200C or U+200D, with which Persian, Sinhala and other words
+  are spelled.
+
+A space or a joiner stands inside a name and not at either of its ends.
+Nothing else is part of a name: a tab, a line end, a zero-width space, a
+soft hyphen, a byte-order mark, a mark of direction and every other control
+or format character. Neither are the characters that Unicode does not draw
+and that Python still calls printable (the grapheme joiner U+034F, the
+variation selectors, the Hangul fillers and the Khmer inherent vowels), nor
+the blank Braille pattern U+2800. Any other text is malformed: the helper
+does not trim or repair one. The error names the first character that is no
+part of a name by its place and its code point, as in
+`records 1: license: character 3 of 10, U+0009, is no part of a name`, and
+ends in `at an end of it` for a space or a joiner at an end.
+
+A name is read in the Unicode form NFC, in which the 1000 characters and
+the place of a character are counted: an accented letter written as one
+character and the same letter written with a combining mark are one name,
+and a reason gives a name in NFC.
+
+Two names can differ and look the same: a joiner between two Latin letters
+shows nothing, and two spaces, or two kinds of space, look like one in a
+table. The look of a name is the name without its joiners and with each run
+of spaces as one space. Two identifiers that differ and have one look are
+malformed together, as in
+`id 'IBA  1' and 'IBA 1' differ only in spaces or joiners`. The helper
+takes them neither for two recordings nor for one: say which is meant. A
+whole number has no look, and a recordist is not compared with another.
+
+A licence is read by its look, and then compared: `CC  BY 4.0` with two
+spaces, with a no-break space for a space or with a joiner in it is
+`CC BY 4.0`. What is left must be ASCII, and its capitals and small letters
+are the same. A text with any other character is not recognized, whatever
+the character looks like: a letter of full width, the long s. Only what NFC
+makes of a character counts: the Kelvin sign U+212A is the letter K there.
+A licence that is not recognized is reported as it is written, in NFC, so
+two such texts with one look are listed as two.
 
 A licence is recognized in two forms:
 
@@ -94,15 +122,17 @@ is reported apart. Neither is malformed: both lead to `undetermined`.
 
 These are malformed: a record that is not an object or lacks a key; an `id`
 that is neither a name nor a whole number from 0 to 1e15, or that is listed
-twice; a `license`, a `recordist` or an `outbound_license` that is neither a
-name nor `null`; a `commercial`, `modify` or `redistribute` that is not
-`true` or `false`.
+twice; two `id` values that differ only in spaces or joiners; a `license`, a
+`recordist` or an `outbound_license` that is neither a name nor `null`; a
+`commercial`, `modify` or `redistribute` that is not `true` or `false`.
 
 The command reads the file more strictly than JSON asks. A key that one
 object holds twice is malformed, and so is a number with a decimal point or
 an exponent that a floating-point number does not hold, such as `1e-400`,
-`1e400` or `0.10000000000000001`. The rule is under "Helper" in
-`docs/skill-contract.md` of this repository.
+`1e400` or `0.10000000000000001`. A file that starts with a byte order
+mark, as programs on Windows write one, is read as the same file without
+it. The rules are under "Helper" in `docs/skill-contract.md` of this
+repository.
 
 Follow `examples/input.json`.
 
@@ -284,8 +314,9 @@ advice.
   change the licence of a recording that is already published.
 - Two names that look the same can still be two names. A Latin `a` and a
   Cyrillic `а` are two letters, and a character that a font draws as a
-  blank is a character. The helper refuses what Unicode says is not drawn;
-  it does not judge what a name looks like.
+  blank is a character. The helper refuses what Unicode says is not drawn,
+  and two identifiers that differ only in spaces or joiners; it judges
+  nothing else of what a name looks like.
 - The licence belongs to the recording, not to the archive. On Xeno-canto
   each recordist chooses the licence, and the licence is shown with the
   recording. Read it there for every recording.

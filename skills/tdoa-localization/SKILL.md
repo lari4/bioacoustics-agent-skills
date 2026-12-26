@@ -47,19 +47,37 @@ malformed, and so are more than 100 sensors, and sensors that mix `[x, y]`
 with `[x, y, z]` or have another number of coordinates. Fewer sensors than the
 solution needs are well formed and give `undetermined`.
 
-A sensor name is 1 to 1000 characters that all show, with single spaces
-between its words and none at its ends. Any other name is malformed: one with
-a tab, a line end, a no-break space, a zero-width space or another control or
-format character, one with two spaces in a row, and an empty one. So is one
-with a character that Unicode does not draw and that Python still calls
-printable (the grapheme joiner U+034F, a variation selector, a Hangul filler,
-a Khmer inherent vowel) or with the blank Braille pattern U+2800. The helper
-does not trim or repair a name. It reads a name in Unicode normal form C, so
-a name written with a combining accent in one object and as one letter in the
-other is one sensor. The 1000 characters are counted in that form, and the
-output carries it. Case counts: `H1` is not `h1`. Two names in one object
-that are one text in that form are malformed. Which characters show is what
-the Python that runs the helper knows.
+A sensor name is 1 to 1000 characters, and each of them is of one of three
+kinds. The first is a character that shows. The second is a space: one of the
+17 space characters of Unicode (General Category Zs), such as U+0020, the
+no-break space U+00A0 and the ideographic space U+3000, and any number of
+them may stand together. The third is a joiner, U+200C or U+200D, which the
+spelling of Persian and Sinhala words needs. A space or a joiner stands
+inside a name and at neither of its ends. Nothing else is part of a name: a
+tab, a line end, a zero-width space, a soft hyphen or another control or
+format character, a character that Unicode does not draw and that Python
+still calls printable (the grapheme joiner U+034F, a variation selector such
+as the U+FE0F of an emoji, a Hangul filler, a Khmer inherent vowel), and the
+blank Braille pattern U+2800. Such a name is malformed, and so is an empty
+one. The error names the first such character by its place and its code
+point: `the name of a sensor: character 2 of 3, U+00AD, is no part of a
+name`, and `... is no part of a name at an end of it` for a space or a joiner
+at an end. The helper does not trim or repair a name. It reads a name in
+Unicode normal form C, so a name written with a combining accent in one
+object and as one letter in the other is one sensor. The 1000 characters and
+the place in an error are counted in that form, and the output carries it.
+Case counts: `H1` is not `h1`. Two names in one object that are one text in
+that form are malformed. Which characters show is what the Python that runs
+the helper knows; the spaces and the joiners are fixed lists.
+
+Two names can differ and look the same: `h1` and `h1` with a joiner between
+its two characters, or `north 1` with one space, with two, or with another
+kind of space. Each of them alone is a sensor name. Two sensors whose names
+differ only in their joiners, or in how many or which spaces stand at one
+place, are malformed together: `sensor 'north  1' and 'north 1' differ only
+in spaces or joiners`, with what does not show written as an escape. The
+helper never counts the two as two sensors and never takes them for one.
+Rename one of them.
 
 The helper puts the sensors in the order of their arrivals. Of several with
 one arrival the one with the smaller coordinates, compared in their order,
@@ -69,11 +87,12 @@ differences are taken. `residuals_s`, `impossible_pairs` and the reasons
 follow that order, and a pair names its earlier sensor first. So the order of
 the sensors, and of the keys of `arrivals_s`, changes nothing in the output.
 
-The command reads the file more strictly than JSON asks. A key that one
-object holds twice is malformed, and so is a number with a decimal point or
-an exponent that a floating-point number does not hold, such as `1e-400`,
-`1e400` or `0.10000000000000001`. The rule is under "Helper" in
-`docs/skill-contract.md` of this repository.
+The command reads the file as UTF-8. A byte order mark at its start, which
+programs on Windows write, is no part of the text. The rest it reads more
+strictly than JSON asks. A key that one object holds twice is malformed, and
+so is a number with a decimal point or an exponent that a floating-point
+number does not hold, such as `1e-400`, `1e400` or `0.10000000000000001`. The
+rules are under "Helper" in `docs/skill-contract.md` of this repository.
 
 Follow `examples/input.json`.
 

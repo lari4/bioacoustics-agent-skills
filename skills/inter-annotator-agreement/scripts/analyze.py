@@ -15,6 +15,9 @@ LONGEST = 1000  # The characters of the name of a rater or of a label.
 # What str.isprintable() lets by and Unicode does not draw, and the blank U+2800.
 UNSEEN = {*"\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180f\u2800\u3164\uffa0"}
 UNSEEN |= {*map(chr, range(0xFE00, 0xFE10)), *map(chr, range(0xE0100, 0xE01F0))}
+# Inside a name and not at an end: a space (category Zs) and the two joiners.
+SPACES = {0x20, 0xA0, 0x1680, *range(0x2000, 0x200B), 0x202F, 0x205F, 0x3000}
+JOINERS = {0x200C: None, 0x200D: None}
 
 
 def check(ok, message):
@@ -25,10 +28,24 @@ def check(ok, message):
 def form(value, what):
     """Return a name in the one form that is compared, counted and written: NFC."""
     text = unicodedata.normalize("NFC", value) if isinstance(value, str) else ""
-    ok = text.isprintable() and text == " ".join(text.split()) and not UNSEEN & {*text}
-    limits = f"1 to {LONGEST} characters that all show, with single spaces"
-    check(ok and 0 < len(text) <= LONGEST, f"{what} must be text of {limits}")
+    check(0 < len(text) <= LONGEST, f"{what} must be text of 1 to {LONGEST} characters")
+    plain = text.isprintable() and text == text.strip() and UNSEEN.isdisjoint(text)
+    for at, c in enumerate("" if plain else text, 1):
+        inside = ord(c) in SPACES or ord(c) in JOINERS
+        ok = 1 < at < len(text) if inside else c.isprintable() and c not in UNSEEN
+        where = f"{what}: character {at} of {len(text)}, U+{ord(c):04X},"
+        check(ok, f"{where} is no part of a name" + " at an end of it" * inside)
     return text
+
+
+def apart(names, what):
+    """Refuse two names of one kind that differ only in joiners or in spaces."""
+    looks = {}
+    for b in sorted(names):
+        look = " ".join(b.translate(JOINERS).split())
+        a = looks.setdefault(unicodedata.normalize("NFC", look), b)
+        if a != b:
+            raise ValueError(f"{what} {a!r} and {b!r} differ only in spaces or joiners")
 
 
 def read_items(labels):
@@ -38,11 +55,13 @@ def read_items(labels):
     raters = {form(rater, "the name of a rater") for rater in labels}
     ok = len(raters) == len(labels) >= 2
     check(ok, "labels must hold two or more raters, each under one name")
+    apart(raters, "rater")
     columns = []
     for number, ratings in enumerate(labels.values(), 1):
         check(isinstance(ratings, list), f"labels of rater {number} must be a list")
         what = f"labels of rater {number}: a rating that is not null"
         columns.append([r if r is None else form(r, what) for r in ratings])
+    apart({r for ratings in columns for r in ratings if r is not None}, "label")
     lengths = {len(ratings) for ratings in columns}
     check(len(lengths) == 1, "the lists in labels differ in length")
     check(lengths != {0}, "labels must hold one or more items")
@@ -159,7 +178,7 @@ if __name__ == "__main__":
     if len(sys.argv) != 2:
         sys.exit("Usage: python3 analyze.py INPUT.json")
     try:
-        result = analyze(load(Path(sys.argv[1]).read_text(encoding="utf-8")))
+        result = analyze(load(Path(sys.argv[1]).read_text(encoding="utf-8-sig")))
         print(json.dumps(result, indent=2, allow_nan=False))
     except (*ERRORS, RecursionError) as error:  # JSON nested deeper than Python reads.
         sys.exit(f"Input error: {error}")

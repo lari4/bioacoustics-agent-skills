@@ -15,10 +15,14 @@ from decimal import ROUND_HALF_EVEN, Decimal, localcontext
 from fractions import Fraction
 
 from test_input_checks import (
+    REAL_NAMES,
     InputCheckTests,
     example_input,
     example_output,
+    fault_text,
+    is_name,
     load,
+    look_of,
     module,
     run,
 )
@@ -1813,16 +1817,12 @@ class TdoaLocalizationTests(InputCheckTests):
     def is_a_name(text):
         """Say whether a text is a sensor name by SKILL.md, without the helper's test.
 
-        In normal form C it has 1 to 1000 characters, no space at either end
-        and no two spaces in a row, and every other character shows: its
-        Unicode category is neither Other (control, format, surrogate,
-        private use, not assigned) nor Separator, which holds every space
-        but the plain one. The helper asks str.isprintable() and str.split().
+        In normal form C it has 1 to 1000 characters, and each of them shows
+        or is, inside the name, a space or a joiner. is_name() of
+        tests/test_input_checks.py says so from the Unicode category of each
+        character; the helper asks str.isprintable() and three fixed lists.
         """
-        text = unicodedata.normalize("NFC", text)
-        spaced = text == text.strip(" ") and "  " not in text
-        shown = all(c == " " or unicodedata.category(c)[0] not in "CZ" for c in text)
-        return 0 < len(text) <= 1000 and spaced and shown
+        return is_name(unicodedata.normalize("NFC", text))
 
     def heard_by_two(self, in_sensors, in_arrivals):
         """Return two sensors 1536 m apart that hear a call 2 s apart.
@@ -1840,11 +1840,17 @@ class TdoaLocalizationTests(InputCheckTests):
             "timing_uncertainty_s": 0,
         }
 
-    NAME_ERROR = (
-        "^the name of a sensor must be text of 1 to 1000 characters that all "
-        "show, with single spaces$"
-    )
+    # What the helper says of a name that is not text or not 1 to 1000
+    # characters long, and the start of what it says of any other fault.
+    NO_NAME = "the name of a sensor must be text of 1 to 1000 characters"
+    A_NAME = "the name of a sensor"
     ONCE = "^sensors and arrivals_s must name the same sensors, each once$"
+
+    def assert_no_name(self, analyze, data, message):
+        """Check that an input is refused with exactly one message."""
+        with self.assertRaises(ValueError) as caught:
+            analyze(data)
+        self.assertEqual(str(caught.exception), message)
 
     def test_sensor_names(self):
         # A name is read in NFC, so a name written with a combining accent
@@ -1905,51 +1911,91 @@ class TdoaLocalizationTests(InputCheckTests):
 
     def test_a_sensor_name_has_one_form(self):
         analyze = module(self.NAME)["analyze"]  # Loaded once: many inputs.
-        # SKILL.md: a name is 1 to 1000 characters that all show, with single
-        # spaces, read in NFC, and the helper refuses every other name and
-        # repairs none. Each refusal by hand, with the kind of the fault.
+        # SKILL.md: a name is 1 to 1000 characters, each of which shows or
+        # is, inside the name, a space or a joiner. It is read in NFC, and
+        # the helper refuses every other name and repairs none. The error
+        # names the first character that is no part of a name by its place
+        # and its code point. Each refusal and its message by hand.
+        inside = "is no part of a name"
+        at_end = "is no part of a name at an end of it"
         refused = {
-            "empty": "",
-            "a space": " ",
-            "a space at the start": " h1",
-            "a space at the end": "h1 ",
-            "two spaces": "hydro  1",
-            "a tab": "hydro\t1",
-            "a line end": "h1\n",
-            "a null character": "h\x001",
-            "a delete character": "h1\x7f",
-            "a next line character": "h\x851",
-            "a no-break space": "hydro\u00a01",
-            "an em space": "hydro\u20031",
-            "a line separator": "h\u20281",
-            "a zero-width space": "h\u200b1",
-            "a byte order mark": "\ufeffh1",
-            "a soft hyphen": "h\u00ad1",
-            "a right-to-left override": "h\u202e1",
-            "a lone surrogate": "h\ud8001",
-            "a private use character": "h\ue0001",
-            "a code point that is not assigned": "h\u03781",
-            "1001 characters": "a" * 1001,
-            "1001 letters with a combining accent": "e\u0301" * 1001,
-            "a number, in process": 1,
-            "a null, in process": None,
-            "a tuple, in process": ("h1",),
+            "empty": ("", None),
+            "a space": (" ", f"character 1 of 1, U+0020, {at_end}"),
+            "a space at the start": (" h1", f"character 1 of 3, U+0020, {at_end}"),
+            "a space at the end": ("h1 ", f"character 3 of 3, U+0020, {at_end}"),
+            "a no-break space at the end": (
+                "h1\u00a0",
+                f"character 3 of 3, U+00A0, {at_end}",
+            ),
+            "an ideographic space at the start": (
+                "\u3000h1",
+                f"character 1 of 3, U+3000, {at_end}",
+            ),
+            "a joiner at the end": ("h1\u200d", f"character 3 of 3, U+200D, {at_end}"),
+            "a non-joiner at the start": (
+                "\u200ch1",
+                f"character 1 of 3, U+200C, {at_end}",
+            ),
+            "a non-joiner alone": ("\u200c", f"character 1 of 1, U+200C, {at_end}"),
+            "a tab": ("hydro\t1", f"character 6 of 7, U+0009, {inside}"),
+            "a line end": ("h1\n", f"character 3 of 3, U+000A, {inside}"),
+            "a null character": ("h\x001", f"character 2 of 3, U+0000, {inside}"),
+            "a delete character": ("h1\x7f", f"character 3 of 3, U+007F, {inside}"),
+            "a next line character": ("h\x851", f"character 2 of 3, U+0085, {inside}"),
+            "a line separator": ("h\u20281", f"character 2 of 3, U+2028, {inside}"),
+            "a zero-width space": ("h\u200b1", f"character 2 of 3, U+200B, {inside}"),
+            "a byte order mark": ("\ufeffh1", f"character 1 of 3, U+FEFF, {inside}"),
+            "a soft hyphen": ("h\u00ad1", f"character 2 of 3, U+00AD, {inside}"),
+            "a right-to-left override": (
+                "h\u202e1",
+                f"character 2 of 3, U+202E, {inside}",
+            ),
+            "a variation selector": ("h1\ufe0f", f"character 3 of 3, U+FE0F, {inside}"),
+            "a Hangul filler": ("h\u31641", f"character 2 of 3, U+3164, {inside}"),
+            "a lone surrogate": ("h\ud8001", f"character 2 of 3, U+D800, {inside}"),
+            "a private use character": (
+                "h\ue0001",
+                f"character 2 of 3, U+E000, {inside}",
+            ),
+            "a code point that is not assigned": (
+                "h\u03781",
+                f"character 2 of 3, U+0378, {inside}",
+            ),
+            # The first fault is named: the tab, before the space at the end.
+            "two faults": ("h\t1 ", f"character 2 of 4, U+0009, {inside}"),
+            # The place counts the characters of the NFC form: e and its
+            # accent are one, so the soft hyphen is the second of three.
+            "a fault after a combining accent": (
+                "e\u0301\u00ad1",
+                f"character 2 of 3, U+00AD, {inside}",
+            ),
+            "1001 characters": ("a" * 1001, None),
+            "1001 letters with a combining accent": ("e\u0301" * 1001, None),
+            "a number, in process": (1, None),
+            "a null, in process": (None, None),
+            "a tuple, in process": (("h1",), None),
         }
-        for label, name in refused.items():
+        self.assertEqual(
+            f"{self.A_NAME}: {refused['a soft hyphen'][1]}",
+            "the name of a sensor: character 2 of 3, U+00AD, is no part of a name",
+        )
+        for label, (name, fault) in refused.items():
             self.assertFalse(isinstance(name, str) and self.is_a_name(name), label)
+            message = self.NO_NAME if fault is None else f"{self.A_NAME}: {fault}"
             for other in (name, "h1"):  # In both objects, and in one of them.
                 for data in (
                     self.heard_by_two(name, other),
                     self.heard_by_two(other, name),
                 ):
                     with self.subTest(label, other=other):
-                        with self.assertRaisesRegex(ValueError, self.NAME_ERROR):
-                            analyze(data)
+                        self.assert_no_name(analyze, data, message)
         # The length is that of the form. By hand: e and a combining acute
         # accent are one character in NFC, so 1000 of them written as 2000
         # code points are a name of 1000 characters. The Devanagari letter qa,
         # U+0958, is two code points in NFC, because Unicode excludes it from
         # composition, so 500 of them are a name of 1000 and 501 are too long.
+        # A space of any kind, any number of spaces and a joiner are part of
+        # a name inside it, and the name is written back as it is.
         self.assertEqual(unicodedata.normalize("NFC", "e\u0301"), "\u00e9")
         self.assertEqual(unicodedata.normalize("NFC", "\u0958"), "\u0915\u093c")
         for written, form in [
@@ -1957,23 +2003,33 @@ class TdoaLocalizationTests(InputCheckTests):
             ("e\u0301" * 1000, "\u00e9" * 1000),
             ("\u0958" * 500, "\u0915\u093c" * 500),
             ("hydro 1", "hydro 1"),
+            ("hydro  1", "hydro  1"),
+            ("hydro\u00a01", "hydro\u00a01"),
+            ("hydro\u20031", "hydro\u20031"),
+            ("hydro \u3000 1", "hydro \u3000 1"),
+            ("h\u200c1", "h\u200c1"),
+            ("h\u200d\u200c1", "h\u200d\u200c1"),
+            ("a" + "\u200c" * 998 + "b", "a" + "\u200c" * 998 + "b"),
             ("\u212b", "\u00c5"),  # The angstrom sign is the letter in NFC.
         ]:
             output = analyze(self.heard_by_two(written, written))
             self.assertEqual(output["reference_sensor"], form)
-        with self.assertRaisesRegex(ValueError, self.NAME_ERROR):
-            analyze(self.heard_by_two("\u0958" * 501, "\u0958" * 501))
+        self.assert_no_name(
+            analyze, self.heard_by_two("\u0958" * 501, "\u0958" * 501), self.NO_NAME
+        )
         # Property, on generated strings that mix letters, combining marks
         # in both orders, a letter whose lower case is two characters, and
-        # spaces, controls and format characters: a text that is_a_name()
-        # accepts is one sensor in its NFC and its NFD spelling, the output
-        # names it in NFC everywhere, and the two spellings in one object are
-        # one sensor twice. Any other text is refused. The reason is by
-        # hand: 2 s against the 1 s that sound needs for 1536 m.
+        # spaces, joiners, controls and format characters: a text that
+        # is_a_name() accepts is one sensor in its NFC and its NFD spelling,
+        # the output names it in NFC everywhere, and the two spellings in one
+        # object are one sensor twice. Any other text is refused, with the
+        # message that fault_text() of tests/test_input_checks.py writes from
+        # the Unicode category of each character. The reason is by hand: 2 s
+        # against the 1 s that sound needs for 1536 m.
         rng = random.Random(5)
         parts = (
             "aE\u00e9\u0130\u00df\u03b1\u0301\u0345\u0323\u0308\u00c5\u212b"
-            "   \u00a0\u2003\u200b\t\u00ad-_/h1"
+            "   \u00a0\u2003\u3000\u200c\u200d\u200b\t\u00ad\ufe0f-_/h1aEh1"
         )
         counts = {True: 0, False: 0}
         for _ in range(400):
@@ -1981,9 +2037,10 @@ class TdoaLocalizationTests(InputCheckTests):
             nfc, nfd = (unicodedata.normalize(form, text) for form in ("NFC", "NFD"))
             counts[self.is_a_name(text)] += 1
             if not self.is_a_name(text):
+                message = fault_text(self.A_NAME, nfc)
                 for spelling in (text, nfc, nfd):
-                    with self.assertRaisesRegex(ValueError, self.NAME_ERROR):
-                        analyze(self.heard_by_two(spelling, spelling))
+                    data = self.heard_by_two(spelling, spelling)
+                    self.assert_no_name(analyze, data, message)
                 continue
             reason = (
                 f"arrivals at {nfc} and zz differ by 2.000000000 s, "
@@ -2004,6 +2061,102 @@ class TdoaLocalizationTests(InputCheckTests):
                 with self.assertRaisesRegex(ValueError, self.ONCE):
                     analyze(data)
         self.assertGreater(min(counts.values()), 100, counts)
+
+    def test_sensor_names_as_they_are_really_written(self):
+        # The names of the review that found them refused: a Persian word
+        # with U+200C, a Windows path with a Persian folder, a Sinhala file
+        # name with U+200D, a Japanese file name with U+3000 and a name with
+        # two spaces. Each is the name of h2 of the worked example in both
+        # objects, or of h1, the reference. By construction the output is
+        # that of the worked example under that name: the order of the
+        # sensors is that of their arrivals, which no name changes.
+        good = self.case()
+        usual = json.dumps(example_output(self.NAME))
+        self.assertEqual(usual.count('"h1"'), 1)  # The reference sensor.
+        self.assertEqual(usual.count('"h2"'), 1)  # A key of residuals_s.
+        for label, name in REAL_NAMES.items():
+            self.assertTrue(unicodedata.is_normalized("NFC", name), label)
+            for old in ("h1", "h2"):
+                wanted = json.loads(usual.replace(f'"{old}"', json.dumps(name)))
+                sensors = {
+                    name if n == old else n: p for n, p in good["sensors"].items()
+                }
+                arrivals = {
+                    name if n == old else n: time
+                    for n, time in good["arrivals_s"].items()
+                }
+                with self.subTest(label, renamed=old):
+                    output = run(
+                        self.NAME, **dict(good, sensors=sensors, arrivals_s=arrivals)
+                    )
+                    self.assertEqual(json.dumps(output), json.dumps(wanted))
+                    named = [output["reference_sensor"], *output["residuals_s"]]
+                    self.assertIn(name, named)
+
+    def test_two_sensors_whose_names_have_one_look_are_refused_together(self):
+        analyze = module(self.NAME)["analyze"]  # Loaded once: many inputs.
+        # SKILL.md: two names that differ only in their joiners, or in how
+        # many or which spaces stand at one place, look the same. Each alone
+        # is a sensor. Both in one input are malformed: the helper does not
+        # count two sensors and does not take the two for one. The message
+        # shows both in the order of their code points, with what does not
+        # show as an escape; each is written here by hand.
+        alike = "differ only in spaces or joiners"
+        cases = [
+            ("h1", "h\u200c1", "'h1' and 'h\\u200c1'"),
+            ("h\u200d1", "h\u200c1", "'h\\u200c1' and 'h\\u200d1'"),
+            # A space, U+0020, sorts before the digit 1, U+0031.
+            ("north 1", "north  1", "'north  1' and 'north 1'"),
+            ("north\u30001", "north 1", "'north 1' and 'north\\u30001'"),
+            ("north\u00a01", "north 1", "'north 1' and 'north\\xa01'"),
+            # NFC joins e and its accent once the joiner between them is gone.
+            ("r\u00e9ef", "re\u200c\u0301ef", "'re\\u200c\u0301ef' and 'r\u00e9ef'"),
+        ]
+        cases = [(a, b, f"sensor {both} {alike}") for a, b, both in cases]
+        self.assertEqual(
+            cases[0][2], "sensor 'h1' and 'h\\u200c1' differ only in spaces or joiners"
+        )
+        for a, b, message in cases:
+            self.assertNotEqual(a, b)
+            self.assertEqual(look_of(a), look_of(b))
+            for name in (a, b):
+                with self.subTest(alone=name):
+                    output = analyze(self.heard_by_two(name, name))
+                    self.assert_outcome(output, "finding")
+                    self.assertEqual(output["impossible_pairs"], [[name, "zz"]])
+            for first, second in ((a, b), (b, a)):
+                data = self.heard_by_two(first, first)
+                data["sensors"] = {first: [0, 0], second: [10, 0], "zz": [1536, 0]}
+                data["arrivals_s"] = {second: 0, "zz": 2, first: 0}
+                with self.subTest(first=first, second=second):
+                    self.assert_no_name(analyze, data, message)
+                    # Three sensors that can be told apart are read.
+                    text = json.dumps(data).replace(json.dumps(second), '"q"')
+                    apart = json.loads(text)
+                    self.assertEqual(len(apart["sensors"]), 3)
+                    self.assertEqual(analyze(apart)["outcome"], "finding")
+            # One spelling in each object: the two are not taken for one.
+            with self.subTest(sensors=a, arrivals=b):
+                with self.assertRaisesRegex(ValueError, self.ONCE):
+                    analyze(self.heard_by_two(a, b))
+        # Names that differ in what shows are two sensors: a letter of
+        # another case, and a space against none.
+        for a, b in (("north 1", "North 1"), ("north 1", "north1")):
+            self.assertNotEqual(look_of(a), look_of(b))
+            data = self.heard_by_two(a, a)
+            data["sensors"][b], data["arrivals_s"][b] = [10, 0], 0
+            self.assertEqual(analyze(data)["outcome"], "finding")
+        # The pair is refused in the worked example too, whichever sensors
+        # carry the two names. By hand: 'h2' with a joiner sorts after 'h2'.
+        good = self.case()
+        for other in ("h1", "h3", "h4"):
+            renamed = {"h2": "h2", other: "h\u200d2"}
+            sensors = {renamed.get(n, n): p for n, p in good["sensors"].items()}
+            arrivals = {renamed.get(n, n): x for n, x in good["arrivals_s"].items()}
+            data = dict(good, sensors=sensors, arrivals_s=arrivals)
+            message = f"sensor 'h2' and 'h\\u200d2' {alike}"
+            with self.subTest(worked_example=other):
+                self.assert_no_name(analyze, data, message)
 
     def crowded(self, count, width=2, together=()):
         """Return sensors of which every pair is impossible, but the pairs given.

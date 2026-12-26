@@ -16,13 +16,16 @@ from itertools import permutations
 from pathlib import Path
 
 from test_input_checks import (
+    REAL_NAMES,
     InputCheckTests,
     command,
     example_input,
     example_output,
+    fault_text,
     generated_texts,
     is_name,
     load,
+    look_of,
     module,
     run,
 )
@@ -62,6 +65,8 @@ class InterAnnotatorAgreementTests(InputCheckTests):
     """
 
     NAME = "inter-annotator-agreement"
+    AT_AN_END = "is no part of a name at an end of it"
+    ALIKE = "differ only in spaces or joiners"
     OUTPUT_KEYS = (
         "outcome reasons alpha cohen_kappa cohen_kappa_reason observed_agreement "
         "disagreeing_pairs items_used items_dropped"
@@ -660,12 +665,27 @@ class InterAnnotatorAgreementTests(InputCheckTests):
         pairs = [["Song", "song", 1], ["barn owl", "barnowl", 1]]
         self.assertEqual(output["disagreeing_pairs"], pairs)
         self.assertEqual(output["observed_agreement"], 1 / 3)
-        # A space at an end, or two together, is not another label and is
-        # not taken away either: the table is malformed.
-        for label in ("call ", " call", "barn  owl", " "):
+        # A space at an end is not another label and is not taken away
+        # either: the table is malformed, and the error gives the place of
+        # the space, counted from 1, and its code point.
+        rating = "labels of rater 2: a rating that is not null"
+        for label, place in [("call ", "5 of 5"), (" call", "1 of 5"), (" ", "1 of 1")]:
             with self.subTest(label=label):
-                with self.assertRaisesRegex(ValueError, "labels of rater 2: a rating"):
+                message = f"{rating}: character {place}, U+0020, {self.AT_AN_END}"
+                with self.assertRaises(ValueError) as caught:
                     run(self.NAME, labels={"x": ["call"], "y": [label]})
+                self.assertEqual(str(caught.exception), message)
+        # Two spaces together are part of a label, which is written back with
+        # both. By hand: one clip, two ratings that differ, one pair, in the
+        # order of the code points: a space (U+0020) is before the letter l.
+        output = run(self.NAME, labels={"x": ["call"], "y": ["barn  owl"]})
+        self.assertEqual(output["disagreeing_pairs"], [["barn  owl", "call", 1]])
+        # Beside the label with one space it is malformed: the two look the
+        # same, and they are neither counted as two labels nor taken for one.
+        message = f"label 'barn  owl' and 'barn owl' {self.ALIKE}"
+        with self.assertRaises(ValueError) as caught:
+            run(self.NAME, labels={"x": ["barn owl"], "y": ["barn  owl"]})
+        self.assertEqual(str(caught.exception), message)
 
     def test_two_unicode_spellings_are_one_label(self):
         # By the Unicode Character Database: the letter a with a tilde is the
@@ -749,26 +769,233 @@ class InterAnnotatorAgreementTests(InputCheckTests):
         self.assertGreater(both, 150)
 
     def test_a_rating_with_a_character_that_does_not_show_is_malformed(self):
-        # A no-break space, a zero-width space, a byte-order mark, a word
-        # joiner, a soft hyphen, a line separator and a control character
-        # print nothing. A rating of them is malformed, and so is a label
+        # A zero-width space, a byte-order mark, a word joiner, a soft
+        # hyphen, a line separator, a control character, a direction mark,
+        # the grapheme joiner and a variation selector print nothing and are
+        # no part of a name. A rating of one is malformed, and so is a label
         # that holds one: it would look like the label without it and be
-        # counted as another one.
+        # counted as another one. The error gives the place of the first
+        # such character, counted from 1, and its code point.
         good = ["song", "call"]
-        for hidden in (
-            *("\u00a0", "\u200b", "\ufeff", "\u2060", "\u00ad", "\u2028", "\x00"),
-            *("\u3000", " \u200b\t\u00a0 ", "\u200e\u200f", "\t", "\n"),
-        ):
-            self.assertFalse(any(c.isprintable() and c != " " for c in hidden))
-            for label in (
-                hidden,
-                hidden + "call",
-                "call" + hidden,
-                "ca" + hidden + "ll",
-            ):
+        rating = "labels of rater 2: a rating that is not null"
+        for hidden, code in [
+            *[("\u200b", "200B"), ("\ufeff", "FEFF"), ("\u2060", "2060")],
+            *[("\u00ad", "00AD"), ("\u2028", "2028"), ("\x00", "0000")],
+            *[("\u200e\u200f", "200E"), ("\t", "0009"), ("\n", "000A")],
+            *[("\u034f", "034F"), ("\ufe0f", "FE0F"), ("\U000e0100", "E0100")],
+        ]:
+            for label, place in [
+                (hidden, 1),
+                (hidden + "call", 1),
+                ("call" + hidden, 5),
+                ("ca" + hidden + "ll", 3),
+            ]:
                 with self.subTest(label=label):
-                    with self.assertRaisesRegex(ValueError, "characters that all show"):
+                    message = f"{rating}: character {place} of {len(label)}, U+{code}"
+                    message += ", is no part of a name"
+                    self.assertEqual(fault_text(rating, label), message)
+                    with self.assertRaises(ValueError) as caught:
                         run(self.NAME, labels={"x": good, "y": ["song", label]})
+                    self.assertEqual(str(caught.exception), message)
+        # A space of any width and a joiner are part of a name, but not at
+        # an end of it: a rating of one alone, or with one before or after
+        # the word, is malformed.
+        for inside, code in [
+            *[(" ", "0020"), ("\u00a0", "00A0"), ("\u2003", "2003")],
+            *[("\u3000", "3000"), ("\u200c", "200C"), ("\u200d", "200D")],
+        ]:
+            ends = [(inside, 1), (inside + "call", 1), ("call" + inside, 5)]
+            for label, place in ends:
+                with self.subTest(label=label):
+                    message = f"{rating}: character {place} of {len(label)}, U+{code}"
+                    message += f", {self.AT_AN_END}"
+                    self.assertEqual(fault_text(rating, label), message)
+                    with self.assertRaises(ValueError) as caught:
+                        run(self.NAME, labels={"x": good, "y": ["song", label]})
+                    self.assertEqual(str(caught.exception), message)
+            # Inside the word it makes a label that is written back as it
+            # is. A joiner makes a label with the look of `call`, so beside
+            # `call` the table is malformed; a space makes a label of two
+            # words, which is another label: one pair on clip 2, with `call`
+            # first, since the letter l is before every space but U+0020.
+            label = "ca" + inside + "ll"
+            with self.subTest(label=label):
+                if inside in "\u200c\u200d":
+                    message = f"label 'call' and 'ca\\u{code.lower()}ll' {self.ALIKE}"
+                    with self.assertRaises(ValueError) as caught:
+                        run(self.NAME, labels={"x": good, "y": ["song", label]})
+                    self.assertEqual(str(caught.exception), message)
+                    table = {"x": ["song", "x"], "y": ["x", label]}
+                    output = run(self.NAME, labels=table)
+                    self.assertEqual(
+                        output["disagreeing_pairs"],
+                        [[label, "x", 1], ["song", "x", 1]],
+                    )
+                    continue
+                output = run(self.NAME, labels={"x": good, "y": ["song", label]})
+                pair = ["ca ll", "call"] if inside == " " else ["call", label]
+                self.assertEqual(output["disagreeing_pairs"], [[*pair, 1]])
+
+    def test_names_as_they_are_really_written(self):
+        # The names of the review of phase 4, which the helper refused: a
+        # Persian word with U+200C, a path with it, a Sinhala name with
+        # U+200D, a Japanese file name with U+3000 and one with two spaces.
+        # By hand, for a label k beside the label zz: clips 1 and 3 have two
+        # ratings that match and clip 2 has two that differ, so the observed
+        # agreement is 2/3 and one pair differs once. Of the 6 ratings 3 are
+        # k and 3 are zz, so chance agreement is (3 * 2 + 3 * 2) / (6 * 5) =
+        # 2/5 and alpha is (2/3 - 2/5) / (3/5) = 4/9. For kappa the first
+        # rater gives k on 2 of 3 clips and the second on 1 of 3: chance
+        # agreement is 2/9 + 2/9 = 4/9 and kappa is (2/3 - 4/9) / (5/9) = 2/5.
+        analyze = module(self.NAME)["analyze"]
+
+        def table(k, first="x"):
+            return {"labels": {first: [k, k, "zz"], "y": [k, "zz", "zz"]}}
+
+        plain = analyze(table("plain"))
+        self.assert_outcome(plain, "undetermined")
+        self.assertEqual(plain["alpha"], float(Fraction(4, 9)))
+        self.assertEqual(plain["cohen_kappa"], float(Fraction(2, 5)))
+        self.assertEqual(plain["observed_agreement"], 2 / 3)
+        self.assertEqual(plain["disagreeing_pairs"], [["plain", "zz", 1]])
+        self.assertEqual((plain["items_used"], plain["items_dropped"]), (3, 0))
+        self.assertEqual(len(REAL_NAMES), 5)
+        for label, name in REAL_NAMES.items():
+            with self.subTest(name=label):
+                # As a label: the result of the plain label, with the name
+                # written back as it was given and the pair in the order of
+                # the code points.
+                want = dict(plain, disagreeing_pairs=[[*sorted([name, "zz"]), 1]])
+                self.assertEqual(analyze(table(name)), want)
+                # As the name of a rater, which the result does not hold.
+                self.assertEqual(analyze(table("plain", first=name)), plain)
+                # The command reads the name from a file and prints it.
+                with tempfile.TemporaryDirectory() as folder:
+                    file = Path(folder) / "input.json"
+                    text = json.dumps(table(name, first=name), ensure_ascii=False)
+                    self.assertIn(name, json.loads(text)["labels"])
+                    file.write_text(text, encoding="utf-8")
+                    result = command(self.NAME, str(file))
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(result.stdout), want)
+
+    def test_two_names_with_one_look_are_refused_together(self):
+        # SKILL.md: two raters, or two labels, that differ only in their
+        # joiners or in how many and which spaces stand at one place look the
+        # same, and a table that holds both is malformed. By hand, each pair
+        # in the order of its code points, as the error shows it: a space
+        # (U+0020) is before the digit 0, a letter before U+00A0, U+200C and
+        # U+3000, and the composed e with an accent (U+00E9) after the letter
+        # e. The escapes are those of Python: a joiner and a wide space are
+        # written by their code points.
+        analyze = module(self.NAME)["analyze"]
+        zwnj, zwj = "\u200c", "\u200d"
+        pairs = [
+            ("Ann", f"An{zwj}n", "'Ann' and 'An\\u200dn'"),
+            ("rec  01.wav", "rec 01.wav", "'rec  01.wav' and 'rec 01.wav'"),
+            (f"so{zwnj}ng", f"so{zwj}ng", "'so\\u200cng' and 'so\\u200dng'"),
+            ("a b", "a\u00a0b", "'a b' and 'a\\xa0b'"),
+            ("a b", "a\u3000b", "'a b' and 'a\\u3000b'"),
+            ("a b", f"a {zwj}b", "'a b' and 'a \\u200db'"),
+            (f"e{zwnj}\u0301b", "\u00e9b", "'e\\u200c\u0301b' and '\u00e9b'"),
+        ]
+        for name in REAL_NAMES.values():
+            other = name.replace(zwnj, "").replace(zwj, "")
+            other = other.replace("\u3000", " ").replace("  ", " ")
+            pairs.append((*sorted((name, other)), None))
+        self.assertEqual(len(pairs), 12)
+        for a, b, shown in pairs:
+            self.assertNotEqual(a, b)
+            self.assertEqual(look_of(a), look_of(b))
+            self.assertLess(a, b)
+            shown = shown or f"{a!r} and {b!r}"
+            with self.subTest(a=a, b=b):
+                # Each name alone is a rater and a label. By hand: two raters
+                # who agree on two clips with two labels: alpha is 1.
+                for name in (a, b):
+                    table = {name: [name, "zz"], "y": [name, "zz"]}
+                    output = analyze({"labels": table})
+                    self.assertEqual(output["alpha"], 1.0)
+                    self.assertEqual(output["disagreeing_pairs"], [])
+                for first, second in ((a, b), (b, a)):
+                    # Two raters, with the same ratings and with others. As
+                    # two raters with the same ratings they would agree with
+                    # an alpha of 1: one annotator compared with themselves.
+                    for ratings in (["x", "zz"], ["zz", "x"]):
+                        table = {first: ["x", "zz"], second: ratings}
+                        with self.assertRaises(ValueError) as caught:
+                            analyze({"labels": table, "minimum_alpha": 0.8})
+                        self.assertEqual(
+                            str(caught.exception), f"rater {shown} {self.ALIKE}"
+                        )
+                    # Two labels: from two raters on one clip, where they
+                    # would be a disagreement, from two raters on two clips,
+                    # and both from one rater.
+                    for table in (
+                        {"x": [first, "zz"], "y": [second, "zz"]},
+                        {"x": [first, "zz"], "y": ["zz", second]},
+                        {"x": [first, second], "y": ["zz", None]},
+                    ):
+                        with self.assertRaises(ValueError) as caught:
+                            analyze({"labels": table})
+                        self.assertEqual(
+                            str(caught.exception), f"label {shown} {self.ALIKE}"
+                        )
+        # The command says the same in one line.
+        table = {"Ann": ["a", "b"], f"An{zwj}n": ["a", "b"]}
+        self.assert_command_rejects(
+            {"labels": table, "minimum_alpha": 0.8},
+            f"Input error: rater 'Ann' and 'An\\u200dn' {self.ALIKE}\n",
+        )
+        # A rater and a label are two kinds of name: one may look like the
+        # other. By hand: two raters who agree on two clips, alpha 1.
+        table = {"a  b": ["a b", "zz"], "y": ["a b", "zz"]}
+        self.assertEqual(analyze({"labels": table})["alpha"], 1.0)
+        # Names that differ in what shows are told apart, as before: a
+        # space where the other has none, a capital. By hand: one clip, two
+        # ratings that differ, one pair.
+        for a, b in [("a b", "ab"), ("Ab", "ab")]:
+            self.assertNotEqual(look_of(a), look_of(b))
+            output = analyze({"labels": {"x": [a], "y": [b]}})
+            self.assertEqual(output["disagreeing_pairs"], [[a, b, 1]])
+
+    def test_reviewer_input_a_hidden_character_makes_no_second_annotator(self):
+        # The input of an earlier review: the rater `Ann` and the same name
+        # with the grapheme joiner U+034F, which prints nothing, with the
+        # same ratings. The helper took them for two raters who agree, with
+        # an alpha of 1. U+034F is no part of a name, in a rater or a label,
+        # and the error gives its place: character 3 of the 4.
+        hidden = "An\u034fn"
+        self.assertEqual(len(hidden), 4)
+        table = {"Ann": ["a", "b"], hidden: ["a", "b"]}
+        no_part = "character 3 of 4, U+034F, is no part of a name"
+        with self.assertRaises(ValueError) as caught:
+            run(self.NAME, labels=table, minimum_alpha=0.8)
+        self.assertEqual(str(caught.exception), f"the name of a rater: {no_part}")
+        self.assert_command_rejects(
+            {"labels": table, "minimum_alpha": 0.8},
+            f"Input error: the name of a rater: {no_part}\n",
+        )
+        with self.assertRaises(ValueError) as caught:
+            run(self.NAME, labels={"x": ["Ann"], "y": [hidden]})
+        message = f"labels of rater 2: a rating that is not null: {no_part}"
+        self.assertEqual(str(caught.exception), message)
+        # The same with a joiner, which is part of a name: the two names
+        # look the same, and the pair is refused. With either name alone
+        # beside another rater there are two raters. By hand: they agree on
+        # two clips with two labels, so alpha is 1 and meets 0.8.
+        joined = "An\u200dn"
+        table = {"Ann": ["a", "b"], joined: ["a", "b"]}
+        with self.assertRaises(ValueError) as caught:
+            run(self.NAME, labels=table, minimum_alpha=0.8)
+        self.assertEqual(
+            str(caught.exception), f"rater 'Ann' and 'An\\u200dn' {self.ALIKE}"
+        )
+        for name in ("Ann", joined):
+            pair = {name: ["a", "b"], "Zo\u00eb": ["a", "b"]}
+            output = run(self.NAME, labels=pair, minimum_alpha=0.8)
+            self.assert_outcome(output, "pass")
+            self.assertEqual(output["alpha"], 1.0)
 
     def test_reviewer_input_one_annotator_under_two_spellings(self):
         # The input of the fifth external review. Unicode defines the two

@@ -22,9 +22,11 @@ Supply three keys. Each is required and may not be `null`:
 - `table`: the whole content of the file as one string, with its header row,
   tabs and line ends as they are.
 - `source_files`: how many recordings the table covers, a whole number from 1
-  to 1e15. You declare it: a table need not name its files, and a recording
-  without an annotation is in no row. The helper compares it with the
-  recordings that the rows are of.
+  to 1e15. It may be written as a float, such as 1.0, which is how pandas
+  writes a column that holds a null: it is read as the whole number 1. A
+  number such as 1.5 is malformed. You declare it: a table need not name its
+  files, and a recording without an annotation is in no row. The helper
+  compares it with the recordings that the rows are of.
 
 Optionally supply:
 
@@ -87,7 +89,7 @@ names the line, the column and the range:
 | A frequency: `Low Freq (Hz)`, `High Freq (Hz)`, the two of a frequency line | 0, or from 1e-300 Hz to 1e9 Hz in size |
 | `Confidence` | 0, or from 1e-300 to 1e12 in size |
 | `Channel` | a whole number from 0 to 1e15, as it is written: 1.00000000000000001 is not one |
-| `source_files` | a whole number from 1 to 1e15 |
+| `source_files` | a whole number from 1 to 1e15, also written as a float such as 1.0 |
 | `recording.duration_s` | above 0 and at most 1e10 |
 | `recording.sample_rate_hz` | above 0 and at most 1e9 |
 
@@ -120,36 +122,65 @@ How text is read:
 
 - White space is what Unicode counts as such, the characters that
   `str.strip()` of Python removes: a space, a tab and a no-break space are
-  white space, and a zero-width space and a byte order mark are not. A text
-  is blank when it is empty or holds white space only. That holds for a
-  cell, a line, `table`, `label_column` and `recording.name`.
+  white space, and a zero-width space, a joiner and a byte order mark are
+  not. A text is blank when it is empty or holds white space only. That
+  holds for a cell, a line, `table`, `label_column` and `recording.name`.
 - A byte order mark at the start of `table` is dropped, in each format.
-  Anywhere else it is a character like any other, and one that does not
-  show.
-- A name is a text of 1 to 1000 characters that all show, with single spaces
-  between its words and none at its ends. These are names: a header cell, a
-  cell of `Begin File`, `Begin Path`, `File` or `Selection`, a label,
-  `label_column` and `recording.name`. A character shows when
-  `str.isprintable()` says so in the Python that runs the helper. A tab, a
-  line end, a no-break space, a zero-width space, a byte order mark and every
-  other control or format character do not show, and neither does a
-  character that Unicode added after that Python was made.
-  Neither do the characters that Unicode does not draw and that Python still
-  calls printable (the grapheme joiner U+034F, the variation selectors, the
-  Hangul fillers and the Khmer inherent vowels), nor the blank Braille pattern
-  U+2800.
+  Anywhere else it is a character like any other, and no part of a number
+  or of a name.
+- A name is a text of 1 to 1000 characters, each of one of three kinds: a
+  character that shows, a space, or a joiner. These are names: a header
+  cell, a cell of `Begin File`, `Begin Path`, `File` or `Selection`, a
+  label, `label_column` and `recording.name`. The path of a file is a name
+  like any other: it becomes the `recording` of events, and the helper that
+  reads them applies the same rule.
+- A character shows when `str.isprintable()` says so in the Python that
+  runs the helper, but for the characters that Unicode does not draw and
+  that Python still calls printable (the grapheme joiner U+034F, the
+  variation selectors, the Hangul fillers and the Khmer inherent vowels) and
+  the blank Braille pattern U+2800.
+- A space is one of the 17 space characters of Unicode: U+0020, the no-break
+  space U+00A0, U+1680, U+2000 to U+200A, U+202F, U+205F and the ideographic
+  space U+3000, which a Japanese keyboard types. Any number of them may
+  stand together: `rec  01.wav`, with two spaces, is a name.
+- A joiner is U+200C or U+200D. Persian, Sinhala and Malayalam words are
+  spelled with them.
+- A space or a joiner stands inside a name and not at either of its ends.
+  Nothing else is part of a name: a tab, a line end, a zero-width space, a
+  soft hyphen, a byte order mark, a mark of direction and every other
+  control or format character, a variation selector, a character for
+  private use, and a character that Unicode added after that Python was
+  made.
 - A text that is not blank and is no name, where a name is read, is
-  malformed input. The helper does not repair it: with a zero-width space
-  taken out of a file name in one table and left in by another program, one
-  recording would be two.
+  malformed input. The error names the first character that is no part of
+  the name, by its place and its code point: `row 2: File: character 7 of
+  14, U+00AD, is no part of a name`, and `... is no part of a name at an end
+  of it` for a joiner at an end. The place is counted from 1 in the name as
+  it is read: in NFC, and for a cell without the white space at its ends.
+  The helper does not repair the name: with a zero-width space taken out of
+  a file name in one table and left in by another program, one recording
+  would be two.
 - A name is read in the Unicode form NFC, and its 1000 characters are
   counted in that form. That form is what is compared, counted and written:
   `recording`, `label` and `columns_not_carried` hold it. Nothing else is
-  folded. Case counts: `begin time (s)` is not `Begin Time (s)`, and `A.wav`
-  is not `a.wav`.
+  folded, and no space or joiner is taken out. Case counts: `begin time (s)`
+  is not `Begin Time (s)`, and `A.wav` is not `a.wav`.
 - A cell becomes a name without the white space at its ends. `label_column`
   and `recording.name` are not cells: with white space at an end they are
   malformed.
+- Two names can differ and look the same: a joiner between two Latin
+  letters does not show, and two spaces, or two kinds of space, look like
+  one in a table. The look of a name is the name without its joiners and
+  with each run of spaces as one U+0020, in NFC. Two cells of one file
+  column (`Begin File`, `Begin Path`, `File`) that differ and have one look
+  are malformed input, and so are two labels and two `Selection` cells: the
+  helper neither counts them as two nor takes them for one. The error shows
+  both, the first by code points first: `Begin File 'rec  01.wav' and
+  'rec 01.wav' differ only in spaces or joiners`. Write the name one way in
+  the source table. The file cells are compared before the recordings are
+  counted, in every table whose header is in order. The labels and the
+  `Selection` cells are compared in a table that is converted. Names of two
+  kinds are not compared with each other, and neither are header cells.
 - A column that is not read, and whose name has the letters and digits of a
   column that is read, in another case, with other spaces or with other
   punctuation, is not left out in silence: the table is not converted, and
@@ -250,8 +281,10 @@ Every number of a cell is read as the decimal that it writes, with all of
 its digits. `duration_s` and `sample_rate_hz` are read as the decimals you
 wrote: the command refuses a number of the input that a float does not give
 back as it is written, and a file in which one object holds a key twice
-(docs/skill-contract.md, "Helper"). A number of at most 15 significant
-digits that is 1e-307 or more in size is never refused for that. Called from Python with a
+(docs/skill-contract.md, "Helper"). It reads a file that starts with a byte
+order mark, which programs on Windows write, as it reads one without. A
+number of at most 15 significant digits that is 1e-307 or more in size is
+never refused for that. Called from Python with a
 float, `analyze` reads the shortest decimal that gives that float. Every
 check below and every comparison of two rows is made on those decimals, so
 two cells that differ only in digits that a float does not hold are still
@@ -263,7 +296,9 @@ when its `start_s` is below its `end_s`.
 Raven rows that share `Selection`, `Channel` and the recording are one
 selection. `Selection` is compared as a name, so 1 and 1.0 are two
 selections there, and a row with a blank `Selection` is never taken for
-another view. The first row of a selection becomes the event. The others are
+another view. Two `Selection` cells that differ only in spaces or joiners
+are malformed input, wherever in the table they stand. The first row of a
+selection becomes the event. The others are
 compared with it in the two times, the file offset, the two frequencies and,
 when `label_column` is given, the label. Two cells that write one number,
 such as 1 and 1.0, agree, and so do two labels that are one name.
@@ -272,9 +307,11 @@ The three keys are `null` when the table could not be converted. Of such a
 table the helper reads the header, and the cells of the file columns where
 the header is in order, and nothing else, in whatever order its rows stand.
 A header cell or a file cell that is no name is malformed input there too.
-A cell that is not a number, a number outside its range, a label that is no
-name, a cell after the last column and every finding of a row show only when
-the table is converted again. The outcomes are:
+Two file cells of one column that look alike are malformed input there
+too. A cell that is not a number, a number outside its range, a label that
+is no name, two labels or two `Selection` cells that look alike, a cell
+after the last column and every finding of a row show only when the table
+is converted again. The outcomes are:
 
 - `finding`, with the events still returned, for one of these:
   - a row of a Raven table or of a csv result has a cell that is not blank
@@ -316,22 +353,40 @@ the table is converted again. The outcomes are:
 - `pass`: at least one event, and every check ran and found nothing. The
   frequency check counts only when an event has a frequency.
 
-`reasons` lists the first 20 findings of rows, which are all the findings
-above but the last one, and then one line that says how many more there are.
-The 20 are the first in this order: the rows with a cell after the last
+`reasons` lists the first 20 findings of each kind, and then one line for
+each kind that has more, which says how many: `5 more rows that end past
+the duration are not listed`. So 20 findings of one kind do not hide a
+finding of another. The findings of rows, which are all the findings above
+but the last one, are of eight kinds, named in those lines as:
+
+- `rows with a cell after the last column`;
+- `selections whose rows disagree`;
+- `rows that start before the recording`;
+- `rows whose start is not before the end`;
+- `rows that end past the duration`;
+- `rows with a frequency below zero`;
+- `rows with the low frequency above the high one`;
+- `rows with a frequency above half the sample rate`.
+
+The findings stand in this order: the rows with a cell after the last
 column, the selections that disagree, then the findings of each event in
-the order of the table. The columns that are named like one that is read
-are listed in the same way, 20 and then a count. The outcome and the events
-cover every row.
+the order of the table. The lines that count stand after them, in the
+order in which their kinds first stand among the findings, and the finding
+on `source_files` after those. The ninth kind is `columns named like one
+that is read`, in a table that is not converted: 20 of those columns are
+listed, and one line counts the rest. The outcome and the events cover
+every row.
 
 A reason gives seconds with nine decimals and hertz with six, so a time or
 a duration below half of 1e-9 s in size shows as 0.000000000 there, with
 its sign, and a frequency or a sample rate below half of 1e-6 Hz in size as
 0.000000. The event holds its float. An error for a number shows the cell without the white space at its
 ends, which has 1000 characters at most. An error for a text that is no
-name shows its first 40 characters. A character that does not show is
-written there as Python writes it, such as `\u200b`. An error for `format`
-does not show the value.
+name shows none of the text: it gives the place and the code point of one
+character, or says that the text has more than 1000 characters. An error
+for two names that look alike shows both, of 1000 characters each at most.
+A character that does not show is written in an error as Python writes it,
+such as `\u200b`. An error for `format` does not show the value.
 
 ## Interpretation and handoff
 
@@ -376,9 +431,10 @@ whole output. Say what `columns_not_carried` held if a later step needs it.
   another script or of more than 1000 characters, the reading of a header
   that ends in a separator, which lines count as blank, the range of each
   number, the rule for the recording of a row, which text is blank and what
-  white space is, what a name is and the form it is read in, the refusal of
-  a column that is named like one that is read, the 20 reasons of one kind
-  that are listed, and what the command refuses when it reads the file. The
+  white space is, what a name is, the form it is read in and the refusal of
+  two names that look alike, the refusal of a column that is named like one
+  that is read, the 20 reasons of one kind that are listed, and what the
+  command refuses when it reads the file. The
   Raven rows rest on the manual for version 1.4
   and on an undated article.
 - Time in a Raven table over several files counts from the start of the first
@@ -455,17 +511,27 @@ whole output. Say what `columns_not_carried` held if a later step needs it.
   it. A table from another program or a hand-made one may write
   `begin time (s)` or `Low Freq(Hz)`: the table is then not converted, and
   the reason names the column and the name that is read. Rename the column.
-- A character that does not show is no part of a name or of a number,
-  wherever it stands. A zero-width space in a file name, a no-break space
-  or two spaces in a row inside a label, and a byte order mark that is not
-  the first character of the table each make the input malformed, and the
-  error names the line and the column. Remove the character in the source
-  table. White space at the ends of a cell is not part of the cell.
+- A character that is no part of a name is no part of a number either,
+  wherever it stands. A zero-width space or a soft hyphen in a file name, a
+  variation selector after a sign in a label, and a byte order mark that is
+  not the first character of the table each make the input malformed. The
+  error names the line and the column, and for a name the place of the
+  character and its code point. Remove the character in the source table.
+  White space at the ends of a cell is not part of the cell.
+- A no-break space, an ideographic space, two spaces in a row and a joiner
+  inside a name are part of it, and the events hold them. A file name with
+  one space and the same name with two are then two names with one look,
+  and a table that holds both, as recordings or as labels, is malformed:
+  the error shows both. Decide which is meant and write it one way. The
+  helper looks for such a pair in each file column of a table whose header
+  is in order, and among the labels and the `Selection` cells of a table
+  that is converted.
 - A label or a file name of more than 1000 characters is malformed, and so
   is a header cell of that length.
 - Which characters show depends on the Python that runs the helper. A
   letter or a sign that Unicode added after that version of Python was made
-  does not show there, and a name that holds it is malformed.
+  does not show there, and a name that holds it is malformed. The spaces
+  and the joiners are fixed lists, the same in every Python.
 - Two file names that differ in case are two recordings, as on a file system
   that tells them apart.
 - An Audacity label file lists a position in `columns_not_carried` for every

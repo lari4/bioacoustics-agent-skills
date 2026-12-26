@@ -28,10 +28,10 @@ Supply two required keys. Neither may be `null`:
     most 1e9, which is 1000000000.
   - `window_s`: the length, in seconds, of one array handed to the model. A
     number above 0 and at most 1e10.
-  - `channels`: the number of channels of that array. An integer from 1 to
-    1e15.
+  - `channels`: the number of channels of that array. A whole number from 1
+    to 1e15.
   - `embedding_size`: the length of the embedding vector that the rest of the
-    pipeline expects. An integer from 1 to 1e15.
+    pipeline expects. A whole number from 1 to 1e15.
   - `label_scheme`: the name of the scheme that the pipeline takes the class
     labels to follow.
 
@@ -58,46 +58,65 @@ have a `note`. `source` and `checked` are names, and a `note` is text of any
 kind or `null`. The helper reads these four keys and no other key of a field.
 A contract value is a number or a name of the kind described above, in the
 same range, or `not stated`, or `variable` for a model that fixes no value.
-These two words are recognized without regard to the case of their letters,
-as names are matched (see Local check), and in no other spelling. The
-shipped registry uses `variable` only for the window of a model that takes
-input of any length. A licence value is any name.
+These two words are recognized as names are matched (see Local check), by
+their look and without regard to the case of their letters, and in no other
+spelling. The shipped registry uses `variable` only for the window of a
+model that takes input of any length. A licence value is any name.
 
 The ranges are far wider than any model has, and a number outside its range
 is malformed input. The helper only compares numbers, so no number is too
-small for it.
+small for it. A whole number, declared or in a registry, may be written as a
+float, such as `1.0` or `2e3`, as pandas writes a column that holds nulls.
+It is read as the whole number and written back as one, so a declared
+`256.0` is the `256` of an entry. `1.5` is no whole number.
 
-A name is 1 to 1000 characters that all show, with single spaces between
-the words and none at the ends. A tab, a line end, a no-break space, a
-zero-width space, a byte-order mark and every other control or format
-character do not show.
-Neither do the characters that Unicode does not draw and that Python still
-calls printable (the grapheme joiner U+034F, the variation selectors, the
-Hangul fillers and the Khmer inherent vowels), nor the blank Braille pattern
-U+2800.
-Any other name is malformed: the helper does not trim
-or repair one, so ` 2.4` with a space before it is not read as `2.4`. A name
-is read in the Unicode form NFC, in which the 1000 characters are counted,
-and the output carries it in that form: an accented letter written as one
-character and the same letter written with a combining mark are one name.
-Which characters show is what the Python that runs the helper knows, so a
-character newer than its Unicode tables does not show.
+A name is 1 to 1000 characters, each of one of three kinds:
+
+- A character that shows. It is part of a name at any place.
+- A space: the space U+0020 or one of the 16 other characters of the Unicode
+  category Zs, such as the no-break space U+00A0 and the ideographic space
+  U+3000 of a Japanese keyboard. Any number of them may stand together.
+- A joiner: U+200C or U+200D, which Persian and Sinhala words are spelled
+  with.
+
+A space or a joiner is part of a name between two other characters and not
+at either end of it. Everything else is no part of a name: a tab, a line
+end, a zero-width space, a soft hyphen, a byte-order mark and every other
+control or format character, and the characters that Unicode does not draw
+and that Python still calls printable. These are the grapheme joiner U+034F,
+the variation selectors (those of an emoji, of Mongolian and of a Han
+variant alike), the Hangul fillers and the Khmer inherent vowels, and with
+them the blank Braille pattern U+2800. A text with such a character is
+malformed, and the error names the first one by its place and its code
+point: `model.name: character 7 of 14, U+00AD, is no part of a name`, with
+`at an end of it` after these words for a space or a joiner at an end. The
+helper does not trim or repair a name, so ` 2.4` with a space before it is
+not read as `2.4`. A name is read in the Unicode form NFC, in which the 1000
+characters and the place in an error are counted, and the output carries it
+in that form, with its spaces and joiners as they were written: an accented
+letter written as one character and the same letter written with a
+combining mark are one name. Which characters show is what the Python that
+runs the helper knows, so a character newer than its Unicode tables does not
+show. The spaces and the joiners are fixed lists.
 
 The command reads the file more strictly than JSON asks. A key that one
 object holds twice is malformed, and so is a number with a decimal point or
 an exponent that a floating-point number does not hold, such as `1e-400`,
 `1e400` or `0.10000000000000001`. The rule is under "Helper" in
-`docs/skill-contract.md` of this repository. The shipped registry is read in
-the same way.
+`docs/skill-contract.md` of this repository. A file that starts with a byte
+order mark, as programs on Windows write one, is read as the file without
+it. The shipped registry is read by the same two rules, but a byte order
+mark at its start is malformed.
 
 These are malformed: a `model` or `declared` that is not an object; a `model`
 without `name`; a name, a version, a label scheme, a checkpoint version, a
 `source` or a `checked` that is no name, such as a blank one or one that is
 not text; a declared value of the wrong type, such as a sample rate given
-as text or as `true`, or `channels` given as `1.0`; a number that is 0,
+as text or as `true`, or `channels` given as `1.5`; a number that is 0,
 negative, not finite or above its range; a registry that is not an object or
 has no list `models`; an entry of it without `name` and `version`, or with
-the name and version of another entry, also in other capitals, or one that
+the name and version of another entry as names are matched, such as in
+other capitals or with two spaces for one, or one that
 lacks `contract`, `licenses`, one of the eight fields or one of their three
 keys, or holds a value of the wrong type or outside its range, or a `note`
 that is not text. Every entry is checked, whichever model is looked up: a
@@ -149,16 +168,23 @@ The helper finds the entry whose name and version equal those of `model`. It
 compares each declared contract field with the value of the entry. Numbers
 must be equal, with no tolerance: 3 equals 3.0, and 2.9999999 does not.
 
-Names are matched without regard to the case of their letters, and in no
-other way. This holds for model names, versions, label schemes, checkpoint
-versions and the words `not stated` and `variable`. Two names are the same
-when their second forms are equal. The second form is for matching only and
-is made from the name as it was read, in NFC: the name is decomposed
-(Unicode form NFD), its case is folded, so capitals and small letters are
-the same, and the result is decomposed again. The second form of a second
-form is itself. Nothing else is ignored: `v2.4` is not `2.4`, and
-`BirdNET-Analyzer` is not `BirdNET Analyzer`. How the case of a letter folds
-comes from the Unicode data of the Python that runs the helper.
+Names are matched by their look and without regard to the case of their
+letters, and in no other way. This holds for model names, versions, label
+schemes, checkpoint versions and the words `not stated` and `variable`. Two
+names that a reader could not tell apart are one name. The look of a name
+is the name without its joiners and with each run of spaces as one space
+U+0020: `BirdNET  Analyzer` with two spaces, or with a no-break space, is
+`BirdNET Analyzer`, and a version with a joiner in it is the version
+without it. Two names are the same when their second forms are equal. The
+second form is for matching only and is made from the look of the name as
+it was read, in NFC: the look is decomposed (Unicode form NFD), its case is
+folded, so capitals and small letters are the same, and the result is
+decomposed again. The second form of a second form is itself. Nothing else
+is ignored: `v2.4` is not `2.4`, `BirdNET-Analyzer` is not
+`BirdNET Analyzer`, and `BirdNETAnalyzer`, without the space, is neither.
+The output carries each name as it was written, not its look. How the case
+of a letter folds comes from the Unicode data of the Python that runs the
+helper.
 
 The order of the entries in a registry, of the keys in an object and of the
 versions in `checkpoint_versions` changes nothing in the output but the
@@ -174,7 +200,8 @@ The output holds:
 - `mismatches`: one object for each contract field that differs, with
   `field`, the `declared` value, the `registry` value and the `source` of the
   registry value. The values keep the units of their fields, hertz and
-  seconds, and a name is in NFC.
+  seconds, a name is in NFC, and the number of channels and the embedding
+  size are whole numbers, also when they were written as floats.
 - `skipped`: the contract fields that were not compared, in the order above.
 - `licenses`: the `code`, `weights` and `training_data` fields of the entry,
   each with its `value`, `source` and `checked` in NFC, and its `note` as it
@@ -184,7 +211,7 @@ The output holds:
   No licence value changes the outcome.
 - `mixed_checkpoints`: `true` when `checkpoint_versions` lists more than one
   version, `false` when it lists one, also several times or in spellings
-  that differ in case only, and `null` when the list was not given. The
+  that are matched as one name, and `null` when the list was not given. The
   list is not compared with `model.version`.
 - `resampling_note`: text when `recording_sample_rate_hz` differs from the
   model input rate, otherwise `null`. The model input rate is the one the
@@ -249,15 +276,15 @@ that states it.
 ## Gotchas
 
 - Ten rows of `references/sources.md` are marked `no`. The rules of the
-  comparison are the helper's own: no tolerance for numbers, and names
-  without regard to case. So are the rule that a field the registry does not
-  state, or states as `variable`, makes the outcome `undetermined`, the note
-  on resampling, the range of each number, the form of a name, what the
-  command refuses when it reads the file, the four keys of a registry field
-  that are read, the check of every entry of a registry, and the spelling
-  and the order in which checkpoint versions are named. The source read says
-  for BirdNET 2.4 and BirdNET 3.0 that results of two versions must not be
-  mixed; the helper applies this to every model.
+  comparison are the helper's own: no tolerance for numbers, and names by
+  their look and without regard to case. So are the rule that a field the
+  registry does not state, or states as `variable`, makes the outcome
+  `undetermined`, the note on resampling, the range of each number, the form
+  of a name, what the command refuses when it reads the file, the four keys
+  of a registry field that are read, the check of every entry of a registry,
+  and the spelling and the order in which checkpoint versions are named. The
+  source read says for BirdNET 2.4 and BirdNET 3.0 that results of two
+  versions must not be mixed; the helper applies this to every model.
 - A registry of your own is checked whole. One entry with a missing field or
   a sample rate written as text makes every lookup fail with an input error
   that names the entry by its place in the list, also a lookup of another

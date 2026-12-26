@@ -41,7 +41,9 @@ Supply what you know of the rest. Each key is optional.
 - `band_hz`: `[low_hz, high_hz]`, the band the samples were limited to. Each
   frequency is from 0 to 1e9 hertz, and the low one is below the high one.
 - `clipped_samples`: how many samples of the window you counted at full scale,
-  a whole number from 0 to 1e15.
+  a whole number from 0 to 1e15. It may be written `3.0`, as pandas writes a
+  column that also holds nulls: the helper reads the whole number 3. `1.5`,
+  `true` and `"1"` are malformed.
 - `uncertainties_db`: a list of the component uncertainties in decibels, each a
   standard uncertainty from 0 to 1000: one for the sensitivity, one for the
   gain and so on. An empty list is malformed. Give `null` if you have none.
@@ -67,11 +69,12 @@ logarithm of every level finite. An uncertainty has no smallest size above 0:
 the helper reads 1e-300 as it is written. A number given as -0.0 is 0 and is
 written as 0.0.
 
-The command reads the file more strictly than JSON asks. A key that one
-object holds twice is malformed, and so is a number with a decimal point or
-an exponent that a floating-point number does not hold, such as `1e-400`,
-`1e400` or `0.10000000000000001`. The rule is under "Helper" in
-`docs/skill-contract.md` of this repository.
+The command reads the file as UTF-8. A byte order mark at its start, which
+programs on Windows write, is no part of the text. The rest it reads more
+strictly than JSON asks. A key that one object holds twice is malformed, and
+so is a number with a decimal point or an exponent that a floating-point
+number does not hold, such as `1e-400`, `1e400` or `0.10000000000000001`. The
+rules are under "Helper" in `docs/skill-contract.md` of this repository.
 
 Follow `examples/input.json`.
 

@@ -21,7 +21,23 @@ LONGEST = 1000  # The characters of a number, a name, a label or a header cell.
 # What str.isprintable() lets by and Unicode does not draw, and the blank U+2800.
 UNSEEN = {*"\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180f\u2800\u3164\uffa0"}
 UNSEEN |= {*map(chr, range(0xFE00, 0xFE10)), *map(chr, range(0xE0100, 0xE01F0))}
+# Inside a name and not at an end: a space (category Zs) and the two joiners.
+SPACES = {0x20, 0xA0, 0x1680, *range(0x2000, 0x200B), 0x202F, 0x205F, 0x3000}
+JOINERS = {0x200C: None, 0x200D: None}
 LISTED = 20  # The reasons of one kind that are listed. The rest are counted.
+# The kinds of reasons that can outgrow the table, as the count of the rest names
+# them: three of a table, then those of a row in the order row_findings finds them.
+ALIKE, LONG, DISAGREE, *OF_ROW = (
+    "columns named like one that is read",
+    "rows with a cell after the last column",
+    "selections whose rows disagree",
+    "rows that start before the recording",
+    "rows whose start is not before the end",
+    "rows that end past the duration",
+    "rows with a frequency below zero",
+    "rows with the low frequency above the high one",
+    "rows with a frequency above half the sample rate",
+)
 # The largest size of a time in seconds, a frequency in hertz, a score and a
 # whole number, each as a power of ten, and the smallest size of a number
 # that is not zero, 1e-300: the float of an event is then never 0 for it.
@@ -46,24 +62,46 @@ def check(ok, message):
         raise ValueError(message)
 
 
-def form(cell, where):
+def form(cell, what):
     """Return a name or a label in its one form, or None for a blank one.
 
     The form is compared, counted and written to the events: the text without
-    the white space at its ends, in NFC. Every character of it shows and its
-    words have single spaces between them: nothing else is a name.
+    the white space at its ends, in NFC. Every character of it shows, or is a
+    space or a joiner inside it: nothing else is a name.
     """
     text = unicodedata.normalize("NFC", cell.strip())
-    ok = text.isprintable() and "  " not in text and UNSEEN.isdisjoint(text)
-    limits = f"at most {LONGEST} characters that all show, with single spaces"
-    check(ok and len(text) <= LONGEST, f"{where} must be {limits}: {text[:40]!r}")
+    check(len(text) <= LONGEST, f"{what} must be at most {LONGEST} characters")
+    plain = text.isprintable() and text == text.strip() and UNSEEN.isdisjoint(text)
+    for at, c in enumerate("" if plain else text, 1):
+        inside = ord(c) in SPACES or ord(c) in JOINERS
+        ok = 1 < at < len(text) if inside else c.isprintable() and c not in UNSEEN
+        where = f"{what}: character {at} of {len(text)}, U+{ord(c):04X},"
+        check(ok, f"{where} is no part of a name" + " at an end of it" * inside)
     return text or None
 
 
-def few(reasons, what):
-    """Return the first LISTED of the reasons, and one more that counts the rest."""
-    rest = len(reasons) - LISTED
-    return reasons[:LISTED] + [f"{rest} more {what} are not listed"] * (rest > 0)
+def apart(names, what):
+    """Refuse two names of one kind that differ only in joiners or in spaces."""
+    looks = {}
+    for b in sorted(names):
+        look = " ".join(b.translate(JOINERS).split())
+        a = looks.setdefault(unicodedata.normalize("NFC", look), b)
+        if a != b:
+            raise ValueError(f"{what} {a!r} and {b!r} differ only in spaces or joiners")
+
+
+def few(reasons):
+    """Return the first LISTED reasons of each kind, then a count of the rest of each.
+
+    A reason is its kind, as the count names it, and its text.
+    """
+    seen, listed = {}, []
+    for kind, text in reasons:
+        seen[kind] = seen.get(kind, 0) + 1
+        if seen[kind] <= LISTED:
+            listed.append(text)
+    rest = ((n - LISTED, kind) for kind, n in seen.items() if n > LISTED)
+    return listed + [f"{n} more {kind} are not listed" for n, kind in rest]
 
 
 def loose(name):
@@ -145,7 +183,8 @@ def table_rows(records, needed, optional=()):
     rows = [(n, defaultdict(str, zip(header, row))) for n, row in cells]
     # A separator inside a cell moves every cell after it one column on.
     long = [n for n, row in cells if any(c.strip() for c in row[len(header) :])]
-    long = [f"row {n}: a cell stands after the last column of the header" for n in long]
+    after = "a cell stands after the last column of the header"
+    long = [(LONG, f"row {n}: {after}") for n in long]
     # label_column may name a column that is read anyway: each name once.
     read = dict.fromkeys((*needed, *optional))
     wrong = [f"missing column {c!r}" for c in dict.fromkeys(needed) if c not in header]
@@ -157,7 +196,7 @@ def table_rows(records, needed, optional=()):
     near = {loose(c): c for c in read if loose(c)}
     alike = [c for c in header if c not in read and loose(c) in near]
     alike = [f"column {c!r} is not read: it is not {near[loose(c)]!r}" for c in alike]
-    return header, rows, wrong + few(alike, "columns named like one that is read"), long
+    return header, rows, wrong + few([(ALIKE, text) for text in alike]), long
 
 
 def recordings(rows, columns, given):
@@ -171,6 +210,8 @@ def recordings(rows, columns, given):
     if not columns:
         return [given] * len(rows), []
     cells = [[form(row[c], f"row {n}: {c}") for c in columns] for n, row in rows]
+    for a, c in enumerate(columns):  # Before the names of a column are counted.
+        apart({found[a] for found in cells} - {None}, c)
     wrong = []
     for a, c in enumerate(columns):
         blank = [n for (n, _), found in zip(rows, cells) if found[a] is None]
@@ -222,7 +263,8 @@ def read_raven(lines, files, label, given):
         if key[0] and key in seen:
             collapsed += 1
             if seen[key][1] != values:
-                found.append(f"rows {seen[key][0]} and {n} of one selection disagree")
+                both = f"rows {seen[key][0]} and {n} of one selection disagree"
+                found.append((DISAGREE, both))
             continue
         seen[key] = (n, values)
         start, stop = begin, end
@@ -233,6 +275,7 @@ def read_raven(lines, files, label, given):
             start, stop = offset, offset + end - begin
         more = {"low_hz": low, "high_hz": high, "label": text, "channel": channel}
         events.append(event(n, recording, start, stop, **more))
+    apart({key[0] for key in seen} - {None}, SELECTION)
     not_carried = [c for c in header if c not in used]
     return Table([], events, not_carried, collapsed, found)
 
@@ -287,25 +330,25 @@ def row_findings(e, duration, rate):
     """
     start, end, low, high = (e[k] for k in ("start_s", "end_s", "low_hz", "high_hz"))
     bounds = [f for f in (low, high) if f is not None]
-    found = []
+    found = {}  # By the place of its kind in OF_ROW.
     if start < 0:
-        found.append(f"start {float(start):.9f} s is before the start of the recording")
+        found[0] = f"start {float(start):.9f} s is before the start of the recording"
     # On the floats of the output: two times that share a float leave an
     # event without extent, and a start after the end never has the lower one.
     if float(start) >= float(end):
-        found.append(f"start {float(start):.9f} s is not before end {float(end):.9f} s")
+        found[1] = f"start {float(start):.9f} s is not before end {float(end):.9f} s"
     if duration is not None and end > duration:
         past = f"end {float(end):.9f} s is past the duration"
-        found.append(f"{past} {float(duration):.9f} s")
+        found[2] = f"{past} {float(duration):.9f} s"
     if bounds and min(bounds) < 0:
-        found.append(f"frequency {float(min(bounds)):.6f} Hz is below zero")
+        found[3] = f"frequency {float(min(bounds)):.6f} Hz is below zero"
     if len(bounds) == 2 and low > high:
         above = f"low frequency {float(low):.6f} Hz is above the high one"
-        found.append(f"{above}, {float(high):.6f} Hz")
+        found[4] = f"{above}, {float(high):.6f} Hz"
     if rate is not None and bounds and 2 * max(bounds) > rate:
         top = f"{float(max(bounds)):.6f} Hz is above half the sample rate"
-        found.append(f"{top} {float(rate):.6f} Hz")
-    return [f"row {e['source_row']}: {text}" for text in found]
+        found[5] = f"{top} {float(rate):.6f} Hz"
+    return [(OF_ROW[k], f"row {e['source_row']}: {text}") for k, text in found.items()]
 
 
 def analyze(d):
@@ -316,8 +359,9 @@ def analyze(d):
     check(isinstance(table, str), "table must be a string, not blank")
     table = table.removeprefix("\ufeff")  # A byte order mark is no part of the text.
     check(table.strip(), "table must be a string, not blank")
-    ok = type(files) is int and 0 < files <= 10**COUNT
+    ok = type(files) in (float, int) and files % 1 == 0 < files <= 10**COUNT
     check(ok, f"source_files must be a whole number from 1 to 1e{COUNT}")
+    files = int(files)  # 2.0 is the whole number 2.
     about = {} if d.get("recording") is None else d["recording"]
     check(isinstance(about, dict), "recording must be an object")
     given, duration, rate = map(about.get, ("name", "duration_s", "sample_rate_hz"))
@@ -348,7 +392,8 @@ def analyze(d):
     for e in events or []:
         findings += row_findings(e, duration, rate)
         e.update((k, float(e[k])) for k in NUMBERS if e[k] is not None)
-    findings = few(findings, "findings of rows")
+    findings = few(findings)
+    apart({e["label"] for e in events or []} - {None}, "label")
     # The rows that name no file are of one recording, with a name or without.
     count = len({e["recording"] for e in events or []})
     if count > files:
@@ -395,7 +440,7 @@ if __name__ == "__main__":
     if len(sys.argv) != 2:
         sys.exit("Usage: python3 analyze.py INPUT.json")
     try:
-        result = analyze(load(Path(sys.argv[1]).read_text(encoding="utf-8")))
+        result = analyze(load(Path(sys.argv[1]).read_text(encoding="utf-8-sig")))
         print(json.dumps(result, indent=2, allow_nan=False))
     except (*ERRORS, RecursionError) as error:  # JSON nested deeper than Python reads.
         sys.exit(f"Input error: {error}")

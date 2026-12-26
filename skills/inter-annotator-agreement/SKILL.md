@@ -22,24 +22,46 @@ item is whatever was labelled, such as one call, one clip or one segment, and it
 was fixed before the raters saw it.
 
 A rating is the label, or `null` where that rater gave the item no label. A
-label and the name of a rater are names: 1 to 1000 characters that all show,
-with single spaces between the words and none at the ends. A tab, a line end,
-a no-break space, a zero-width space, a byte-order mark and every other
-control or format character do not show.
-Neither do the characters that Unicode does not draw and that Python still
-calls printable (the grapheme joiner U+034F, the variation selectors, the
-Hangul fillers and the Khmer inherent vowels), nor the blank Braille pattern
-U+2800.
-Any other name is malformed: the
-helper does not trim or repair one.
+label and the name of a rater are names. A name is 1 to 1000 characters, and
+each of them is of one of three kinds. The first is a character that shows:
+a letter, a mark, a number, a punctuation mark or a symbol. The second is a
+space: one of the 17 space characters of Unicode (General Category Zs), such
+as U+0020, the no-break space U+00A0 and the ideographic space U+3000, and
+any number of them may stand together. The third is a joiner, U+200C or
+U+200D, which the spelling of Persian and Sinhala words needs. A space or a
+joiner stands inside a name and at neither of its ends. Nothing else is part
+of a name: a tab, a line end, a zero-width space, a soft hyphen, a byte-order
+mark and every other control or format character, a character that Unicode
+does not draw and that Python still calls printable (the grapheme joiner
+U+034F, a variation selector such as the U+FE0F of an emoji, a Hangul filler,
+a Khmer inherent vowel), and the blank Braille pattern U+2800. A text with
+one of these is malformed, and so is an empty one. The error names the first
+such character by its place and its code point: `the name of a rater:
+character 3 of 4, U+034F, is no part of a name`, and `... is no part of a
+name at an end of it` for a space or a joiner at an end. The helper does not
+trim or repair a name. Which characters show is what the Python that runs the
+helper knows; the spaces and the joiners are fixed lists.
 
-A name is read in the Unicode form NFC, in which the 1000 characters are
-counted: an accented letter written as one character and the same letter
-written with a combining mark are one label, and the output gives every label
-in NFC. Two raters whose names are one name in NFC are malformed: they would
-be one annotator compared with their own ratings. Nothing else is brought
-into line, so `song` and `Song` are two labels, and a letter of full width is
-another label than the plain letter. Bring the spelling into line first.
+A name is read in the Unicode form NFC, in which the 1000 characters and the
+place in an error are counted: an accented letter written as one character
+and the same letter written with a combining mark are one label, and the
+output gives every label in NFC. Two raters whose names are one name in NFC
+are malformed: they would be one annotator compared with their own ratings.
+Nothing else is brought into line, so `song` and `Song` are two labels, and a
+letter of full width is another label than the plain letter. Bring the
+spelling into line first.
+
+Two names can differ and look the same: `Ann` and `Ann` with a joiner between
+two of its letters, or `barn owl` with one space, with two, or with another
+kind of space. Each of them alone is a name, and the output carries a label
+with its joiners and its spaces. Two raters, or two labels, that differ only
+in their joiners, or in how many or which spaces stand at one place, are
+malformed together, whichever raters gave the two labels: `label 'barn  owl'
+and 'barn owl' differ only in spaces or joiners`, with what does not show
+written as an escape. The helper never counts the two as two raters, who
+could be one annotator compared with their own ratings, or as two labels,
+which would be a disagreement that no reader of the table can see, and never
+takes them for one. Write the name one way.
 
 One item carries at most 50 different labels. `disagreeing_pairs` has a row
 for each two labels that meet on an item, so one item adds at most 1225 rows,
@@ -51,17 +73,19 @@ most 1. Leave it out or give `null` if you have not chosen one. The outcome is
 then `undetermined`. The helper has no limit of its own.
 
 `labels` is required and may not be `null`. These are malformed: fewer than two
-raters; two raters with one name; lists of unequal length; lists with no item;
-a rating that is neither a name nor `null`; an item with more than 50
+raters; two raters with one name; two raters or two labels that differ only
+in joiners or spaces; lists of unequal length; lists with no item; a rating
+that is neither a name nor `null`; an item with more than 50
 different labels; a `minimum_alpha` that is not a number, is 0 or less, or is
 above 1. Alpha cannot exceed 1, so a higher limit could never be met. Chance
 gives 0, so a limit of 0 or less would ask for nothing.
 
-The command reads the file more strictly than JSON asks. A key that one
-object holds twice is malformed, and so is a number with a decimal point or
-an exponent that a floating-point number does not hold, such as `1e-400`,
-`1e400` or `0.10000000000000001`. The rule is under "Helper" in
-`docs/skill-contract.md` of this repository.
+The command reads the file as UTF-8. A byte order mark at its start, which
+programs on Windows write, is no part of the text. The rest it reads more
+strictly than JSON asks. A key that one object holds twice is malformed, and
+so is a number with a decimal point or an exponent that a floating-point
+number does not hold, such as `1e-400`, `1e400` or `0.10000000000000001`. The
+rules are under "Helper" in `docs/skill-contract.md` of this repository.
 
 A rater with no rating at all is well formed, and so is an item that nobody
 rated.
@@ -173,13 +197,15 @@ cannot show that the raters tell the labels apart.
   source. The plain count in `disagreeing_pairs` is this helper's own, and so
   are the rule that alpha is compared with its minimum as the number in the
   result, what a name is and that it is read in NFC and brought into line in
-  nothing else, the rule that two raters with one name are malformed, the
-  limit of 50 different labels on one item, and what the command refuses when
-  it reads the file.
+  nothing else, that two names which differ only in joiners or spaces are
+  malformed together, the rule that two raters with one name are malformed,
+  the limit of 50 different labels on one item, and what the command refuses
+  when it reads the file.
 - Two names that look the same can still be two names. A Latin `a` and a
   Cyrillic `а` are two letters, and a character that a font draws as a
-  blank is a character. The helper refuses what Unicode says is not drawn;
-  it does not judge what a name looks like.
+  blank is a character. The helper refuses what Unicode says is not drawn,
+  and two names that differ only in joiners or spaces. Beyond that it does
+  not judge what a name looks like.
 - Kappa and alpha can be low while the raters agree on nearly every item. This
   happens when one label dominates: chance alone then makes them agree on most
   items, and what is left measures agreement on the rare label. Two raters who

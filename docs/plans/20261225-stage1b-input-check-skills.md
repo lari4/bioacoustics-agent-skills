@@ -273,6 +273,11 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   span; `max_residual_s` not declared. An empty list is malformed.
 - `pass`: three or more pairs, a positive span, a drift above -1000000 ppm
   and the worst residual within `max_residual_s`.
+- Changed after the code review of phase 4, the last of this run. The command
+  reads a file that starts with a byte order mark, which Windows tools write,
+  as the file without it (RFC 8259, section 8.1, lets a reader do so). Before,
+  such a file was `Input error`. `analyze` is unchanged, and no saved output
+  changed.
 
 **`tdoa-localization`**
 - Input: `sensors` (name to coordinates in metres, all 2-D or all 3-D),
@@ -399,6 +404,26 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   name in another form were answered and are malformed; 497 malformed
   inputs have another message, and 3 more, with a key that is not text,
   raised `TypeError` in process before.
+- Changed after the code review of phase 4, the last of this run. (1) A name.
+  The one form of the fifth external review refused names that are correctly
+  written and that programs write: a Persian name with U+200C, a Sinhala name
+  with U+200D, a Japanese file name with U+3000 and a path with two spaces. A
+  name is now 1 to 1000 characters in NFC, each of them a character that
+  shows, a space (one of the 17 characters of General Category Zs, in any
+  number) or a joiner (U+200C or U+200D), with no space and no joiner at
+  either end. Any other text is malformed input, as before: one with a tab, a
+  line end, a zero-width space, a soft hyphen, a variation selector or a
+  character that is not drawn. The error names the first such character by its
+  place and its code point. A name is written back as it was given, in NFC.
+  (2) Two sensors whose names differ only in joiners or in spaces (`h 1`
+  with one space and with two) are malformed input together, and the error
+  shows both. A reader cannot tell them apart, so the helper neither counts
+  them as two sensors nor takes them for one. (3) The command reads a file that starts with a byte
+  order mark, which Windows tools write, as the file without it (RFC 8259,
+  section 8.1, lets a reader do so). Before, such a file was `Input error`.
+  (4) `references/sources.md` has a row marked `yes` for what was read in the
+  Unicode Standard and its annexes and one for RFC 8259; the rule of the
+  helper stays a row marked `no`.
 
 **`acoustic-units-and-calibration`**
 - Required keys: `medium` (`air` or `water`),
@@ -467,6 +492,13 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   number that a float does not hold, are malformed input. Before, a limit
   written as -1e-400 dB was read as 0 dB and printed as -0.000000. A number
   given as -0.0 is now written as 0.0, in the band and in a reason.
+- Changed after the code review of phase 4, the last of this run. (1)
+  `clipped_samples` is a whole number that may be written with a decimal
+  point: 3.0 is read as 3, as pandas writes a column that holds nulls, and
+  1.5, `true` and `"3"` stay malformed. The reason prints the whole number.
+  (2) The command reads a file that starts with a byte order mark, which
+  Windows tools write, as the file without it (RFC 8259, section 8.1, lets a
+  reader do so). Before, such a file was `Input error`.
 
 **`annotation-format-conversion`**
 - Input: `format` (`raven`, `audacity` or `birdnet`), `table` (the file content
@@ -739,6 +771,40 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   column therefore makes the table `undetermined`, for its blank file
   cell, where it was malformed for its blank time, and a finding of a row
   shows only when the table is converted again.
+- Changed after the code review of phase 4, the last of this run. (1) A name.
+  The one form of the fifth external review refused names that are correctly
+  written and that programs write: a Persian name with U+200C, a Sinhala name
+  with U+200D, a Japanese file name with U+3000 and a path with two spaces. A
+  name is now 1 to 1000 characters in NFC, each of them a character that
+  shows, a space (one of the 17 characters of General Category Zs, in any
+  number) or a joiner (U+200C or U+200D), with no space and no joiner at
+  either end. Any other text is malformed input, as before: one with a tab, a
+  line end, a zero-width space, a soft hyphen, a variation selector or a
+  character that is not drawn. The error names the first such character by its
+  place and its code point. A name is written back as it was given, in NFC. A
+  file path (`Begin Path`, BirdNET `File`) is a name like any other, because
+  it becomes the recording of the events. The error no longer shows the first
+  40 characters of the cell. (2) Two cells of one file column, two labels or
+  two `Selection` cells that differ only in joiners or in spaces are malformed
+  input together, and the error shows both. A reader cannot tell them apart,
+  so the helper neither counts them as two nor takes them for one. The file
+  cells are compared before the recordings are counted, in every table whose
+  header is in order, so that no reason counts two such names as two
+  recordings; the labels and the `Selection` cells are compared in a table
+  that is converted, as every cell that is not a file cell is read only there.
+  (3) `source_files` is a whole number that may be written 2.0, and is read
+  and printed as 2. (4) The 20 reasons that are listed are 20 of each kind, as
+  the "Cost" rule of the contract words it, where 20 were shared by all kinds,
+  so that 20 rows with a start equal to the end hid a row that ends past the
+  duration. The kinds are nine: columns named like one that is read, rows with
+  a cell after the last column, selections whose rows disagree, and the six
+  findings of a row. Each kind with more than 20 has its own line that counts
+  the rest. The outcome was right before and is unchanged. (5) The command
+  reads a file that starts with a byte order mark, which Windows tools write,
+  as the file without it (RFC 8259, section 8.1, lets a reader do so). Before,
+  such a file was `Input error`. (6) `references/sources.md` has a row marked
+  `yes` for what was read in the Unicode Standard and its annexes and one for
+  RFC 8259; the rule of the helper stays a row marked `no`.
 
 **`inter-annotator-agreement`**
 - Input: `labels` as a map of rater to a list aligned by item, `null` for a
@@ -783,6 +849,27 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   remains or only one label value is observed (chance-corrected agreement is
   undefined); `minimum_alpha` not declared.
 - `pass`: alpha at or above `minimum_alpha`.
+- Changed after the code review of phase 4, the last of this run. (1) A name.
+  The one form of the fifth external review refused names that are correctly
+  written and that programs write: a Persian name with U+200C, a Sinhala name
+  with U+200D, a Japanese file name with U+3000 and a path with two spaces. A
+  name is now 1 to 1000 characters in NFC, each of them a character that
+  shows, a space (one of the 17 characters of General Category Zs, in any
+  number) or a joiner (U+200C or U+200D), with no space and no joiner at
+  either end. Any other text is malformed input, as before: one with a tab, a
+  line end, a zero-width space, a soft hyphen, a variation selector or a
+  character that is not drawn. The error names the first such character by its
+  place and its code point. A name is written back as it was given, in NFC.
+  (2) Two raters, or two labels, whose names differ only in joiners or in
+  spaces are malformed input together, and the error shows both. Counted as
+  two, a rater written `Ann` and `An` + U+200D + `n` would be a second
+  annotator who agrees with the first; taken for one, two labels that a script
+  does tell apart would agree. The helper does neither. (3) The command reads
+  a file that starts with a byte order mark, which Windows tools write, as the
+  file without it (RFC 8259, section 8.1, lets a reader do so). Before, such a
+  file was `Input error`. (4) `references/sources.md` has a row marked `yes`
+  for what was read in the Unicode Standard and its annexes and one for RFC
+  8259; the rule of the helper stays a row marked `no`.
 
 **`detector-performance-evaluation`**
 - Input: `reference` and `detections` in the shared event format (`score` is
@@ -881,6 +968,29 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   evaluate. Either list alone may be empty.
 - `pass`: both minimums declared, at least one label, and precision and recall
   defined and at or above the minimums for every label.
+- Changed after the code review of phase 4, the last of this run. (1) A name.
+  The one form of the fifth external review refused names that are correctly
+  written and that programs write: a Persian name with U+200C, a Sinhala name
+  with U+200D, a Japanese file name with U+3000 and a path with two spaces. A
+  name is now 1 to 1000 characters in NFC, each of them a character that
+  shows, a space (one of the 17 characters of General Category Zs, in any
+  number) or a joiner (U+200C or U+200D), with no space and no joiner at
+  either end. Any other text is malformed input, as before: one with a tab, a
+  line end, a zero-width space, a soft hyphen, a variation selector or a
+  character that is not drawn. The error names the first such character by its
+  place and its code point. A name is written back as it was given, in NFC.
+  (2) Two recordings, or two labels, of the events of both lists that differ
+  only in joiners or in spaces are malformed input together, and the error
+  shows both: counted as two, a detection in `a b.wav` misses the reference
+  event in `a b.wav`, and taken for one, events of two files would match. The
+  helper does neither. (3) `channel` and `source_row` are whole numbers that
+  may be written with a decimal point (1.0, as pandas writes a column that
+  holds nulls); 1.5, `true` and `"1"` stay malformed. (4) The command reads a
+  file that starts with a byte order mark, which Windows tools write, as the
+  file without it (RFC 8259, section 8.1, lets a reader do so). Before, such a
+  file was `Input error`. (5) `references/sources.md` has a row marked `yes`
+  for what was read in the Unicode Standard and its annexes and one for RFC
+  8259; the rule of the helper stays a row marked `no`.
 
 **`score-threshold-calibration`**
 - Input: `model` (`name`, `version`, `settings`), `species`, `validated` as a
@@ -1082,6 +1192,26 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
     published back-transform does not carry over to current releases; the skill
     records the model version and settings the calibration belongs to and
     leaves conversion between scales to the user.
+- Changed after the code review of phase 4, the last of this run. (1) A name.
+  The one form of the fifth external review refused names that are correctly
+  written and that programs write: a Persian name with U+200C, a Sinhala name
+  with U+200D, a Japanese file name with U+3000 and a path with two spaces. A
+  name is now 1 to 1000 characters in NFC, each of them a character that
+  shows, a space (one of the 17 characters of General Category Zs, in any
+  number) or a joiner (U+200C or U+200D), with no space and no joiner at
+  either end. Any other text is malformed input, as before: one with a tab, a
+  line end, a zero-width space, a soft hyphen, a variation selector or a
+  character that is not drawn. The error names the first such character by its
+  place and its code point. A name is written back as it was given, in NFC.
+  The model, its version and the species are echoed and not compared, so the
+  helper has no rule for two names that look alike. (2) An outcome may be
+  written 1.0 or 0.0, as pandas writes a column that holds nulls, and is read
+  as 1 or 0; 0.5, `true` and `"1"` stay malformed. (3) The command reads a
+  file that starts with a byte order mark, which Windows tools write, as the
+  file without it (RFC 8259, section 8.1, lets a reader do so). Before, such a
+  file was `Input error`. (4) `references/sources.md` has a row marked `yes`
+  for what was read in the Unicode Standard and its annexes and one for RFC
+  8259; the rule of the helper stays a row marked `no`.
 
 **`model-input-contract-check`**
 - Input: `model` (`name`, and optional full `version`, because users often know
@@ -1173,6 +1303,30 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   another. The entries are held by their name and version as compared, so a
   lookup costs the same for any number of entries. The order of the entries
   changes no outcome. A test validates the whole shipped registry.
+- Changed after the code review of phase 4, the last of this run. (1) A name.
+  The one form of the fifth external review refused names that are correctly
+  written and that programs write: a Persian name with U+200C, a Sinhala name
+  with U+200D, a Japanese file name with U+3000 and a path with two spaces. A
+  name is now 1 to 1000 characters in NFC, each of them a character that
+  shows, a space (one of the 17 characters of General Category Zs, in any
+  number) or a joiner (U+200C or U+200D), with no space and no joiner at
+  either end. Any other text is malformed input, as before: one with a tab, a
+  line end, a zero-width space, a soft hyphen, a variation selector or a
+  character that is not drawn. The error names the first such character by its
+  place and its code point. A name is written back as it was given, in NFC.
+  (2) A model, a version, a label scheme and a checkpoint version are matched
+  by their look and without case: without joiners, and with each run of spaces
+  as one space. A name written with a joiner or with two spaces is the model
+  of the registry, two registry entries that differ only so are held more than
+  once, and the output echoes the name as it was given. (3) `channels` and
+  `embedding_size` are whole numbers that may be written 1.0 and 1024.0, in
+  the declaration and in the registry, and are read and written as the whole
+  number. (4) The command reads a file that starts with a byte order mark,
+  which Windows tools write, as the file without it (RFC 8259, section 8.1,
+  lets a reader do so). Before, such a file was `Input error`. (5)
+  `references/sources.md` has a row marked `yes` for what was read in the
+  Unicode Standard and its annexes and one for RFC 8259; the rule of the
+  helper stays a row marked `no`.
 
 **`pretraining-contamination-audit`**
 - Input: `model`, `evaluation` (a non-empty list of `archive`, `catalog_id`,
@@ -1282,6 +1436,27 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
 - The skill text states the limit plainly: an upload after the cutoff does not
   rule out the same recordist, site or a re-upload. It hands those to
   `data-leakage-audit`.
+- Changed after the code review of phase 4, the last of this run. (1) A name.
+  The one form of the fifth external review refused names that are correctly
+  written and that programs write: a Persian name with U+200C, a Sinhala name
+  with U+200D, a Japanese file name with U+3000 and a path with two spaces. A
+  name is now 1 to 1000 characters in NFC, each of them a character that
+  shows, a space (one of the 17 characters of General Category Zs, in any
+  number) or a joiner (U+200C or U+200D), with no space and no joiner at
+  either end. Any other text is malformed input, as before: one with a tab, a
+  line end, a zero-width space, a soft hyphen, a variation selector or a
+  character that is not drawn. The error names the first such character by its
+  place and its code point. A name is written back as it was given, in NFC. An
+  archive is matched by its letters, marks and digits, as before, which
+  already leaves out joiners and spaces of every kind: an archive written with
+  a joiner or with two spaces is the archive of `training_sources`, and never
+  a second one that would let an item pass. (2) A `catalog_id` is a whole
+  number that may be written 1041.0, and is read and written as 1041. (3) The
+  command reads a file that starts with a byte order mark, which Windows tools
+  write, as the file without it (RFC 8259, section 8.1, lets a reader do so).
+  Before, such a file was `Input error`. (4) `references/sources.md` has a row
+  marked `yes` for what was read in the Unicode Standard and its annexes and
+  one for RFC 8259; the rule of the helper stays a row marked `no`.
 
 **`creative-commons-license-propagation`**
 - Input: `records` (a non-empty list of `id`, `license`, `recordist`; `license`
@@ -1385,6 +1560,30 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   adaptation is a legal question it flags but does not decide.
 - Nine rules are the helper's own and three statements on Xeno-canto rest on
   an archived copy of its terms, so the skill ships as `sources-pending`.
+- Changed after the code review of phase 4, the last of this run. (1) A name.
+  The one form of the fifth external review refused names that are correctly
+  written and that programs write: a Persian name with U+200C, a Sinhala name
+  with U+200D, a Japanese file name with U+3000 and a path with two spaces. A
+  name is now 1 to 1000 characters in NFC, each of them a character that
+  shows, a space (one of the 17 characters of General Category Zs, in any
+  number) or a joiner (U+200C or U+200D), with no space and no joiner at
+  either end. Any other text is malformed input, as before: one with a tab, a
+  line end, a zero-width space, a soft hyphen, a variation selector or a
+  character that is not drawn. The error names the first such character by its
+  place and its code point. A name is written back as it was given, in NFC. A
+  licence is read by its look, without joiners and with each run of spaces as
+  one space, so `CC BY 4.0` copied with a no-break space or with two spaces is
+  CC BY 4.0; a licence that is not recognized is listed as it was written. (2)
+  Two identifiers given as text that differ only in joiners or in spaces are
+  malformed input together, and the error shows both: the helper neither
+  counts them as two records nor takes them for one record listed twice. (3)
+  An `id` is a whole number that may be written 7.0, and is then the whole
+  number 7: beside the id 7 it is listed twice. (4) The command reads a file
+  that starts with a byte order mark, which Windows tools write, as the file
+  without it (RFC 8259, section 8.1, lets a reader do so). Before, such a file
+  was `Input error`. (5) `references/sources.md` has a row marked `yes` for
+  what was read in the Unicode Standard and its annexes and one for RFC 8259;
+  the rule of the helper stays a row marked `no`.
 
 ## What Goes Where
 
@@ -2286,7 +2485,16 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
       writing, the four-step rule for the recording of a Raven row is one
       that refuses, and what a helper repaired it now refuses. Nine helpers
       are above 150 lines, and `recorder-clock-alignment` is 145.
-      The sizes below are the sizes after it, with the lines it added and why.
+      The code review of phase 4, the last of this run, found that the one
+      form of a name refused names that are correctly written. Eight helpers
+      gained 7 lines for the form that admits a space of any kind and a joiner
+      inside a name and names the character at fault, and five of them 10 more
+      for `apart`, which refuses two names that a reader cannot tell apart.
+      `annotation-format-conversion` gained 45, about half of them for the 20
+      reasons of each kind in place of 20 of all. `recorder-clock-alignment`
+      changed in one word, the codec that reads a byte order mark, and stays
+      at 145. The sizes below are the sizes after it, with the lines it added
+      and why.
       - `recorder-clock-alignment`: 145. 12 lines from the fifth external
         review, all in the command block, which is the same in the ten
         helpers of this stage: the function `load`, which refuses a key
@@ -2303,7 +2511,14 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
         comment. Before that 130: 6 lines more: the comment on reading
         a time as the decimal that was written. 5 lines from the external
         review: the finding for a drift of -1000000 ppm or below.
-      - `inter-annotator-agreement`: 165, 15 over. 3 lines from
+      - `inter-annotator-agreement`: 184, 34 over. 19 lines from the code
+        review of phase 4: 7 for the name form (the sets `SPACES` and
+        `JOINERS` with their comment, 3, and 4 more in `form`, which now finds
+        the character that the error names by its place and its code point);
+        10 for `apart`, which refuses two names that differ only in joiners or
+        in spaces; and 2 for its calls, on the raters and on the labels.
+        Before that 165:
+        3 lines from
         the fixer's own pass of the fifth external review: the set `UNSEEN` of the 268 letters and marks that Python
         calls printable and Unicode does not draw, which the name form
         refuses (a rater `Ann` with U+034F after it was a second rater).
@@ -2322,7 +2537,13 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
         (in place, where a sum of counters copied them for each item: 5 s
         for 8000 items with labels of their own, now 0.02 s), in as many
         lines.
-      - `pretraining-contamination-audit`: 178, 28 over. 3 lines from
+      - `pretraining-contamination-audit`: 186, 36 over. 8 lines from the code
+        review of phase 4: 7 for the name form (the sets `SPACES` and
+        `JOINERS` with their comment, 3, and 4 more in `form`, which now finds
+        the character that the error names by its place and its code point);
+        and 1 that reads a `catalog_id` written 1041.0 as the whole number.
+        Before that 178:
+        3 lines from
         the fixer's own pass of the fifth external review: the set `UNSEEN` of the 268 letters and marks that Python
         calls printable and Unicode does not draw, which the name form
         refuses (a rater `Ann` with U+034F after it was a second rater).
@@ -2345,7 +2566,13 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
         from the external
         review: archive names are normalized before they are compared, with a
         docstring that says how.
-      - `model-input-contract-check`: 214, 64 over. 3 lines from
+      - `model-input-contract-check`: 221, 71 over. 7 lines from the code
+        review of phase 4: 7 for the name form (the sets `SPACES` and
+        `JOINERS` with their comment, 3, and 4 more in `form`, which now finds
+        the character that the error names by its place and its code point).
+        The match by the look and the whole number written 1.0 took no line.
+        Before that 214:
+        3 lines from
         the fixer's own pass of the fifth external review: the set `UNSEEN` of the 268 letters and marks that Python
         calls printable and Unicode does not draw, which the name form
         refuses (a rater `Ann` with U+034F after it was a second rater).
@@ -2375,7 +2602,12 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
         smell review: the numeric fields have a name, a field that was not
         declared and a field the registry does not state have a branch each,
         and the messages are named as messages.
-      - `score-threshold-calibration`: 341, 191 over. 3 lines from
+      - `score-threshold-calibration`: 349, 199 over. 8 lines from the code
+        review of phase 4: 7 for the name form (the sets `SPACES` and
+        `JOINERS` with their comment, 3, and 4 more in `form`, which now finds
+        the character that the error names by its place and its code point);
+        and 1 for an outcome written 1.0 or 0.0. Before that 341:
+        3 lines from
         the fixer's own pass of the fifth external review: the set `UNSEEN` of the 268 letters and marks that Python
         calls printable and Unicode does not draw, which the name form
         refuses (a rater `Ann` with U+034F after it was a second rater).
@@ -2424,7 +2656,10 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
         name, the names that five-fold assignments packed stand on lines of
         their own, and the output is built by key. 7 lines for the check
         that `model.settings` holds JSON values only.
-      - `acoustic-units-and-calibration`: 231, 81 over. 11 lines from the
+      - `acoustic-units-and-calibration`: 232, 82 over. 1 line from the code
+        review of phase 4: `clipped_samples` written 3.0 is read as the whole
+        number 3. Before that 231:
+        11 lines from the
         fifth external review, all of them in the end that the ten helpers
         share: `load`, which refuses a key held twice and a number that a
         float does not hold, the tuple of errors, and the command block,
@@ -2447,7 +2682,13 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
         a text with its test and
         no longer a word that a misspelling would switch off; the command
         block prints inside the `try`.
-      - `tdoa-localization`: 313, 163 over. 3 lines from
+      - `tdoa-localization`: 331, 181 over. 18 lines from the code review of
+        phase 4: 7 for the name form (the sets `SPACES` and `JOINERS` with
+        their comment, 3, and 4 more in `form`, which now finds the character
+        that the error names by its place and its code point); 10 for `apart`,
+        which refuses two names that differ only in joiners or in spaces; and
+        1 for its call on the sensors. Before that 313:
+        3 lines from
         the fixer's own pass of the fifth external review: the set `UNSEEN` of the 268 letters and marks that Python
         calls printable and Unicode does not draw, which the name form
         refuses (a rater `Ann` with U+034F after it was a second rater).
@@ -2498,7 +2739,15 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
         `read_input`, `impossible_pairs`, `largest_shift` and `locate`, with
         the validated input as a named tuple. 6 lines for the comment on
         reading a number as the decimal that was written.
-      - `creative-commons-license-propagation`: 242, 92 over. 3 lines from
+      - `creative-commons-license-propagation`: 263, 113 over. 21 lines from
+        the code review of phase 4: 7 for the name form (the sets `SPACES` and
+        `JOINERS` with their comment, 3, and 4 more in `form`, which now finds
+        the character that the error names by its place and its code point);
+        10 for `apart`, which refuses two names that differ only in joiners or
+        in spaces; 1 for its call on the identifiers; 2 that read a licence by
+        its look, with their comment; and 1 that reads an `id` written 7.0 as
+        the whole number. Before that 242:
+        3 lines from
         the fixer's own pass of the fifth external review: the set `UNSEEN` of the 268 letters and marks that Python
         calls printable and Unicode does not draw, which the name form
         refuses (a rater `Ann` with U+034F after it was a second rater).
@@ -2526,7 +2775,15 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
         and no longer read by index; versions are compared by their place in
         the list of versions and not as text; each condition is named with
         its code in one table.
-      - `detector-performance-evaluation`: 317, 167 over. 3 lines from
+      - `detector-performance-evaluation`: 336, 186 over. 19 lines from the
+        code review of phase 4: 7 for the name form (the sets `SPACES` and
+        `JOINERS` with their comment, 3, and 4 more in `form`, which now finds
+        the character that the error names by its place and its code point);
+        10 for `apart`, which refuses two names that differ only in joiners or
+        in spaces; and 2 for its call on the recordings and the labels of both
+        lists. `channel` and `source_row` written 1.0 took no line. Before
+        that 317:
+        3 lines from
         the fixer's own pass of the fifth external review: the set `UNSEEN` of the 268 letters and marks that Python
         calls printable and Unicode does not draw, which the name form
         refuses (a rater `Ann` with U+034F after it was a second rater).
@@ -2561,7 +2818,20 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
         review: an event is a named tuple where it was a five-item tuple
         read by index in five functions, and the results are built by key.
         9 lines for the check of the optional keys of an event.
-      - `annotation-format-conversion`: 401, 251 over. 3 lines from
+      - `annotation-format-conversion`: 446, 296 over. 45 lines from the code
+        review of phase 4: 7 for the name form (the sets `SPACES` and
+        `JOINERS` with their comment, 3, and 4 more in `form`, which now finds
+        the character that the error names by its place and its code point);
+        10 for `apart`, which refuses two names that differ only in joiners or
+        in spaces; 4 for its calls, on the cells of each file column, the
+        `Selection` cells and the labels; 13 for the nine kinds of reasons by
+        name, with their comment; 8 in `few`, which lists 20 reasons of each
+        kind and counts the rest of each, where one line listed 20 of all; 1
+        each for the text of two reasons that no longer fit a line with their
+        kind; and 1 that reads `source_files` written 2.0 as the whole number.
+        `row_findings` holds its reasons by kind in as many lines as before.
+        Before that 401:
+        3 lines from
         the fixer's own pass of the fifth external review: the set `UNSEEN` of the 268 letters and marks that Python
         calls printable and Unicode does not draw, which the name form
         refuses (a rater `Ann` with U+034F after it was a second rater).
@@ -2651,7 +2921,8 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
       review round, when the tests of each skill had moved to a module of
       their own; 496 after the fixes for the external review; 514 after
       those for the second external review; 524 after those for the third;
-      606 after those for the fourth; 650 after those for the fifth)
+      606 after those for the fourth; 650 after those for the fifth;
+      686 after the code review of phase 4)
 
 ### Task 14: [Final] Update documentation and open the pull request
 
@@ -2683,7 +2954,8 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
       the review, 47 after its second round, 50 after the last one, 55
       after the external review, 56 after the second, 60 after the
       third, 94 after the fourth, when `recorder-clock-alignment` became
-      the tenth skill with a row marked `no`, and 106 after the fifth, and
+      the tenth skill with a row marked `no`, 106 after the fifth and
+      107 after the code review of phase 4, and
       the file was brought up to date with the review fixes each time)
 - [x] move this plan to `docs/plans/completed/`
       (done by the orchestrator after the review phases)
@@ -2692,7 +2964,8 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
       `python3 tools/catalog.py` leaves both generated files unchanged; 496
       tests after the fixes for the external review, 514 after those for
       the second, 524 after those for the third, 606 after those for the
-      fourth and 650 after those for the fifth)
+      fourth, 650 after those for the fifth and 686 after the code
+      review of phase 4)
 - [x] push `stage1b-input-check-skills` and open a pull request against `main`
       (done by the orchestrator after the review phases)
 
@@ -2727,10 +3000,12 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   carried over (the csv result carries the score); a duration and a sample
   rate for each recording of a table that covers several (one of each is
   declared, so an event can pass although it ends after its own, shorter
-  recording); a reason for a blank file cell (the event has a `null`
-  recording, which the skill text states). The checks that a start is not
-  negative and that a low frequency is not above the high one were on this
-  list and were added after the review.
+  recording). The checks that a start is not negative and that a low
+  frequency is not above the high one were on this list and were added
+  after the review. A reason for a blank file cell was on it too, when
+  such a row gave an event with a `null` recording: since the fifth
+  external review a blank file cell makes the table `undetermined` with
+  its reason, and nothing is left to add.
 - `score-threshold-calibration`: a threshold for the precision of the retained
   set (it needs the scores of all detections, not only the verified ones, and
   its source was read only as a thesis chapter); conversion between score

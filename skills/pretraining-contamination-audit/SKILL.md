@@ -25,9 +25,11 @@ Supply three required keys. None may be `null`:
   - `archive`: the archive the recording was published in, as a name with at
     least one letter or digit.
   - `catalog_id`: its catalogue number in that archive, as a name or as a
-    whole number from 0 to 1e15. It is echoed and not compared. A larger
-    whole number is not exact in the floats that other readers of JSON use,
-    so write a longer identifier as text.
+    whole number from 0 to 1e15. It is echoed and not compared. A whole
+    number may be written as a float, such as `1041.0`, as pandas writes a
+    column that holds nulls: it is read as the whole number and written back
+    as `1041`. A larger whole number is not exact in the floats that other
+    readers of JSON use, so write a longer identifier as text.
   - `uploaded`: the day the recording was uploaded to the archive, as
     `YYYY-MM-DD`, from `0001-01-01` to `9999-12-31`. Give `null` when you do
     not know it. The key itself must be there.
@@ -50,25 +52,41 @@ One key is optional:
   every training archive. `false`, `null` and leaving the key out all mean
   that the list is not known to be complete.
 
-A name is 1 to 1000 characters that all show, with single spaces between
-the words and none at the ends. A tab, a line end, a no-break space, a
-zero-width space, a byte-order mark and every other control or format
-character do not show.
-Neither do the characters that Unicode does not draw and that Python still
-calls printable (the grapheme joiner U+034F, the variation selectors, the
-Hangul fillers and the Khmer inherent vowels), nor the blank Braille pattern
-U+2800.
-Any other name is malformed: the helper does not trim
-or repair one. A name is read in the Unicode form NFC, in which the 1000
-characters are counted, and the output carries it in that form: an accented
-letter written as one character and the same letter written with a combining
-mark are one name.
+A name is 1 to 1000 characters, each of one of three kinds:
+
+- A character that shows. It is part of a name at any place.
+- A space: the space U+0020 or one of the 16 other characters of the Unicode
+  category Zs, such as the no-break space U+00A0 and the ideographic space
+  U+3000 of a Japanese keyboard. Any number of them may stand together.
+- A joiner: U+200C or U+200D, which Persian and Sinhala words are spelled
+  with.
+
+A space or a joiner is part of a name between two other characters and not
+at either end of it. Everything else is no part of a name: a tab, a line
+end, a zero-width space, a soft hyphen, a byte-order mark and every other
+control or format character, and the characters that Unicode does not draw
+and that Python still calls printable. These are the grapheme joiner U+034F,
+the variation selectors (those of an emoji, of Mongolian and of a Han
+variant alike), the Hangul fillers and the Khmer inherent vowels, and with
+them the blank Braille pattern U+2800. A text with such a character is
+malformed, and the error names the first one by its place and its code
+point: `model.name: character 7 of 14, U+00AD, is no part of a name`, with
+`at an end of it` after these words for a space or a joiner at an end. The
+helper does not trim or repair a name. A name is read in the Unicode form
+NFC, in which the 1000 characters and the place in an error are counted,
+and the output carries it in that form, with its spaces and joiners as they
+were written: an accented letter written as one character and the same
+letter written with a combining mark are one name.
 
 Two archive names are the same when they hold the same letters, combining
 marks and digits, whatever the case of the letters. So `Xeno-canto`,
-`xeno canto` and `XenoCanto` are one archive. The helper compares an archive
-in a second form, which is made for matching only and is not in the output.
-It reaches that form in this order:
+`xeno canto` and `XenoCanto` are one archive. A joiner and a space of any
+kind are none of the three, so two archive names that differ only in
+joiners, in the number of their spaces or in the kind of a space are one
+archive too, as a reader takes them to be. The name and the version of the
+model and a `catalog_id` are echoed and compared with nothing. The helper
+compares an archive in a second form, which is made for matching only and
+is not in the output. It reaches that form in this order:
 
 1. The name is decomposed (Unicode NFD). An accented letter may be written as
    one character or as a letter followed by a combining mark: both spellings
@@ -104,15 +122,17 @@ A date is accepted only as `YYYY-MM-DD`. These are malformed: `20210701`,
 calendar does not have, such as `2021-02-30`. Also malformed: an item or a
 source that is not an object or lacks a key; an archive that is not a name
 or has no letter and no digit; a `catalog_id` that is neither a name nor a
-whole number from 0 to 1e15; a `sources_complete` that is not `true`, `false`
-or `null`; a `model` that is not an object or has no `name`; a model name or
-a version that is not a name.
+whole number from 0 to 1e15, such as `1.5` or `-1`; a `sources_complete`
+that is not `true`, `false` or `null`; a `model` that is not an object or
+has no `name`; a model name or a version that is not a name.
 
 The command reads the file more strictly than JSON asks. A key that one
 object holds twice is malformed, and so is a number with a decimal point or
 an exponent that a floating-point number does not hold, such as `1e-400`,
 `1e400` or `0.10000000000000001`. The rule is under "Helper" in
-`docs/skill-contract.md` of this repository.
+`docs/skill-contract.md` of this repository. A file that starts with a byte
+order mark, as programs on Windows write one, is read as the file without
+it.
 
 The helper does not look for a recording that is listed twice. Each entry of
 `evaluation` is classified and counted.
@@ -196,6 +216,8 @@ The output holds:
   always there.
 - `items`: one object for each entry of `evaluation`, in the same order, with
   its `archive` and `catalog_id` in NFC, `uploaded` as given and its `class`.
+  A `catalog_id` that is a whole number is written as one, also when it was
+  given as a float.
 
 The outcomes are:
 
@@ -271,11 +293,18 @@ items by archive and catalogue number.
 - Which characters show, and which are letters, marks and digits, comes from
   the Unicode data of the Python that runs the helper. A letter of a script
   that was added to Unicode after that version does not show there, and a
-  name that holds it is malformed.
+  name that holds it is malformed. The spaces and the joiners of a name are
+  fixed lists.
 - Two names that look the same can still be two names. A Latin `a` and a
   Cyrillic `а` are two letters, and a character that a font draws as a
-  blank is a character. The helper refuses what Unicode says is not drawn;
-  it does not judge what a name looks like.
+  blank is a character. The helper refuses what Unicode says is not drawn,
+  but for the two joiners, and compares an archive without its joiners and
+  spaces; beyond that it does not judge what a name looks like.
+- A joiner can be the only difference between two words: the Unicode
+  source read gives a Persian word that means "names of" without U+200C and
+  "a letter" with it. The helper compares an archive without its joiners,
+  so two archives whose names differ only in a joiner are one archive for
+  it, as two names that differ only in a hyphen are.
 - A recording that was uploaded again carries the later date and looks unseen.
   The same holds for a copy in a second archive. Enter the archive and the
   date of the first publication when you can find them.

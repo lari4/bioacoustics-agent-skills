@@ -11,7 +11,9 @@ import json
 import math
 import random
 import re
+import tempfile
 from decimal import Decimal
+from pathlib import Path
 
 from test_input_checks import (
     InputCheckTests,
@@ -616,6 +618,46 @@ class AcousticUnitsAndCalibrationTests(InputCheckTests):
         # The levels of the worked example are still returned.
         self.assertEqual(self.levels(output), [120.0, 140.0, 130.0])
 
+    def test_a_count_may_be_written_with_a_decimal_point(self):
+        # SKILL.md: clipped_samples is a whole number from 0 to 1e15, and a
+        # number written 3.0 is the whole number 3: pandas writes a column
+        # that also holds nulls that way. The output is that of the same
+        # input with the whole number, so a reason prints 3 and not 3.0.
+        # By hand: 1e15 as a float is the whole number 1000000000000000.
+        for written, whole in [(3.0, 3), (1.0, 1), (1e15, 10**15), (2e3, 2000)]:
+            self.assertIs(type(written), float)
+            with self.subTest(written=written):
+                output = run(self.NAME, **self.case(clipped_samples=written))
+                wanted = run(self.NAME, **self.case(clipped_samples=whole))
+                self.assertEqual(json.dumps(output), json.dumps(wanted))
+                self.assertEqual(
+                    output["reasons"],
+                    [f"clipped_samples is {whole}: clipping distorts the signal"],
+                )
+        # No sample clipped, written 0.0 or -0.0, is the worked example.
+        usual = json.dumps(example_output(self.NAME))
+        for written in (0.0, -0.0):
+            with self.subTest(written=written):
+                output = run(self.NAME, **self.case(clipped_samples=written))
+                self.assertEqual(json.dumps(output), usual)
+        # Through the command, as a file holds the number: with a decimal
+        # point and with an exponent.
+        usual = json.dumps(self.case(), ensure_ascii=False)
+        count = '"clipped_samples": '
+        self.assertEqual(usual.count(count + "0,"), 1)
+        for written in ("3.0", "3e0"):
+            text = usual.replace(count + "0,", f"{count}{written},")
+            with self.subTest(file=written):
+                with tempfile.TemporaryDirectory() as folder:
+                    file = Path(folder) / "input.json"
+                    file.write_text(text, encoding="utf-8")
+                    result = command(self.NAME, str(file))
+                self.assertEqual((result.returncode, result.stderr), (0, ""))
+                self.assertEqual(
+                    json.loads(result.stdout)["reasons"],
+                    ["clipped_samples is 3: clipping distorts the signal"],
+                )
+
     def test_finding_for_uncertainty_above_the_limit(self):
         # By hand, in test_worked_example: the combined uncertainty is 0.5 dB and
         # the levels are 120, 140 and 130 dB.
@@ -869,7 +911,14 @@ class AcousticUnitsAndCalibrationTests(InputCheckTests):
             ("a band not finite", {"band_hz": [100, math.inf]}),
             ("a negative count", {"clipped_samples": -1}),
             ("a count with a fraction", {"clipped_samples": 1.5}),
-            ("a count as a float", {"clipped_samples": 3.0}),
+            ("a large count with a fraction", {"clipped_samples": 0.5e15 + 0.5}),
+            ("a negative count as a float", {"clipped_samples": -1.0}),
+            ("a count above 1e15", {"clipped_samples": 10**15 + 1}),
+            ("a count above 1e15 as a float", {"clipped_samples": 1e16}),
+            ("a count that is not a number", {"clipped_samples": math.nan}),
+            ("an infinite count", {"clipped_samples": math.inf}),
+            ("a count as text with a point", {"clipped_samples": "3.0"}),
+            ("a true count", {"clipped_samples": True}),
             ("a count as text", {"clipped_samples": "0"}),
             ("a boolean count", {"clipped_samples": False}),
             ("a count as a list", {"clipped_samples": [0]}),

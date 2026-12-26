@@ -16,11 +16,14 @@ from decimal import Decimal
 from fractions import Fraction
 
 from test_input_checks import (
+    REAL_NAMES,
     SKILLS,
     InputCheckTests,
     command,
     example_input,
     example_output,
+    fault_text,
+    is_name,
     load,
     run,
     write_input,
@@ -1553,7 +1556,6 @@ class ScoreThresholdCalibrationTests(InputCheckTests):
             ("an outcome of 2", good + [[1.0, 2]]),
             ("an outcome of -1", good + [[1.0, -1]]),
             ("an outcome of 0.5", good + [[1.0, 0.5]]),
-            ("an outcome written as 1.0", good + [[1.0, 1.0]]),
             ("an outcome that is a boolean", good + [[1.0, True]]),
             ("an outcome that is text", good + [[1.0, "1"]]),
             ("an outcome that is null", good + [[1.0, None]]),
@@ -1718,24 +1720,10 @@ class ScoreThresholdCalibrationTests(InputCheckTests):
         self.assertGreater(len(done.stdout), 5 * size)
         self.assertLessEqual(len(done.stdout), 23 * size)
 
-    # What the helper says of text that is no name.
-    NO_NAME = (
-        "must be text of 1 to 1000 characters that all show, with single spaces$"
-    )
-
-    @staticmethod
-    def is_name(text):
-        """Say whether a text is a name, written here apart from the helper.
-
-        docs/skill-contract.md, "Text": 1 to 1000 characters that all show,
-        with single spaces between the words and none at the ends. By the
-        Unicode Character Database a character does not show when its
-        general category is Other (Cc, Cf, Cs, Co, Cn) or Separator (Zs, Zl,
-        Zp), except the space U+0020. The helper asks str.isprintable.
-        """
-        shown = all(c == " " or unicodedata.category(c)[0] not in "CZ" for c in text)
-        spaced = text[:1] != " " and text[-1:] != " " and "  " not in text
-        return shown and spaced and 1 <= len(text) <= 1000
+    # What the helper says of a name that is not text or not 1 to 1000
+    # characters long. Of any other text that is no name it names the first
+    # character that is no part of one.
+    NO_NAME = "must be text of 1 to 1000 characters"
 
     def named(self, analyze, text):
         """Return the three names of the output for one text in all three."""
@@ -1746,30 +1734,67 @@ class ScoreThresholdCalibrationTests(InputCheckTests):
 
     def test_a_name_has_one_form_and_the_output_carries_it(self):
         # docs/skill-contract.md, "Text": model.name, model.version and
-        # species are names. By the Unicode Character Database these hold no
-        # character that shows: white space (U+00A0, U+2003, U+2028, U+3000),
-        # control characters (U+0000, U+0085), format characters (U+200B,
-        # U+FEFF, U+2060, U+00AD) and half of a surrogate pair (U+D800), alone
-        # or together.
-        refused = ["", " ", "\t\n", "\u00a0", "\u2003", "\u2028", "\u3000", "\x00"]
-        refused += ["\x85", "\u200b", "\ufeff", "\u2060", "\u00ad", "\ud800"]
-        refused += ["\u200b \ufeff\u00a0"]
-        # A name beside one of them, with a space at an end or with two
-        # spaces is no name either: nothing is trimmed or repaired. Nor is a
-        # name of 1001 characters, the first length outside, counted in NFC.
-        refused += [" Parus major", "Parus major ", "Parus  major", "Parus\tmajor"]
-        refused += ["Parus\u00a0major", "\u200bx", "Parus major\n", "\ufeffParus"]
-        refused += ["x" * 1001, "e\u0301" * 1001]
+        # species are names: 1 to 1000 characters, each of which shows or is,
+        # inside the name, a space or a joiner. Nothing is trimmed or
+        # repaired, and the error names the first character that is no part
+        # of a name by its place in the NFC form and its code point. Each
+        # message by hand; None stands for a text that is not 1 to 1000
+        # characters long in NFC.
+        inside = "is no part of a name"
+        at_end = "is no part of a name at an end of it"
+        refused = {
+            "": None,
+            "x" * 1001: None,
+            "e\u0301" * 1001: None,
+            # A space or a joiner alone or at an end.
+            " ": f"character 1 of 1, U+0020, {at_end}",
+            "\u00a0": f"character 1 of 1, U+00A0, {at_end}",
+            "\u2003": f"character 1 of 1, U+2003, {at_end}",
+            "\u3000": f"character 1 of 1, U+3000, {at_end}",
+            " Parus major": f"character 1 of 12, U+0020, {at_end}",
+            "Parus major ": f"character 12 of 12, U+0020, {at_end}",
+            "Parus major\u200c": f"character 12 of 12, U+200C, {at_end}",
+            "\u200dParus": f"character 1 of 6, U+200D, {at_end}",
+            # White space that is no space (U+0009, U+000A, U+2028), control
+            # characters (U+0000, U+0085), format characters (U+200B, U+FEFF,
+            # U+2060, U+00AD), half of a surrogate pair (U+D800) and a
+            # variation selector (U+FE0F).
+            "\t\n": f"character 1 of 2, U+0009, {inside}",
+            "\u2028": f"character 1 of 1, U+2028, {inside}",
+            "\x00": f"character 1 of 1, U+0000, {inside}",
+            "\x85": f"character 1 of 1, U+0085, {inside}",
+            "\u200b": f"character 1 of 1, U+200B, {inside}",
+            "\ufeff": f"character 1 of 1, U+FEFF, {inside}",
+            "\u2060": f"character 1 of 1, U+2060, {inside}",
+            "\u00ad": f"character 1 of 1, U+00AD, {inside}",
+            "\ud800": f"character 1 of 1, U+D800, {inside}",
+            "\u200b \ufeff\u00a0": f"character 1 of 4, U+200B, {inside}",
+            "Parus\tmajor": f"character 6 of 11, U+0009, {inside}",
+            "\u200bx": f"character 1 of 2, U+200B, {inside}",
+            "Parus major\n": f"character 12 of 12, U+000A, {inside}",
+            "\ufeffParus": f"character 1 of 6, U+FEFF, {inside}",
+            "Pa\u00adrus": f"character 3 of 6, U+00AD, {inside}",
+            "Parus\u00admajor": f"character 6 of 11, U+00AD, {inside}",
+            "Parus\ufe0f": f"character 6 of 6, U+FE0F, {inside}",
+            # The place is counted in NFC: a and its accent are one character.
+            "Pa\u0301\u00adrus": f"character 3 of 6, U+00AD, {inside}",
+        }
+        self.assertEqual(  # The message that SKILL.md quotes.
+            "species: " + refused["Parus\u00admajor"],
+            "species: character 6 of 11, U+00AD, is no part of a name",
+        )
         full, analyze = self.MODEL, load(self.NAME)
-        for text in refused:
+        for text, fault in refused.items():
             for label, changes in [
                 ("model.name", {"model": {**full, "name": text}}),
                 ("model.version", {"model": {**full, "version": text}}),
                 ("species", {"species": text}),
             ]:
+                wanted = f"{label}: {fault}" if fault else f"{label} {self.NO_NAME}"
                 with self.subTest(label, text=ascii(text)[:40]):
-                    with self.assertRaisesRegex(ValueError, f"^{label} {self.NO_NAME}"):
+                    with self.assertRaises(ValueError) as caught:
                         analyze(self.case(**changes))
+                    self.assertEqual(str(caught.exception), wanted)
         # A name is echoed in the form NFC, in which the letter a with an
         # acute accent is U+00E1 (Unicode Character Database), and in no
         # other way changed: its case stays. 1000 characters is the last
@@ -1783,16 +1808,26 @@ class ScoreThresholdCalibrationTests(InputCheckTests):
             ("x", "x"),
             ("x" * 1000, "x" * 1000),
             ("a\u0301" * 1000, "\u00e1" * 1000),
+            # Any number of spaces of any kind, and a joiner, inside a name.
+            ("Parus  major", "Parus  major"),
+            ("Parus\u00a0major", "Parus\u00a0major"),
+            ("Parus \u3000 major", "Parus \u3000 major"),
+            ("Pa\u200crus\u200dmajor", "Pa\u200crus\u200dmajor"),
+            ("x" + "\u200d" * 998 + "x", "x" + "\u200d" * 998 + "x"),
         ]:
             with self.subTest(text=ascii(text)[:40]):
                 self.assertEqual(self.named(analyze, text), (want, want, want))
         # The same by property, on generated texts of letters, combining
-        # marks (U+0345 among them), precomposed letters, kinds of space and
-        # format characters: a text whose NFC form is a name by is_name above
-        # comes back as that form, from its NFC and its NFD spelling alike,
-        # and any other text is refused.
-        letters = "abAB19 \u00e9\u00c5\u212b\u1fb3\u00df\uac00\u1100\u1161"
+        # marks (U+0345 among them), precomposed letters, kinds of space,
+        # joiners and format characters: a text whose NFC form is a name by
+        # is_name() of tests/test_input_checks.py, which reads the Unicode
+        # category of each character, comes back as that form, from its NFC
+        # and its NFD spelling alike. Any other text is refused with the
+        # message that fault_text() of that module writes for model.name,
+        # the first of the three names that the helper reads.
+        letters = "abAB19 \u00e9\u00c5\u212b\u1fb3\u00df\uac00\u1100\u1161abAB19"
         letters += "\u0301\u0323\u0345\u0308  \t\u00a0\u2003\u200b\ufeff\u00ad\x00"
+        letters += "\u200c\u200d\u3000\ufe0f"
         rng = random.Random(11)
         accepted = declined = 0
         for _ in range(250):
@@ -1800,15 +1835,99 @@ class ScoreThresholdCalibrationTests(InputCheckTests):
             want = unicodedata.normalize("NFC", text)
             for spelling in ("NFC", "NFD"):
                 other = unicodedata.normalize(spelling, text)
-                if self.is_name(want):
+                if is_name(want):
                     accepted += 1
                     found = self.named(analyze, other)
                     self.assertEqual(found, (want,) * 3, ascii(text))
                 else:
                     declined += 1
-                    with self.assertRaisesRegex(ValueError, self.NO_NAME):
+                    with self.assertRaises(ValueError) as caught:
                         self.named(analyze, other)
+                    wanted = fault_text("model.name", want)
+                    self.assertEqual(str(caught.exception), wanted, ascii(text))
         self.assertGreater(min(accepted, declined), 100)
+
+    def test_names_as_they_are_really_written(self):
+        # The names of the review that found them refused: a Persian word
+        # with U+200C, a Windows path with a Persian folder, a Sinhala file
+        # name with U+200D, a Japanese file name with U+3000 and a name with
+        # two spaces. Each is the model, its version and the species of the
+        # worked example at once. A name is echoed and takes no part in the
+        # fit, so the output is the committed output of the worked example
+        # with that name in the three places. The three hold one text here,
+        # which is no fault: the helper compares no name with another.
+        usual = example_output(self.NAME)
+        for label, name in REAL_NAMES.items():
+            self.assertTrue(unicodedata.is_normalized("NFC", name), label)
+            data = example_input(self.NAME)
+            data["model"].update(name=name, version=name)
+            data["species"] = name
+            wanted = json.loads(json.dumps(usual))
+            wanted["model"].update(name=name, version=name)
+            wanted["species"] = name
+            with self.subTest(label):
+                output = run(self.NAME, **data)
+                self.assertEqual(json.dumps(output), json.dumps(wanted))
+        # Two names with one look are two echoes, not a fault: by hand, the
+        # model without the joiner and the species with it.
+        data = example_input(self.NAME)
+        data["model"]["name"], data["species"] = "Parus major", "Pa\u200crus  major"
+        output = run(self.NAME, **data)
+        self.assertEqual(output["model"]["name"], "Parus major")
+        self.assertEqual(output["species"], "Pa\u200crus  major")
+        self.assert_outcome(output, usual["outcome"])
+
+    def test_an_outcome_may_be_written_with_a_decimal_point(self):
+        # SKILL.md: an outcome is the number 1 or 0, and 1.0 and 0.0 are
+        # those numbers: pandas writes a column that also holds nulls that
+        # way. With every outcome of the worked example as a float, with
+        # none, and with every second one, the output is the committed
+        # output of the worked example, digit for digit. Minus zero is zero.
+        usual = json.dumps(example_output(self.NAME))
+        whole = example_input(self.NAME)["validated"]
+        self.assertTrue(all(type(outcome) is int for _, outcome in whole))
+        self.assertEqual({outcome for _, outcome in whole}, {0, 1})
+        floats = [[score, float(outcome)] for score, outcome in whole]
+        self.assertTrue(all(type(outcome) is float for _, outcome in floats))
+        mixed = [a if n % 2 else b for n, (a, b) in enumerate(zip(whole, floats))]
+        minus = [[score, outcome or -0.0] for score, outcome in floats]
+        self.assertIn("-0.0", json.dumps(minus))
+        tables = {"floats": floats, "mixed": mixed, "minus zero": minus}
+        for label, validated in tables.items():
+            with self.subTest(label):
+                data = dict(example_input(self.NAME), validated=validated)
+                self.assertEqual(json.dumps(run(self.NAME, **data)), usual)
+        # Through the command, as a file holds them.
+        text = json.dumps(dict(example_input(self.NAME), validated=floats))
+        self.assertIn("[3.0, 1.0]", text)
+        with tempfile.TemporaryDirectory() as folder:
+            file = f"{folder}/input.json"
+            with open(file, "w", encoding="utf-8") as out:
+                out.write(text)
+            done = command(self.NAME, file)
+        self.assertEqual((done.returncode, done.stderr), (0, ""))
+        self.assertEqual(json.dumps(json.loads(done.stdout)), usual)
+        # Any other number, and what is no number, is no outcome.
+        for label, outcome in [
+            ("a half", 0.5),
+            ("two as a float", 2.0),
+            ("minus one as a float", -1.0),
+            ("minus a half", -0.5),
+            ("just above one", 1.0000000000000002),
+            ("just above zero", 5e-324),
+            ("not a number", math.nan),
+            ("infinity", math.inf),
+            ("true", True),
+            ("false", False),
+            ("text", "1"),
+            ("text with a point", "1.0"),
+            ("a list", [1.0]),
+        ]:
+            with self.subTest(label):
+                with self.assertRaisesRegex(
+                    ValueError, "^validated 15: outcome must be 0 or 1$"
+                ):
+                    run(self.NAME, **self.case(validated=whole + [[1.0, outcome]]))
 
     def test_no_fit_below_the_resolution(self):
         # SKILL.md: the fit is made on standard scores, and a slope there

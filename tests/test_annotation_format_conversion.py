@@ -19,10 +19,14 @@ from pathlib import Path
 
 from test_input_checks import (
     EVENT_KEYS,
+    REAL_NAMES,
     InputCheckTests,
     example_input,
     example_output,
+    fault_text,
+    first_fault,
     load,
+    look_of,
     run,
 )
 
@@ -372,12 +376,16 @@ class AnnotationFormatConversionTests(InputCheckTests):
         self.assert_events(output, [self.event(1, 1.0, 2.0, label="song")])
         # By hand: a mark in front of line 2, at an end of the start time or
         # inside the end time of line 1, is part of a cell that is then not
-        # a number. In the label of line 1 it is part of a name.
+        # a number. In the label of line 1 it is the third of the five
+        # characters of a text that is then no name.
         for table, wrong in [
             ("1\t2\tsong\n\ufeff3\t4\tcall\n", "row 2: a time is not a number: "),
             ("1\t2\ufeff\tsong\n", "row 1: a time is not a number: "),
             ("1\t2\ufeff5\tsong\n", "row 1: a time is not a number: "),
-            ("1\t2\tso\ufeffng\n", "row 1: the label must be at most 1000 "),
+            (
+                "1\t2\tso\ufeffng\n",
+                "row 1: the label: character 3 of 5, U+FEFF, is no part of a name",
+            ),
             ("\ufeff\ufeff1\t2\tsong\n", "row 1: a time is not a number: "),
         ]:
             with self.subTest(table=table):
@@ -530,12 +538,15 @@ class AnnotationFormatConversionTests(InputCheckTests):
                 ]
                 self.assert_events(output, expected, ["Common name"])
                 # A line end inside the file or the name of a detection is
-                # a character that does not show: malformed, on line 2.
+                # no part of a name: malformed, on line 2. By hand: it is
+                # the second character of the cell, which has an `a`, the
+                # line end of one or two characters and a `b`.
                 for column in ("File", "Scientific name"):
                     cells = {"File": "a.wav", "Scientific name": "Parus major"}
                     cells[column] = f'"a{end}b"'
                     row = f"1,2,{cells['Scientific name']},x,0.9,{cells['File']}"
-                    wrong = f"^row 2: {column} must be at most 1000 characters"
+                    wrong = f"^row 2: {column}: character 2 of {len(end) + 2}, "
+                    wrong += f"U\\+{ord(end[0]):04X}, is no part of a name$"
                     with self.assertRaisesRegex(ValueError, wrong):
                         self.convert("birdnet", f"{self.BIRDNET_HEADER}\n{row}\n")
         # A blank line is no detection, and the lines after it keep their
@@ -1089,14 +1100,60 @@ class AnnotationFormatConversionTests(InputCheckTests):
 
     def test_every_number_of_the_declaration_has_a_range(self):
         # SKILL.md, "Input contract": source_files is a whole number from 1
-        # to 1e15. By hand: a csv result of one file passes with either end.
+        # to 1e15, also written as a float, as pandas writes a column that
+        # holds a null. By hand: a csv result of one file passes with either
+        # end, written either way.
         table = self.BIRDNET_HEADER + self.DETECTION
-        for files in (1, 10**15):
+        for files in (1, 10**15, 1.0, 2.0, 1e15):
             with self.subTest(source_files=files):
                 output = self.convert("birdnet", table, source_files=files)
                 self.assert_outcome(output, "pass")
+        # A float is read as the whole number that it is, and a reason
+        # shows it without `.0`. By hand: lines 2 and 3 are of a.wav and
+        # of b.wav, two recordings, which is more than 1 and not more than
+        # 2; with line 4, of c.wav, they are three, more than 2.
+        rows = [f"0,3,Parus major,b,0.5,{name}.wav" for name in "abc"]
+        two = "\n".join((self.BIRDNET_HEADER, *rows[:2]))
+        three = "\n".join((self.BIRDNET_HEADER, *rows))
+        many = "the rows are of {} recordings, more than source_files, which is {}"
+        for files, table_of, reason in [
+            (1.0, two, many.format(2, 1)),
+            (2.0, two, None),
+            (2.0, three, many.format(3, 2)),
+            (1e15, three, None),
+        ]:
+            for written in (files, int(files)):
+                with self.subTest(source_files=written, table=table_of):
+                    output = self.convert("birdnet", table_of, source_files=written)
+                    if reason is None:
+                        self.assert_outcome(output, "pass")
+                    else:
+                        self.assert_outcome(output, "finding")
+                        self.assertEqual(output["reasons"], [reason])
+        # 2.0 is above 1 like 2: a label file names no file, and a Raven
+        # table without Begin File and File Offset (s) does not either.
+        for files in (2, 2.0):
+            with self.subTest(source_files=files, format="audacity"):
+                output = self.convert("audacity", "1\t2\tsong\n", source_files=files)
+                self.assert_not_read(output)
+                reason = "source_files is above 1 and labels name no file"
+                self.assertEqual(output["reasons"], [reason])
+                output = self.convert(
+                    "raven", self.tsv(self.TIMES, ("1", "2")), source_files=files
+                )
+                self.assert_not_read(output)
+                reason = (
+                    "source_files is above 1 without Begin File and File Offset (s)"
+                )
+                self.assertEqual(output["reasons"], [reason])
+        # No whole number, or one outside the range: a float with a
+        # fraction, however small, the first float above 1e15, 1e16, what
+        # is not finite, and a truth value or a text that could be read as 1.
         wrong = "^source_files must be a whole number from 1 to 1e15$"
-        for files in (0, -1, 10**15 + 1, 10**400, 1.0, 2.5, 1e15, True, "1", [1]):
+        outside = [0, -1, 10**15 + 1, 10**400, 0.0, -0.0, -1.0, 1.5, 2.5, 0.5]
+        outside += [math.nextafter(1.0, 2.0), math.nextafter(1e15, math.inf), 1e16]
+        outside += [math.nan, math.inf, -math.inf, True, False, "1", "1.0", [1], None]
+        for files in outside:
             with self.subTest(source_files=files):
                 with self.assertRaisesRegex(ValueError, wrong):
                     self.convert("birdnet", table, source_files=files)
@@ -1765,9 +1822,10 @@ class AnnotationFormatConversionTests(InputCheckTests):
         # By hand: a cell may hold a character that only some programs treat
         # as a line end, such as a form feed or a line separator. The label
         # file below has two lines. In a fourth cell, which is not read, the
-        # character changes nothing. In the label it does not show, which
-        # is malformed, and the error names line 1: read as two lines, the
-        # label of line 1 would be `so`, and line 2 would be at fault.
+        # character changes nothing. In the label it is no part of a name,
+        # which is malformed, and the error names line 1 and the third of
+        # the five characters of the label: read as two lines, the label of
+        # line 1 would be `so`, and line 2 would be at fault.
         for character in "\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029":
             with self.subTest(character=repr(character)):
                 table = f"1\t2\tsong\tno{character}te\n3\t4\tcall\n"
@@ -1779,7 +1837,8 @@ class AnnotationFormatConversionTests(InputCheckTests):
                 ]
                 self.assert_events(output, expected, ["column 4"])
                 table = f"1\t2\tso{character}ng\n3\t4\tcall\n"
-                wrong = "^row 1: the label must be at most 1000 characters that all"
+                wrong = "^row 1: the label: character 3 of 5, "
+                wrong += f"U\\+{ord(character):04X}, is no part of a name$"
                 with self.assertRaisesRegex(ValueError, wrong):
                     self.convert("audacity", table)
         # The three line ends: a line feed, a carriage return with a line
@@ -1836,11 +1895,19 @@ class AnnotationFormatConversionTests(InputCheckTests):
                     self.assert_not_read(output, f"missing column {named!r}")
                     self.assertEqual(len(output["reasons"]), 1)
         # A selection table is not a csv result: read as one, its header is
-        # one cell that holds tabs, and a tab does not show, so the cell is
-        # no name. A csv result is no selection table either: its header is
-        # one cell that names neither of the two columns.
-        with self.assertRaisesRegex(ValueError, "^row 1: a header cell must be"):
+        # one cell that holds tabs, and a tab is no part of a name. By
+        # hand: the first tab stands after the nine letters of Selection,
+        # and the cell is the nine names of the header with eight tabs. A
+        # csv result is no selection table either: its header is one cell
+        # that names neither of the two columns.
+        cell = len("\t".join(self.HEADER))
+        self.assertEqual(cell, 104)
+        wrong = (
+            "row 1: a header cell: character 10 of 104, U+0009, is no part of a name"
+        )
+        with self.assertRaises(ValueError) as caught:
             self.convert("birdnet", self.table())
+        self.assertEqual(str(caught.exception), wrong)
         output = self.convert("raven", self.BIRDNET_HEADER + self.DETECTION)
         self.assert_not_read(output)
         missing = [f"missing column {c!r}" for c in self.TIMES]
@@ -2407,11 +2474,16 @@ class AnnotationFormatConversionTests(InputCheckTests):
         self.assertGreater(len(seen), 290)
 
     # Every character that Python takes for white space, and characters that
-    # do not show: format characters, among them the byte order mark and
-    # the zero-width space, and two control characters.
+    # are no part of a name: format characters, among them the byte order
+    # mark, the zero-width space and two marks of direction, two control
+    # characters, and a variation selector, which str.isprintable() lets by.
     WHITE = [chr(code) for code in range(sys.maxunicode + 1) if chr(code).isspace()]
-    UNSEEN = ["\ufeff", "\u200b", "\u2060", "\u200e", "\u200d", "\u00ad", "\x00"]
-    UNSEEN.append("\x7f")
+    UNSEEN = ["\ufeff", "\u200b", "\u2060", "\u200e", "\u202e", "\u00ad", "\x00"]
+    UNSEEN += ["\x7f", "\ufe0f"]
+    # The spaces of Unicode, which are the white space of the category Zs,
+    # and the two joiners: part of a name inside it and not at its ends.
+    SPACES = [w for w in WHITE if unicodedata.category(w) == "Zs"]
+    JOINERS = ["\u200c", "\u200d"]
     # Letters with and without marks, letters whose case folding is longer
     # than the letter, combining marks, digits and punctuation.
     LETTERS = list("aAeEkKs(/.-_1") + ["\u00e9", "\u00c5", "\u212b", "\u2126", "\u01c6"]
@@ -2427,39 +2499,63 @@ class AnnotationFormatConversionTests(InputCheckTests):
         ]
 
     @staticmethod
-    def name_form(text):
-        """Return the form of a name, None for a blank one, ValueError otherwise.
-
-        docs/skill-contract.md, "Text", written out a second time: the text
-        without the white space at its ends, in NFC, is a name when it has at
-        most 1000 characters that all show and single spaces between its words.
-        """
+    def core(text):
+        """Return a text without the white space at its ends, in NFC."""
         start, stop = 0, len(text)
         while start < stop and text[start].isspace():
             start += 1
         while stop > start and text[stop - 1].isspace():
             stop -= 1
-        core = unicodedata.normalize("NFC", text[start:stop])
-        if len(core) > 1000 or not core.isprintable():
+        return unicodedata.normalize("NFC", text[start:stop])
+
+    @classmethod
+    def name_form(cls, text):
+        """Return the form of a name, None for a blank one, ValueError otherwise.
+
+        docs/skill-contract.md, "Text", written out a second time: the text
+        without the white space at its ends, in NFC, is a name when it has at
+        most 1000 characters and first_fault of the scaffold, which goes by
+        the Unicode category of each character, finds none at fault.
+        """
+        core = cls.core(text)
+        if len(core) > 1000 or first_fault(core):
             return ValueError
-        return (core or None) if core == " ".join(core.split()) else ValueError
+        return core or None
+
+    @classmethod
+    def refusal(cls, where, text):
+        """Return the error for a text that is not blank and is no name."""
+        core = cls.core(text)
+        if len(core) > 1000:
+            return f"{where} must be at most 1000 characters"
+        return fault_text(where, core)
 
     def test_a_name_has_one_form(self):
         # docs/skill-contract.md, "Text". By property, against the second
         # writing above, on generated texts that mix letters, combining
-        # marks, spaces, every kind of white space and characters that do
-        # not show: a text is either refused in both of its Unicode
-        # spellings, or both give one form. That form is a fixed point, is
+        # marks, spaces, joiners, every kind of white space and characters
+        # that are no part of a name: a text is either refused in both of
+        # its Unicode spellings, with one error that names the first such
+        # character, or both give one form. That form is a fixed point, is
         # in NFC, and does not change with white space at either end.
         self.assertGreaterEqual(len(self.WHITE), 25)
         for known in "\t\n\x0b\x0c\x1c\x85\u00a0\u2028\u3000":
             self.assertIn(known, self.WHITE)
+        # By hand, from the list of docs/skill-contract.md: the 17 spaces.
+        spaces = " \u00a0\u1680\u202f\u205f\u3000"
+        spaces += "".join(map(chr, range(0x2000, 0x200B)))
+        self.assertEqual(sorted(self.SPACES), sorted(spaces))
+        self.assertEqual(self.SPACES[0], " ")
         form = load(self.NAME).__globals__["form"]
         generated = random.Random(4)
         plain = self.texts(3000, self.LETTERS + [" "] * 4)
-        hostile = self.texts(3000, self.LETTERS + self.WHITE + self.UNSEEN)
+        inside = self.texts(3000, self.LETTERS + self.SPACES + self.JOINERS * 4)
+        hostile = self.LETTERS + self.WHITE + self.UNSEEN + self.JOINERS
+        hostile = self.texts(3000, hostile)
         kinds = {"name": 0, "blank": 0, "refused": 0}
-        for text in plain + hostile:
+        held = {"another space": 0, "two spaces in a row": 0, "a joiner": 0}
+        held["a joiner at an end"] = 0
+        for text in plain + inside + hostile:
             with self.subTest(text=text):
                 want = self.name_form(text)
                 spellings = [
@@ -2468,9 +2564,12 @@ class AnnotationFormatConversionTests(InputCheckTests):
                 ]
                 if want is ValueError:
                     kinds["refused"] += 1
+                    wrong = self.refusal("x", text)
+                    held["a joiner at an end"] += wrong.endswith("at an end of it")
                     for spelling in spellings:
-                        with self.assertRaises(ValueError):
+                        with self.assertRaises(ValueError) as caught:
                             form(spelling, "x")
+                        self.assertEqual(str(caught.exception), wrong)
                     continue
                 kinds["name" if want else "blank"] += 1
                 ends = generated.choice(self.WHITE), generated.choice(self.WHITE)
@@ -2479,40 +2578,70 @@ class AnnotationFormatConversionTests(InputCheckTests):
                 if want:
                     self.assertEqual(form(want, "x"), want)
                     self.assertEqual(unicodedata.normalize("NFC", want), want)
-        # The loop must not pass on texts of one kind.
-        for kind, count in kinds.items():
+                    spaces = [c in self.SPACES for c in want]
+                    held["another space"] += any(c in want for c in self.SPACES[1:])
+                    pairs = itertools.pairwise(spaces)
+                    held["two spaces in a row"] += any(map(all, pairs))
+                    held["a joiner"] += any(j in want for j in self.JOINERS)
+        # The loop must not pass on texts of one kind, or on names without
+        # what the rule is about.
+        for kind, count in (kinds | held).items():
             self.assertGreater(count, 400, kind)
-        # By hand: case and every character of a name count.
+        # By hand: case and every character of a name count. A space of
+        # any kind, several of them and a joiner inside a name are part of
+        # it and are not changed.
         self.assertEqual(form(" cafe\u0301.wav\u3000", "x"), "caf\u00e9.wav")
         self.assertEqual(form("\u00a0a b\u2003", "x"), "a b")
         self.assertNotEqual(form("A.wav", "x"), form("a.wav", "x"))
+        for name in ("a\u00a0b", "a  b", "a\u3000b", "a \u00a0\u3000b", "a\u200cb"):
+            self.assertEqual(form(name, "x"), name)
+        for name in ("a\u200d\u200cb", "a \u200d b", *REAL_NAMES.values()):
+            self.assertEqual(form(name, "x"), name)
         for blank in ("", " ", "\u00a0", "\u2003\t", "\x1c\n"):
             self.assertIsNone(form(blank, "x"))
-        # Not blank and no name: a character that does not show, wherever
-        # it stands, white space inside that is not one space, and a text
-        # of more than 1000 characters. The message names the place.
+        # Not blank and no name: a character that is no part of one,
+        # wherever it stands, white space inside that is no space, a
+        # joiner at an end, also beside a space, and a text of more than
+        # 1000 characters. By hand: the error names the first such
+        # character by its place, counted from 1 in NFC, and its code
+        # point.
         refused = [
-            "a\u200b.wav",
-            "\ufeffa.wav",
-            "a.wav\u200b",
-            "\u200b",
-            "\x00",
-            "\x7f",
+            ("a\u200b.wav", "character 2 of 6, U+200B, is no part of a name"),
+            ("\ufeffa.wav", "character 1 of 6, U+FEFF, is no part of a name"),
+            ("a.wav\u200b", "character 6 of 6, U+200B, is no part of a name"),
+            ("\u200b", "character 1 of 1, U+200B, is no part of a name"),
+            ("\x00", "character 1 of 1, U+0000, is no part of a name"),
+            ("\x7f", "character 1 of 1, U+007F, is no part of a name"),
+            ("a\tb", "character 2 of 3, U+0009, is no part of a name"),
+            ("a\nb", "character 2 of 3, U+000A, is no part of a name"),
+            ("a\u2028b", "character 2 of 3, U+2028, is no part of a name"),
+            ("a\u00adb", "character 2 of 3, U+00AD, is no part of a name"),
+            ("\u2060", "character 1 of 1, U+2060, is no part of a name"),
+            ("a\ufe0f", "character 2 of 2, U+FE0F, is no part of a name"),
+            ("a\u034fb\u200b", "character 2 of 4, U+034F, is no part of a name"),
+            ("e\u0301\u200bx", "character 2 of 3, U+200B, is no part of a name"),
+            ("a\U000e0001", "character 2 of 2, U+E0001, is no part of a name"),
         ]
+        end = "is no part of a name at an end of it"
         refused += [
-            "a\u00a0b",
-            "a  b",
-            "a\tb",
-            "a\nb",
-            "a\u3000b",
-            "a\u00adb",
-            "\u2060",
+            ("\u200ca", f"character 1 of 2, U+200C, {end}"),
+            ("a\u200d", f"character 2 of 2, U+200D, {end}"),
+            ("\u200d", f"character 1 of 1, U+200D, {end}"),
+            ("a \u200d", f"character 3 of 3, U+200D, {end}"),
+            (" \u200d a ", f"character 1 of 3, U+200D, {end}"),
+            ("a\tb\u200d", "character 2 of 4, U+0009, is no part of a name"),
         ]
-        refused += ["a" * 1001, "e\u0301" * 1001]
-        for text in refused:
-            with self.subTest(refused=text[:9]):
-                with self.assertRaisesRegex(ValueError, "^row 5: File must be at most"):
+        for text, wrong in refused:
+            with self.subTest(refused=text):
+                with self.assertRaises(ValueError) as caught:
                     form(text, "row 5: File")
+                self.assertEqual(str(caught.exception), f"row 5: File: {wrong}")
+        for text in ("a" * 1001, "e\u0301" * 1001, "\u200b" * 1001):
+            with self.subTest(refused=text[:9]):
+                with self.assertRaises(ValueError) as caught:
+                    form(text, "row 5: File")
+                wrong = "row 5: File must be at most 1000 characters"
+                self.assertEqual(str(caught.exception), wrong)
         # By hand: the length is counted in NFC. 1000 letters e, each with a
         # combining acute accent, are 2000 code points and 1000 characters.
         self.assertEqual(form("a" * 1000, "x"), "a" * 1000)
@@ -2562,6 +2691,14 @@ class AnnotationFormatConversionTests(InputCheckTests):
         key = self.CARRIED.get(place)
         return output["events"][0][key] if key else None
 
+    def where(self, place):
+        """Return how an error names a place where a name is read."""
+        if place in self.NAMES_OF_THE_CALLER:
+            return place
+        if place in ("a header cell", "the label"):
+            return f"row 1: {place}"
+        return f"row 2: {place}"
+
     def test_every_name_is_read_in_that_form(self):
         # docs/skill-contract.md, "Text": every name that the helper reads
         # is put in its one form where it is read, and that form is what
@@ -2573,16 +2710,33 @@ class AnnotationFormatConversionTests(InputCheckTests):
         analyze = load(self.NAME)
         written, want = "cafe\u0301 x", "caf\u00e9 x"
         in_a_line = [w for w in self.WHITE if w not in "\t\n\r"]
+        names = [(written, want), (want, want), ("a" * 1000, "a" * 1000)]
+        # By hand: 1000 characters are a name, counted in NFC.
+        names.append(("e\u0301" * 1000, "\u00e9" * 1000))
+        # A space of any kind and a joiner are part of a name inside it,
+        # and so are several together. By hand, from UnicodeData.txt: NFC
+        # writes the en quad U+2000 as the en space U+2002 and the em quad
+        # U+2001 as the em space U+2003, and every other space as it is.
+        for s in self.SPACES + self.JOINERS:
+            same = {"\u2000": "\u2002", "\u2001": "\u2003"}.get(s, s)
+            self.assertEqual(unicodedata.normalize("NFC", s), same)
+            names.append((f"a{s}b", f"a{same}b"))
+            names.append((f"a{s}{s} {s}b", f"a{same}{same} {same}b"))
+        # No name: a character that is no part of one at either end or
+        # inside, white space inside that is no space, a joiner at an end
+        # and 1001 characters. The error names the place and, but for the
+        # length, the first such character: `refusal` above says which.
+        hostile = [f"a{w}b" for w in in_a_line if w not in self.SPACES]
+        for u in self.UNSEEN:
+            hostile += [u + written, written + u, f"ca{u}fe", u]
+        for j in self.JOINERS:
+            hostile += [j + written, written + j, j, f"{j}a b{j}"]
+        hostile += ["a" * 1001, "e\u0301" * 1001]
+        self.assertEqual(len(names), 4 + 2 * 19)
+        self.assertEqual(len(hostile), 9 + 4 * 9 + 4 * 2 + 2)
         for place in self.CELLS_OF_NAMES + self.NAMES_OF_THE_CALLER:
-            where = f"row 2: {place}"
-            if place in self.NAMES_OF_THE_CALLER:
-                where = place
-            elif place in ("a header cell", "the label"):
-                where = f"row 1: {place}"
+            where = self.where(place)
             shows = place == "a header cell" or place in self.CARRIED
-            names = [(written, want), (want, want), ("a" * 1000, "a" * 1000)]
-            # By hand: 1000 characters are a name, counted in NFC.
-            names.append(("e\u0301" * 1000, "\u00e9" * 1000))
             for text, form in names:
                 with self.subTest(place=place, text=text[:9]):
                     output = analyze(self.name_at(place, text))
@@ -2603,69 +2757,357 @@ class AnnotationFormatConversionTests(InputCheckTests):
                     self.assertEqual(
                         self.carried(output, place), want if shows else None
                     )
-            # No name: a character that does not show at either end or
-            # inside, white space inside other than one space, and 1001
-            # characters. The error names the place.
-            wrong = f"^{re.escape(where)} must be at most 1000 characters that all"
-            hostile = [f"a{w}b" for w in in_a_line if w != " "] + ["a  b"]
-            for u in self.UNSEEN:
-                hostile += [u + written, written + u, f"ca{u}fe", u]
-            hostile += ["a" * 1001, "e\u0301" * 1001]
             for text in hostile:
                 with self.subTest(place=place, text=text[:9]):
-                    with self.assertRaisesRegex(ValueError, wrong):
+                    with self.assertRaises(ValueError) as caught:
                         analyze(self.name_at(place, text))
+                    self.assertEqual(str(caught.exception), self.refusal(where, text))
+
+    def test_names_as_they_are_really_written_are_converted(self):
+        # The last review: a Persian word and a Persian folder with the
+        # zero-width non-joiner U+200C, a Sinhala file name with the joiner
+        # U+200D, a Japanese file name with the ideographic space U+3000
+        # and a file name with two spaces in a row were refused. Each is a
+        # name at every place where one is read, and the output carries it
+        # as it is written: it is in NFC and has no white space at an end.
+        analyze = load(self.NAME)
+        self.assertEqual(len(REAL_NAMES), 5)
+        for said, name in REAL_NAMES.items():
+            self.assertEqual(unicodedata.normalize("NFC", name), name)
+            self.assertEqual(name.strip(), name)
+            for place in self.CELLS_OF_NAMES + self.NAMES_OF_THE_CALLER:
+                with self.subTest(name=said, place=place):
+                    output = analyze(self.name_at(place, name))
+                    self.assert_outcome(output, "pass")
+                    shows = place == "a header cell" or place in self.CARRIED
+                    self.assertEqual(
+                        self.carried(output, place), name if shows else None
+                    )
+            # By hand: a table with Begin Path and no Begin File, whose
+            # label column is called by the name as well. The path is the
+            # recording of the event of line 2, and no column is left out.
+            with self.subTest(name=said, place="Begin Path alone"):
+                table = self.tsv(
+                    (*self.TIMES, "Begin Path", name), ("1", "2", name, name)
+                )
+                output = self.convert("raven", table, label_column=name)
+                self.assert_outcome(output, "pass")
+                event = self.event(2, 1.0, 2.0, label=name, recording=name)
+                self.assert_events(output, [event])
+        # By hand: the five names as the files and the species of five
+        # detections of one csv result, on lines 2 to 6. No two of them
+        # look alike, so they are five recordings and five labels.
+        rows = [
+            f'{k},{k + 1},"{name}",b,0.5,"{name}"'
+            for k, name in enumerate(REAL_NAMES.values())
+        ]
+        table = "\n".join((self.BIRDNET_HEADER, *rows))
+        output = self.convert("birdnet", table, source_files=5)
+        self.assert_outcome(output, "pass")
+        events = [
+            self.event(2 + k, float(k), k + 1.0, None, None, name, 0.5, name)
+            for k, name in enumerate(REAL_NAMES.values())
+        ]
+        self.assert_events(output, events, ["Common name"])
+
+    def test_two_names_that_look_alike_are_refused_together(self):
+        # docs/skill-contract.md, "Text": two names of one kind that differ
+        # and have one look, which is the name without its joiners and
+        # with each run of spaces as one space, are neither two things nor
+        # one: the input is malformed, and the error shows both, the one
+        # that is first by code points first, with what does not show
+        # written as an escape. By hand, for each pair: where the two
+        # first differ, the space U+0020 is before every letter and digit,
+        # and a letter is before U+00A0, U+200C, U+200D, U+2003 and U+3000.
+        analyze = load(self.NAME)
+        pairs = [
+            ("rec 01.wav", "rec  01.wav", r"'rec  01.wav' and 'rec 01.wav'"),
+            ("ab", "a\u200cb", r"'ab' and 'a\u200cb'"),
+            ("a\u200db", "ab", r"'ab' and 'a\u200db'"),
+            ("a\u200cb", "a\u200db", r"'a\u200cb' and 'a\u200db'"),
+            ("a\u00a0b", "a b", r"'a b' and 'a\xa0b'"),
+            ("a b", "a\u3000b", r"'a b' and 'a\u3000b'"),
+            # Without its joiner the first is `e` and a combining accent,
+            # which is the one letter of the second in NFC.
+            ("e\u200c\u0301", "\u00e9", "'e\\u200c\u0301' and '\u00e9'"),
+            # In NFD and with an em space: the error shows the form in NFC.
+            (
+                "caf\u00e9 x",
+                "cafe\u0301\u2003x",
+                "'caf\u00e9 x' and 'caf\u00e9\\u2003x'",
+            ),
+            # Names as they are really written, beside the same name
+            # without its joiner, or with one space for two.
+            (
+                REAL_NAMES["a file name with two spaces"],
+                "rec 01.wav",
+                r"'rec  01.wav' and 'rec 01.wav'",
+            ),
+            (
+                REAL_NAMES["a Japanese file name with U+3000"],
+                "\u9332\u97f3 01.wav",
+                "'\u9332\u97f3 01.wav' and '\u9332\u97f3\\u300001.wav'",
+            ),
+            (
+                REAL_NAMES["a Persian word with U+200C"],
+                "\u0645\u06cc\u062e\u0648\u0627\u0646\u062f",
+                (
+                    "'\u0645\u06cc\u062e\u0648\u0627\u0646\u062f' and "
+                    "'\u0645\u06cc\\u200c\u062e\u0648\u0627\u0646\u062f'"
+                ),
+            ),
+        ]
+
+        def tables(a, b):
+            """Return, for each kind of name, the inputs whose lines 2 and 3 (in a
+            label file 1 and 2) hold the names a and b of that kind."""
+            offset = (*self.TIMES, "File Offset (s)")
+            raven = {"format": "raven", "source_files": 2}
+            one = {"format": "raven", "source_files": 1}  # No file column.
+            csv_rows = '0,3,"{}",b,0.5,"{}"\n3,6,"{}",b,0.5,"{}"\n'
+            birdnet = {"format": "birdnet", "source_files": 2}
+
+            def tsv(header, *last):
+                rows = [("1", "2", "1", last[0]), ("3", "4", "3", last[1])]
+                return self.tsv((*offset, *header), *rows)
+
+            def csv_result(*cells):
+                return self.BIRDNET_HEADER + "\n" + csv_rows.format(*cells)
+
+            # Two recordings are named by the file column that holds them.
+            yield "Begin File", dict(raven, table=tsv(["Begin File"], a, b))
+            yield "Begin Path", dict(raven, table=tsv(["Begin Path"], a, b))
+            yield "File", dict(birdnet, table=csv_result("x", a, "x", b))
+            yield "label", dict(one, table=tsv(["Call"], a, b), label_column="Call")
+            yield "label", dict(birdnet, table=csv_result(a, "f.wav", b, "f.wav"))
+            labels = f"1\t2\t{a}\n3\t4\t{b}\n"
+            yield "label", {"format": "audacity", "table": labels, "source_files": 1}
+            yield "Selection", dict(one, table=tsv(["Selection"], a, b))
+
+        for first, second, shown in pairs:
+            form = [unicodedata.normalize("NFC", name) for name in (first, second)]
+            self.assertNotEqual(*form)
+            self.assertEqual(look_of(form[0]), look_of(form[1]))
+            for a, b in ((first, second), (second, first)):
+                for kind, data in tables(a, b):
+                    with self.subTest(kind=kind, a=a, b=b, format=data["format"]):
+                        wrong = f"{kind} {shown} differ only in spaces or joiners"
+                        with self.assertRaises(ValueError) as caught:
+                            analyze(dict(data, recording={"duration_s": 60}))
+                        self.assertEqual(str(caught.exception), wrong)
+            # Each of the two is a name: beside a name of another look,
+            # or beside itself in the other Unicode spelling, the table is
+            # converted and the events hold the form of each cell.
+            other = unicodedata.normalize("NFD", first)
+            for a, b in ((first, "zz"), ("zz", second), (first, other)):
+                for kind, data in tables(a, b):
+                    if kind == "Selection" and b == other:
+                        continue  # Two rows of one selection whose times differ.
+                    with self.subTest(kind=kind, a=a, b=b, format=data["format"]):
+                        output = analyze(dict(data, recording={"duration_s": 60}))
+                        self.assert_outcome(output, "pass")
+                        self.assertEqual(len(output["events"]), 2)
+                        if kind != "Selection":
+                            key = "label" if kind == "label" else "recording"
+                            names = [event[key] for event in output["events"]]
+                            want = [unicodedata.normalize("NFC", x) for x in (a, b)]
+                            self.assertEqual(names, want)
+        # Names of two kinds are not compared: a recording, a label and a
+        # selection that look alike are no pair. By hand: one event.
+        header = ("Selection", *self.TIMES, "Begin File", "Call")
+        table = self.tsv(header, ("a b", "1", "2", "a\u00a0b", "a  b"))
+        output = self.convert("raven", table, label_column="Call")
+        self.assert_outcome(output, "pass")
+        event = self.event(2, 1.0, 2.0, label="a  b", recording="a\u00a0b")
+        self.assert_events(output, [event])
+        # A pair is malformed whatever else the rows hold: here line 3 is
+        # a point as well, which alone is a finding.
+        table = self.BIRDNET_HEADER + "\n0,3,x,b,0.5,ab\n3,3,x,b,0.5,a\u200cb\n"
+        wrong = r"File 'ab' and 'a\u200cb' differ only in spaces or joiners"
+        with self.assertRaises(ValueError) as caught:
+            self.convert("birdnet", table, source_files=2)
+        self.assertEqual(str(caught.exception), wrong)
+        # More than two names of one look: the error shows the first two
+        # by code points, whatever the order of the rows. By hand: `a b`
+        # is before `a\xa0b`, which is before `a\u2003b`.
+        for order in itertools.permutations(("a\u2003b", "a b", "a\u00a0b")):
+            with self.subTest(order=order):
+                table = "".join(f"1\t2\t{label}\n" for label in order)
+                wrong = r"label 'a b' and 'a\xa0b' differ only in spaces or joiners"
+                with self.assertRaises(ValueError) as caught:
+                    self.convert("audacity", table)
+                self.assertEqual(str(caught.exception), wrong)
+        # The error shows two names of 1000 characters at most, each
+        # character written as six at most here. By hand: `x`, 998 joiners
+        # and `y` beside `xy`.
+        long = "x" + "\u200d" * 998 + "y"
+        table = f"1\t2\txy\n3\t4\t{long}\n"
+        with self.assertRaises(ValueError) as caught:
+            self.convert("audacity", table)
+        wrong = (
+            "label 'xy' and 'x"
+            + "\\u200d" * 998
+            + "y' differ only in spaces or joiners"
+        )
+        self.assertEqual(str(caught.exception), wrong)
+        # The cells of a file column are compared before the recordings
+        # are counted, so a table that would not be converted for another
+        # reason is refused as well, and no reason counts the two as two
+        # recordings. Here: two file cells without a file offset.
+        rows = ("1", "2", "ab"), ("3", "4", "a\u200cb")
+        wrong = r"Begin File 'ab' and 'a\u200cb' differ only in spaces or joiners"
+        with self.assertRaises(ValueError) as caught:
+            self.convert("raven", self.tsv((*self.TIMES, "Begin File"), *rows))
+        self.assertEqual(str(caught.exception), wrong)
+        # `Begin Path` beside `Begin File` is compared too. By hand: the
+        # two paths first differ after `/a `, where a space is before `b`.
+        both = (*self.TIMES, "File Offset (s)", "Begin File", "Begin Path")
+        wrong = "Begin Path '/a  b/f' and '/a b/f' differ only in spaces or joiners"
+        for names in (("x.wav", "y.wav"), ("x.wav", "x.wav")):
+            with self.subTest(names=names):
+                rows = [("1", "2", "1", names[0], "/a b/f")]
+                rows.append(("3", "4", "3", names[1], "/a  b/f"))
+                with self.assertRaises(ValueError) as caught:
+                    self.convert("raven", self.tsv(both, *rows), source_files=2)
+                self.assertEqual(str(caught.exception), wrong)
+        # A file cell and a path that look alike are of two kinds.
+        rows = [("1", "2", "1", "a b", "a  b")]
+        self.assert_outcome(self.convert("raven", self.tsv(both, *rows)), "pass")
+        # The labels and the `Selection` cells are read only in a table
+        # that is converted, as every cell that is not a file cell: here
+        # source_files is above 1 and the table names no file.
+        rows = ("ab", "1", "2", "ab"), ("a\u200cb", "3", "4", "a\u200cb")
+        table = self.tsv(("Selection", *self.TIMES, "Call"), *rows)
+        output = self.convert("raven", table, source_files=2, label_column="Call")
+        self.assert_not_read(output)
+        reason = "source_files is above 1 without Begin File and File Offset (s)"
+        self.assertEqual(output["reasons"], [reason])
+
+    def test_the_error_for_a_name_gives_the_place_and_the_code_point(self):
+        # docs/skill-contract.md, "Text": the error for a text that is no
+        # name says what to change, in the same words wherever the name is
+        # read. By hand: `meadow`, a soft hyphen and `-01.wav` are 6 + 1 +
+        # 7 = 14 characters, and the soft hyphen U+00AD is the seventh.
+        analyze = load(self.NAME)
+        for place in self.CELLS_OF_NAMES + self.NAMES_OF_THE_CALLER:
+            for text, wrong in [
+                (
+                    "meadow\u00ad-01.wav",
+                    "character 7 of 14, U+00AD, is no part of a name",
+                ),
+                # The place is counted in NFC: é is one character.
+                (
+                    "cafe\u0301\u200b.wav",
+                    "character 5 of 9, U+200B, is no part of a name",
+                ),
+                # The first of two is named.
+                ("a\u200b\x00b", "character 2 of 4, U+200B, is no part of a name"),
+                # A code point above U+FFFF has five digits.
+                ("ab\U000e0001", "character 3 of 3, U+E0001, is no part of a name"),
+                (
+                    "\u200dab",
+                    "character 1 of 3, U+200D, is no part of a name at an end of it",
+                ),
+                (
+                    "ab\u200c",
+                    "character 3 of 3, U+200C, is no part of a name at an end of it",
+                ),
+            ]:
+                with self.subTest(place=place, text=text):
+                    with self.assertRaises(ValueError) as caught:
+                        analyze(self.name_at(place, text))
+                    self.assertEqual(
+                        str(caught.exception), f"{self.where(place)}: {wrong}"
+                    )
+        # A cell is read without the white space around it, and the place
+        # is counted in what is left: by hand, the tab-separated cell
+        # `  a<U+00AD>b ` is three characters, the soft hyphen the second.
+        table = self.tsv((*self.TIMES, "Begin File"), ("1", "2", "  a\u00adb\u3000"))
+        wrong = "row 2: Begin File: character 2 of 3, U+00AD, is no part of a name"
+        with self.assertRaises(ValueError) as caught:
+            self.convert("raven", table)
+        self.assertEqual(str(caught.exception), wrong)
 
     def test_a_header_is_found_with_white_space_around_it_and_refused_otherwise(self):
         # The fourth external review: a no-break space after High Freq (Hz)
         # left the column out, and its check with it. By hand: 26000 Hz is
         # above half of 48000 Hz, which is the one finding of line 2, and
         # every column is carried. Each kind of white space stands at
-        # either end of the name: the cell is read without it. In place of
-        # the space inside the name, and for a character that does not show
-        # at either end or inside a word, the header cell is no name, which
-        # is malformed: no column is left out in silence. A tab and the two
-        # line ends cannot stand in a cell of a tab-separated line.
+        # either end of the name: the cell is read without it. No column
+        # is left out in silence in any other case. With another space, or
+        # two, in place of the space inside the name, and with a joiner
+        # inside a word, the cell is another name with the letters of High
+        # Freq (Hz): the table is not converted, and the reason shows the
+        # name in NFC. With white space that is no space in that place,
+        # with a character that is no part of a name at either end or
+        # inside a word, and with a joiner at an end, the header cell is
+        # no name, which is malformed. A tab and the two line ends cannot
+        # stand in a cell of a tab-separated line.
         analyze = load(self.NAME)
         reason = "row 2: 26000.000000 Hz is above half the sample rate 48000.000000 Hz"
         raven = (*self.TIMES, "Low Freq (Hz)")
         in_a_line = [w for w in self.WHITE if w not in "\t\n\r"]
         name = "High Freq (Hz)"
-        found, refused = [], ["High  Freq (Hz)"]
+        cell = (
+            "row 1: a header cell: character {} of {}, U+{:04X}, is no part of a name"
+        )
+        found, other, refused = [], ["High  Freq (Hz)"], {}
         for w in in_a_line:
             found += [name + w, w + name, f"{w} {name}{w}{w}"]
-            refused += [name.replace(" ", w, 1)] * (w != " ")
-        for u in self.UNSEEN:
-            refused += [name + u, u + name, f"Hi{u}gh Freq (Hz)"]
-        for name in found + refused:
+            if w in self.SPACES:
+                other += [name.replace(" ", w, 1)] * (w != " ")
+            else:
+                # By hand: the fifth of the 14 characters of the name.
+                refused[name.replace(" ", w, 1)] = cell.format(5, 14, ord(w))
+        for u in self.UNSEEN + self.JOINERS:
+            # By hand: 15 characters with the one more, which is the last,
+            # the first or the third of them.
+            end = " at an end of it" if u in self.JOINERS else ""
+            refused[name + u] = cell.format(15, 15, ord(u)) + end
+            refused[u + name] = cell.format(1, 15, ord(u)) + end
+            if u in self.JOINERS:
+                other.append(f"Hi{u}gh Freq (Hz)")
+            else:
+                refused[f"Hi{u}gh Freq (Hz)"] = cell.format(3, 15, ord(u))
+        self.assertEqual((len(found), len(other)), (3 * 26, 1 + 16 + 2))
+        self.assertEqual(len(refused), 9 + 3 * 9 + 2 * 2)
+        for name in found + other + [*refused]:
             with self.subTest(name=name):
                 table = self.tsv((*raven, name), ("1", "2", "100", "26000"))
                 data = {"format": "raven", "table": table, "source_files": 1}
                 data["recording"] = dict(self.RECORDING)
                 if name in refused:
-                    with self.assertRaisesRegex(
-                        ValueError, "^row 1: a header cell must"
-                    ):
+                    with self.assertRaises(ValueError) as caught:
                         analyze(data)
+                    self.assertEqual(str(caught.exception), refused[name])
                     continue
                 output = analyze(data)
+                if name in other:
+                    spelled = unicodedata.normalize("NFC", name)
+                    near = f"column {spelled!r} is not read: it is not 'High Freq (Hz)'"
+                    self.assert_not_read(output)
+                    self.assertEqual(output["reasons"], [near])
+                    continue
                 self.assert_outcome(output, "finding")
                 self.assertEqual(output["reasons"], [reason])
                 self.assert_events(output, [self.event(2, 1.0, 2.0, 100.0, 26000.0)])
         # A csv header in quotes may hold a tab and a line end as well. By
         # hand: the score of the detection on the line after the header is
-        # 0.5; the header takes two lines where it holds a line end.
-        for w in self.WHITE + self.UNSEEN:
+        # 0.5; the header takes two lines where it holds a line end. A
+        # character that is no white space is the first of the twelve of
+        # the cell.
+        for w in self.WHITE + self.UNSEEN + self.JOINERS:
             with self.subTest(confidence=w):
                 quoted = f'"{w}Confidence{w}"'
                 header = self.BIRDNET_HEADER.replace("Confidence", quoted)
                 data = {"format": "birdnet", "table": header + self.DETECTION}
                 data.update(source_files=1, recording=dict(self.RECORDING))
-                if w in self.UNSEEN:
-                    with self.assertRaisesRegex(
-                        ValueError, "^row 1: a header cell must"
-                    ):
+                if w not in self.WHITE:
+                    end = " at an end of it" if w in self.JOINERS else ""
+                    with self.assertRaises(ValueError) as caught:
                         analyze(data)
+                    wrong = cell.format(1, 12, ord(w)) + end
+                    self.assertEqual(str(caught.exception), wrong)
                     continue
                 output = analyze(data)
                 self.assert_outcome(output, "pass")
@@ -2756,13 +3198,14 @@ class AnnotationFormatConversionTests(InputCheckTests):
         # hand: each row is a point at 1 s, which is one finding, on lines
         # 2 to n + 1 under the header. Every row is still an event.
         point = "row {}: start 1.000000000 s is not before end 1.000000000 s"
+        more = "more rows whose start is not before the end are not listed"
         for n, rest in [(19, 0), (20, 0), (21, 1), (25, 5), (500, 480)]:
             with self.subTest(findings=n):
                 output = self.convert("raven", self.tsv(self.TIMES, *[("1", "1")] * n))
                 self.assert_outcome(output, "finding")
                 listed = [point.format(2 + k) for k in range(min(n, 20))]
                 if rest:
-                    listed.append(f"{rest} more findings of rows are not listed")
+                    listed.append(f"{rest} {more}")
                 self.assertEqual(output["reasons"], listed)
                 self.assertEqual(len(output["events"]), n)
         # By hand: 25 points in two files of a csv result that is declared
@@ -2774,7 +3217,7 @@ class AnnotationFormatConversionTests(InputCheckTests):
         output = self.convert("birdnet", table, recording=None)
         self.assert_outcome(output, "finding")
         listed = [point.format(2 + k) for k in range(20)]
-        listed.append("5 more findings of rows are not listed")
+        listed.append(f"5 {more}")
         listed.append(
             "the rows are of 2 recordings, more than source_files, which is 1"
         )
@@ -2789,10 +3232,190 @@ class AnnotationFormatConversionTests(InputCheckTests):
                 output = self.convert("raven", self.tsv(header, ("1", "2")))
                 listed = [near] * 20
                 if rest:
-                    more = "columns named like one that is read are not listed"
-                    listed.append(f"{rest} more {more}")
+                    alike = "columns named like one that is read are not listed"
+                    listed.append(f"{rest} more {alike}")
                 self.assert_not_read(output)
                 self.assertEqual(output["reasons"], listed)
+
+    # The eight kinds of findings of rows, each with a row that has that
+    # one finding and no other in a recording of 60 s at 48000 Hz, the text
+    # of the finding after its row, and the words of the line that counts
+    # those that are not listed. A row is a selection number, a begin and
+    # an end time, a low and a high frequency, and then nothing or one cell
+    # more. The first two kinds are found when the table is read, and stand
+    # before the findings of the events.
+    ROW_KINDS = (
+        (
+            ("1", "2", "100", "200", "x"),
+            "a cell stands after the last column of the header",
+            "rows with a cell after the last column",
+        ),
+        (
+            ("1", "2", "100", "200"),  # And a second row that ends at 3 s.
+            "of one selection disagree",
+            "selections whose rows disagree",
+        ),
+        (
+            ("-1", "2", "100", "200"),
+            "start -1.000000000 s is before the start of the recording",
+            "rows that start before the recording",
+        ),
+        (
+            ("1", "1", "100", "200"),
+            "start 1.000000000 s is not before end 1.000000000 s",
+            "rows whose start is not before the end",
+        ),
+        (
+            ("1", "61", "100", "200"),
+            "end 61.000000000 s is past the duration 60.000000000 s",
+            "rows that end past the duration",
+        ),
+        (
+            ("1", "2", "-5", "200"),
+            "frequency -5.000000 Hz is below zero",
+            "rows with a frequency below zero",
+        ),
+        (
+            ("1", "2", "300", "200"),
+            "low frequency 300.000000 Hz is above the high one, 200.000000 Hz",
+            "rows with the low frequency above the high one",
+        ),
+        (
+            ("1", "2", "100", "30000"),
+            "30000.000000 Hz is above half the sample rate 48000.000000 Hz",
+            "rows with a frequency above half the sample rate",
+        ),
+    )
+
+    def rows_of_kinds(self, kinds):
+        """Return a Raven table with one finding of a kind for each number of
+        `kinds`, in that order, and the text of each finding.
+
+        By hand: the header is line 1 and the rows follow from line 2. Each
+        finding is of a selection of its own, numbered by its first line. A
+        selection that disagrees takes two lines, the second of which ends
+        at 3 s and not at 2 s.
+        """
+        header = ("Selection", *self.TIMES, "Low Freq (Hz)", "High Freq (Hz)")
+        rows, texts = [header], []
+        for kind in kinds:
+            cells, text, _ = self.ROW_KINDS[kind]
+            line = len(rows) + 1
+            rows.append((str(line), *cells))
+            if kind == 1:
+                rows.append((str(line), "1", "3", "100", "200"))
+                texts.append(f"rows {line} and {line + 1} {text}")
+            else:
+                texts.append(f"row {line}: {text}")
+        return self.tsv(*rows), texts
+
+    def test_each_kind_of_finding_has_its_own_twenty(self):
+        # docs/skill-contract.md, "Cost", and the last review: the 20 were
+        # counted over all the kinds together, so 20 point labels hid a
+        # later end past the duration. By hand, for n findings of each of
+        # the eight kinds of a row, with the kinds in the table in the
+        # order 7 to 0: the first 20 of each are listed, the cells after
+        # the last column first, then the selections that disagree, then
+        # the others in the order of the table, and after them one line
+        # for each kind counts the rest, the kinds in the order in which
+        # their first findings are listed. The table has 8n events and n
+        # rows collapsed.
+        order = (0, 1, 7, 6, 5, 4, 3, 2)
+        for n in (1, 20, 21, 25, 60):
+            with self.subTest(findings_of_each_kind=n):
+                kinds = [kind for kind in range(7, -1, -1) for _ in range(n)]
+                table, texts = self.rows_of_kinds(kinds)
+                by_kind = {
+                    k: [t for j, t in zip(kinds, texts) if j == k] for k in order
+                }
+                listed = [text for k in order for text in by_kind[k][:20]]
+                for k in order:
+                    if n > 20:
+                        listed.append(
+                            f"{n - 20} more {self.ROW_KINDS[k][2]} are not listed"
+                        )
+                output = self.convert("raven", table)
+                self.assert_outcome(output, "finding")
+                self.assertEqual(output["reasons"], listed)
+                self.assertEqual(len(output["events"]), 8 * n)
+                self.assertEqual(output["rows_collapsed"], n)
+        # By hand: with 60 of each kind, 160 findings are listed and
+        # eight lines count 40 each. The last counts the kind whose rows
+        # are the last of the events in the table, the starts before 0 s.
+        self.assertEqual(len(listed), 8 * 20 + 8)
+        counted = "40 more rows that start before the recording are not listed"
+        self.assertEqual(listed[-1], counted)
+        # One kind above 20 hides no other kind. By hand: 30 findings of
+        # one kind on the first lines, then 3 of each of the seven others
+        # in the order 0 to 7. The first 20 of the one kind and all 21 of
+        # the others are listed: the three cells after the last column
+        # first, then the three selections that disagree, then the
+        # findings of the events in the order of the table. One line
+        # counts the other 10.
+        for many in range(8):
+            with self.subTest(many=many):
+                others = [kind for kind in range(8) if kind != many for _ in range(3)]
+                table, texts = self.rows_of_kinds([many] * 30 + others)
+                of_many, others = texts[:20], texts[30:]
+                if many == 0:
+                    listed = of_many + others
+                elif many == 1:
+                    listed = others[:3] + of_many + others[3:]
+                else:
+                    listed = others[:6] + of_many + others[6:]
+                listed.append(f"10 more {self.ROW_KINDS[many][2]} are not listed")
+                output = self.convert("raven", table)
+                self.assert_outcome(output, "finding")
+                self.assertEqual(output["reasons"], listed)
+        # A table with 20 findings at most of each kind lists them all, in
+        # the order of the table. By hand: 20 points on the even lines
+        # from 2 to 40 and 20 ends past the duration on the odd lines from
+        # 3 to 41. With one more end past the duration, on line 42, the 40
+        # are listed as before and one line counts the one.
+        kinds = [3, 4] * 20
+        table, texts = self.rows_of_kinds(kinds)
+        self.assertEqual(texts[0], "row 2: " + self.ROW_KINDS[3][1])
+        self.assertEqual(texts[39], "row 41: " + self.ROW_KINDS[4][1])
+        output = self.convert("raven", table)
+        self.assert_outcome(output, "finding")
+        self.assertEqual(output["reasons"], texts)
+        table, more = self.rows_of_kinds([*kinds, 4])
+        self.assertEqual(more[:40], texts)
+        output = self.convert("raven", table)
+        self.assert_outcome(output, "finding")
+        counted = "1 more rows that end past the duration are not listed"
+        self.assertEqual(output["reasons"], [*texts, counted])
+        # One row with two findings has one of each kind. By hand: 21 rows
+        # that are a point at 61 s, past the duration of 60 s. The first 20
+        # rows show both findings, and each kind counts the last row.
+        header = ("Selection", *self.TIMES)
+        rows = [(str(k), "61", "61") for k in range(21)]
+        output = self.convert("raven", self.tsv(header, *rows))
+        listed = []
+        for line in range(2, 22):
+            listed.append(
+                f"row {line}: start 61.000000000 s is not before end 61.000000000 s"
+            )
+            listed.append(
+                f"row {line}: end 61.000000000 s is past the duration 60.000000000 s"
+            )
+        listed.append("1 more rows whose start is not before the end are not listed")
+        listed.append("1 more rows that end past the duration are not listed")
+        self.assert_outcome(output, "finding")
+        self.assertEqual(output["reasons"], listed)
+        # The input of the review, a label file: 20 points on lines 1 to
+        # 20, then a label on line 21 that ends at 61 s. Its finding is
+        # listed, and with a 21st point before it, it is listed still.
+        late = "row {}: end 61.000000000 s is past the duration 60.000000000 s"
+        point = "row {}: start 1.000000000 s is not before end 1.000000000 s"
+        output = self.convert("audacity", "1\t1\tx\n" * 20 + "1\t61\tx\n")
+        self.assert_outcome(output, "finding")
+        listed = [point.format(line) for line in range(1, 21)]
+        self.assertEqual(output["reasons"], [*listed, late.format(21)])
+        output = self.convert("audacity", "1\t1\tx\n" * 21 + "1\t61\tx\n")
+        self.assert_outcome(output, "finding")
+        counted = "1 more rows whose start is not before the end are not listed"
+        self.assertEqual(output["reasons"], [*listed, late.format(22), counted])
 
     def test_the_output_grows_no_faster_than_the_input(self):
         # docs/skill-contract.md, "Cost": the bytes of the output against
@@ -2899,7 +3522,7 @@ class AnnotationFormatConversionTests(InputCheckTests):
         # counts the other 1980.
         data = {"format": "raven", "table": "\t".join(["x"] * 2000) + "\n"}
         data["source_files"] = 1
-        wrong = "^label_column must be at most 1000 characters that all show"
+        wrong = "^label_column must be at most 1000 characters$"
         with self.assertRaisesRegex(ValueError, wrong):
             analyze(dict(data, label_column="X" + "-" * 2000))
         label = "X" + "-" * 999
@@ -2912,7 +3535,7 @@ class AnnotationFormatConversionTests(InputCheckTests):
         # A recording.name of 2000 characters stood in each of 2000 events:
         # 4.4 MB for 14 kB. A name has 1000 characters at most.
         data = {"format": "audacity", "table": "0\t1\n" * 2000, "source_files": 1}
-        wrong = "^recording.name must be at most 1000 characters that all show"
+        wrong = r"^recording\.name must be at most 1000 characters$"
         with self.assertRaisesRegex(ValueError, wrong):
             analyze(dict(data, recording={"name": "n" * 2000}))
         with self.assertRaisesRegex(ValueError, wrong):
@@ -2967,19 +3590,27 @@ class AnnotationFormatConversionTests(InputCheckTests):
                     wrong = f"^row 2: {re.escape(header[place])} is not a number: "
                     with self.assertRaisesRegex(ValueError, wrong):
                         analyze(dict(data, format="raven", table=self.tsv(header, bad)))
-        # A character that does not show is no white space. At either end
-        # of a cell it is part of the cell, and no number and no name holds
-        # it: the input is malformed, and the error names the line and the
-        # column of the one cell that has it.
-        for u in self.UNSEEN:
+        # A character that is no part of a name is no white space, and
+        # neither is a joiner. At either end of a cell it is part of the
+        # cell, and no number and no name holds it there: the input is
+        # malformed, and the error names the line and the column of the
+        # one cell that has it. By hand: the selection number, the file
+        # and the label are names, and the character is the first or the
+        # last of the cell, which is one longer with it. The other cells
+        # are numbers, and the error shows the cell as Python writes it.
+        for u in self.UNSEEN + self.JOINERS:
+            end = " at an end of it" if u in self.JOINERS else ""
             for place, cell in enumerate(plain):
-                for bad in (u + cell, cell + u):
+                for bad, at in ((u + cell, 1), (cell + u, len(cell) + 1)):
                     with self.subTest(unseen=u, place=place, cell=bad):
                         row = [*plain[:place], bad, *plain[place + 1 :]]
                         table = self.tsv(header, row)
-                        wrong = f"^row 2: {re.escape(header[place])} "
-                        wrong += "(is not a number|must be at most 1000 characters)"
-                        with self.assertRaisesRegex(ValueError, wrong):
+                        wrong = f"row 2: {header[place]} is not a number: {bad!r}"
+                        if header[place] in ("Selection", "Begin File", "Call"):
+                            wrong = f"row 2: {header[place]}: character {at} of "
+                            wrong += f"{len(cell) + 1}, U+{ord(u):04X}, "
+                            wrong += f"is no part of a name{end}"
+                        with self.assertRaises(ValueError) as caught:
                             analyze(
                                 dict(
                                     data,
@@ -2988,6 +3619,7 @@ class AnnotationFormatConversionTests(InputCheckTests):
                                     label_column="Call",
                                 )
                             )
+                        self.assertEqual(str(caught.exception), wrong)
             for fmt, table, wrong in [
                 ("audacity", f"1{u}\t2\tsong\n", "row 1: a time is not a number"),
                 (
@@ -3032,23 +3664,31 @@ class AnnotationFormatConversionTests(InputCheckTests):
         with self.assertRaises(ValueError) as caught:
             analyze({"format": "raven", "table": table, "source_files": 1})
         self.assertEqual(len(str(caught.exception)), 39 + 2 + 10 * 1000)
-        # A text that is no name shows its first 40 characters, of 5002 here.
-        text = "a\u200b" + "b" * 5000
-        start = "must be at most 1000 characters that all show, with single spaces: "
+        # A text that is no name is not shown at all: the error names one
+        # place and one code point, or the largest length. By hand: the
+        # zero-width space is the second of 1000 characters, and a text of
+        # 5002 characters is too long before one of them is looked at.
         base = dict(self.case(), label_column=None)
-        file, label = (*self.TIMES, "Begin File"), f"1\t2\t{text}\n"
-        for change, where in [
-            ({"table": self.tsv(file, ("1", "2", text))}, "row 2: Begin File"),
-            ({"table": label, "format": "audacity"}, "row 1: the label"),
-            ({"table": self.tsv((*self.TIMES, text))}, "row 1: a header cell"),
-            ({"recording": {"name": text}}, "recording.name"),
-            ({"label_column": text}, "label_column"),
+        file = (*self.TIMES, "Begin File")
+        for text, wrong in [
+            (
+                "a\u200b" + "b" * 998,
+                ": character 2 of 1000, U+200B, is no part of a name",
+            ),
+            ("a\u200b" + "b" * 5000, " must be at most 1000 characters"),
         ]:
-            with self.subTest(where=where):
-                with self.assertRaises(ValueError) as caught:
-                    run(self.NAME, **dict(base, **change))
-                shown = repr("a\u200b" + "b" * 38)
-                self.assertEqual(str(caught.exception), f"{where} {start}{shown}")
+            label = f"1\t2\t{text}\n"
+            for change, where in [
+                ({"table": self.tsv(file, ("1", "2", text))}, "row 2: Begin File"),
+                ({"table": label, "format": "audacity"}, "row 1: the label"),
+                ({"table": self.tsv((*self.TIMES, text))}, "row 1: a header cell"),
+                ({"recording": {"name": text}}, "recording.name"),
+                ({"label_column": text}, "label_column"),
+            ]:
+                with self.subTest(where=where, characters=len(text)):
+                    with self.assertRaises(ValueError) as caught:
+                        run(self.NAME, **dict(base, **change))
+                    self.assertEqual(str(caught.exception), where + wrong)
         # The value of format is not shown: it is not one of the three.
         with self.assertRaises(ValueError) as caught:
             run(self.NAME, **self.case(format="x" * 100000))
@@ -3094,21 +3734,27 @@ class AnnotationFormatConversionTests(InputCheckTests):
         # recording, with white space at an end as well, and each event
         # holds the name in NFC. By hand: a name in another case is another
         # name, and two recordings are a finding. A zero-width space is
-        # part of no name, at an end or inside: malformed, on line 3.
+        # part of no name, at an end or inside: malformed, on line 3. The
+        # error names its place among the nine characters of the name in
+        # NFC, the first or the fourth.
         many = "the rows are of 2 recordings, more than source_files, which is 1"
         for second, count in [
             ("cafe\u0301.wav", 1),
             ("\u2003cafe\u0301.wav\u00a0", 1),
             ("Caf\u00e9.wav", 2),
-            ("\u200bcaf\u00e9.wav", None),
-            ("caf\u200b\u00e9.wav", None),
+            ("\u200bcaf\u00e9.wav", "1 of 9"),
+            ("caf\u200be\u0301.wav", "4 of 9"),
         ]:
             with self.subTest(second=second):
                 table = self.BIRDNET_HEADER + "\n0,3,a,b,0.5,caf\u00e9.wav\n"
                 table += f"3,6,a,b,0.5,{second}\n"
-                if count is None:
-                    with self.assertRaisesRegex(ValueError, "^row 3: File must be"):
+                if isinstance(count, str):
+                    wrong = (
+                        f"row 3: File: character {count}, U+200B, is no part of a name"
+                    )
+                    with self.assertRaises(ValueError) as caught:
                         self.convert("birdnet", table)
+                    self.assertEqual(str(caught.exception), wrong)
                     continue
                 output = self.convert("birdnet", table)
                 names = [event["recording"] for event in output["events"]]

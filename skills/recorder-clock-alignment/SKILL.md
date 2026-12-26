@@ -42,11 +42,12 @@ a pair that is not two numbers. One pair, two pairs, and pairs that all have
 the same reference time are well formed and give `undetermined`, unless the
 two pairs show a clock that does not advance, which is a `finding`.
 
-The command reads the file more strictly than JSON asks. A key that one
-object holds twice is malformed, and so is a number with a decimal point or
-an exponent that a floating-point number does not hold, such as `1e-400`,
-`1e400` or `0.10000000000000001`. The rule is under "Helper" in
-`docs/skill-contract.md` of this repository.
+The command reads the file as UTF-8. A byte order mark at its start, which
+programs on Windows write, is no part of the text. The rest it reads more
+strictly than JSON asks. A key that one object holds twice is malformed, and
+so is a number with a decimal point or an exponent that a floating-point
+number does not hold, such as `1e-400`, `1e400` or `0.10000000000000001`. The
+rules are under "Helper" in `docs/skill-contract.md` of this repository.
 
 Follow `examples/input.json`.
 
