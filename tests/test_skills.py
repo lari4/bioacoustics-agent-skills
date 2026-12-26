@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT / "tools"))
 
 from catalog import build_catalog, read_frontmatter, read_utf8  # noqa: E402
 from checks import check_template_rules  # noqa: E402
+from test_input_checks import example_input  # noqa: E402
 
 CASES = json.loads(read_utf8(ROOT / "tests/cases.json"))
 
@@ -37,6 +38,59 @@ FIELD_EXAMPLES = [
 
 def run(name, **kwargs):
     return runpy.run_path(str(SKILLS / name / "scripts/analyze.py"))["analyze"](kwargs)
+
+
+def guide_section(title):
+    """Return the one section of docs/field-guide.md whose heading starts with title."""
+    guide = read_utf8(ROOT / "docs/field-guide.md")
+    sections = re.split(r"^## ", guide, flags=re.MULTILINE)[1:]
+    (section,) = [part for part in sections if part.startswith(title)]
+    return section
+
+
+# A line that Markdown can take for the fence of a code block: three or more
+# backticks or tildes after any indentation, list markers and quote marks.
+GUIDE_FENCE = re.compile(r"(?:[ \t>]|(?:[-*+]|[0-9]+[.)])[ \t])*(?:`{3,}|~{3,})")
+
+
+def guide_commands(text=None):
+    """Return the commands of docs/field-guide.md, one list per code block.
+
+    A command is the skill it runs and the input file, as the guide writes them.
+    A block opens with the line ```sh and closes with the line ```. Any other
+    line in a block raises ValueError, and so does any other way of writing
+    code: another fence, such as one of tildes or one that is indented, a line
+    outside a block that is indented by four or more columns, which Markdown
+    shows as code without a fence, and a line outside a block that holds
+    scripts/analyze.py, as a command in running text or in HTML would. A line
+    that is not read here would not be run by the tests either.
+    docs/skill-contract.md states the rule. Given a text, such as one section
+    of the guide, its blocks are read.
+    """
+    guide = read_utf8(ROOT / "docs/field-guide.md") if text is None else text
+    command = re.compile(r"python3 skills/([a-z0-9-]+)/scripts/analyze\.py (\S+)")
+    blocks, block = [], None
+    for number, line in enumerate(guide.split("\n"), 1):
+        where = f"docs/field-guide.md line {number}"
+        if block is None:
+            if line == "```sh":
+                block = []
+            elif GUIDE_FENCE.match(line):
+                raise ValueError(f"{where}: a code block opens with ```sh: {line!r}")
+            elif len(line[: len(line) - len(line.lstrip())].expandtabs(4)) >= 4:
+                raise ValueError(f"{where}: indented as a code block: {line!r}")
+            elif "scripts/analyze.py" in line:
+                raise ValueError(f"{where}: a command outside a ```sh block: {line!r}")
+        elif line == "```":
+            blocks.append(block)
+            block = None
+        elif match := command.fullmatch(line):
+            block.append(match.groups())
+        else:
+            raise ValueError(f"{where}: not a helper command: {line!r}")
+    if block is not None:
+        raise ValueError("docs/field-guide.md: the last code block is not closed")
+    return blocks
 
 
 def published_markdown(root):
@@ -165,6 +219,158 @@ class SkillTests(unittest.TestCase):
         }
         # A skill may have examples from several taxa, so the names are a set.
         self.assertEqual(claimed, {row[0] for row in FIELD_EXAMPLES})
+
+    def test_field_guide_commands_run(self):
+        # Each command is run as the guide writes it, from the repository root.
+        commands = [command for block in guide_commands() for command in block]
+        self.assertTrue(commands)
+        for name, data in commands:
+            with self.subTest(skill=name, input=data):
+                result = subprocess.run(
+                    [sys.executable, "-I", f"skills/{name}/scripts/analyze.py", data],
+                    cwd=ROOT,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIsInstance(json.loads(result.stdout), dict)
+
+    def test_field_guide_reads_every_code_block(self):
+        run_it = "python3 skills/turn-taking-analysis/scripts/analyze.py a.json"
+        found = [("turn-taking-analysis", "a.json")]
+        text = f"Text.\n\n```sh\n{run_it}\n{run_it}\n```\n\n```sh\n{run_it}\n```\n"
+        self.assertEqual(guide_commands(text), [found * 2, found])
+        self.assertEqual(guide_commands("No block, and `code` in a line.\n"), [])
+        # Each of these is a code block in Markdown, or a line that the reader
+        # of the guide would not run as written. None may be passed over.
+        refused = {
+            "another line in a block": f"```sh\ncd foo\n{run_it}\n```\n",
+            "a comment in a block": f"```sh\n# first\n{run_it}\n```\n",
+            "a flag": f"```sh\n{run_it} --fast\n```\n",
+            "a blank line in a block": f"```sh\n{run_it}\n\n```\n",
+            "a fence of tildes": "~~~sh\ncd foo\n~~~\n",
+            "a fence of tildes, no word": "~~~\ncd foo\n~~~\n",
+            "an indented fence": "   ```sh\n   cd foo\n   ```\n",
+            "a fence after a tab": "\t```sh\ncd foo\n```\n",
+            "a fence in a list item": "- ```sh\n  cd foo\n  ```\n",
+            "a fence in a numbered item": "1. ```sh\n   cd foo\n   ```\n",
+            "a fence in a quote": "> ```sh\n> cd foo\n> ```\n",
+            "a fence in a quote in a list": "- > ```sh\n  > cd foo\n",
+            "a longer fence": "````sh\ncd foo\n````\n",
+            "another word": "```bash\ncd foo\n```\n",
+            "no word": "```\ncd foo\n```\n",
+            "a space before the word": "``` sh\ncd foo\n```\n",
+            "a word after sh": "```sh copy\ncd foo\n```\n",
+            "a carriage return": f"```sh\r\n{run_it}\r\n```\r\n",
+            "a block that is not closed": f"```sh\n{run_it}\n",
+            "a closing fence with a space": f"```sh\n{run_it}\n``` \n",
+            # Code without a fence: Markdown shows a line that is indented by
+            # four columns or more as a code block.
+            "four spaces": f"Text.\n\n    {run_it}\n",
+            "four spaces at the start": f"    {run_it}\n",
+            "a tab": f"Text.\n\n\t{run_it}\n",
+            "two spaces and a tab": f"Text.\n\n  \t{run_it}\n",
+            "four spaces, not a command": "Text.\n\n    cd foo\n",
+            "five spaces in a list": f"- Item.\n\n     {run_it}\n",
+            # A command that is not in a block at all.
+            "a command in a line": f"Run `{run_it}` first.\n",
+            "a command alone on a line": f"{run_it}\n",
+            "a command in HTML": f"<pre>\n{run_it}\n</pre>\n",
+            "a command in one line of HTML": f"<pre><code>{run_it}</code></pre>\n",
+            "a command after three spaces": f"   {run_it}\n",
+        }
+        # Up to three columns of indentation are not code.
+        self.assertEqual(guide_commands("1. Item.\n   More of it.\n  Text.\n"), [])
+        for case, text in refused.items():
+            with self.subTest(case=case), self.assertRaises(ValueError):
+                guide_commands(text)
+
+    def test_field_guide_array_commands_and_prose(self):
+        # The scenario runs two data-readiness skills and then an analysis: its
+        # one code block holds these three commands, on the examples that the
+        # numbers of the two tests below are taken from.
+        section = guide_section("Recorder arrays")
+        self.assertEqual(
+            guide_commands(section),
+            [
+                [
+                    (name, f"skills/{name}/examples/input.json")
+                    for name in ("recorder-clock-alignment", "tdoa-localization")
+                ]
+                + [("turn-taking-analysis", "examples/whales.json")]
+            ],
+        )
+        # The numbers that the scenario states. Each is derived in one of the
+        # two tests below, and the text of the guide has to state the same
+        # number.
+        stated = " ".join(section.split())
+        for number in (
+            "the second clock is 3 s ahead at the first sync event",
+            "gains 50 parts per million",
+            "reaches 0.25 s after 5000 s",
+            "place the source at (500, 200) m",
+            "move it by about 5 m",
+            "Leave the 3 s of step 1 in the arrival",
+            "gaps of −0.25 s and +0.50 s",
+            "The source is 480 m from the first hydrophone",
+            "the call left 0.3125 s before it arrived there",
+        ):
+            with self.subTest(stated=number):
+                self.assertIn(number, stated)
+
+    def test_field_guide_array_clock(self):
+        clock = run(
+            "recorder-clock-alignment", **example_input("recorder-clock-alignment")
+        )
+        self.assertEqual(clock["outcome"], "pass")
+        # By construction of the example: the second clock reads 3 s more at the
+        # first sync event and gains 1 s in every 20000 s, which is 50 ppm.
+        self.assertEqual(clock["offset_at_first_event_s"], 3)
+        self.assertEqual(clock["drift_ppm"], 50)
+        # By hand: 50 ppm over 5000 s is 5000 * 50 / 1e6 = 0.25 s, the size of
+        # the overlap in examples/whales.json.
+        drift_s = clock["drift_ppm"] * 5000 / 1e6
+        self.assertEqual(drift_s, 0.25)
+        whales = json.loads(read_utf8(ROOT / "examples/whales.json"))
+        # The second gap, +0.50 s, is the value of FIELD_EXAMPLES above.
+        self.assertEqual(run("turn-taking-analysis", **whales)["gaps_s"][0], -drift_s)
+
+    def test_field_guide_array_position(self):
+        array = example_input("tdoa-localization")
+        located = run("tdoa-localization", **array)
+        self.assertEqual(located["outcome"], "pass")
+        # By construction of the example: the source is at (500, 200) m.
+        self.assertEqual(located["position_m"], [500, 200])
+        # The shift is checked by an independent calculation in
+        # tests/test_tdoa_localization.py. The guide rounds it to a whole metre.
+        self.assertEqual(round(located["largest_position_shift_m"]), 5)
+        # By hand: the first hydrophone is at (788, 584) m, which is 288 m and
+        # 384 m from the source, so 480 m away (3 : 4 : 5, times 96). At
+        # 1536 m/s the call needs 480 / 1536 = 0.3125 s to get there.
+        self.assertEqual(located["reference_sensor"], "h1")
+        self.assertEqual(array["sensors"]["h1"], [788, 584])
+        self.assertEqual((788 - 500) ** 2 + (584 - 200) ** 2, 480**2)
+        self.assertEqual(480 / array["sound_speed_m_s"], 0.3125)
+
+        # The 3 s of the clock example, which the test above derives, left in
+        # the arrival at one hydrophone.
+        # By hand: the two hydrophones farthest apart, h3 and h4, are 3072 m
+        # and 768 m apart along the axes, so about 3167 m. No two arrivals of
+        # one call can then differ by more than 3167 / (1536 - 8) + 2 * 0.001,
+        # about 2.074 s. Before the change h1 hears the call first and h2 0.5 s
+        # later, so the changed arrival is at least 3 s after that of h1, or,
+        # for h1 itself, 2.5 s after that of h2.
+        for name in array["sensors"]:
+            with self.subTest(late=name):
+                arrivals = dict(array["arrivals_s"])
+                arrivals[name] += 3
+                late = run("tdoa-localization", **{**array, "arrivals_s": arrivals})
+                self.assertEqual(late["outcome"], "finding")
+                self.assertIn(
+                    sorted({"h1", "h2" if name == "h1" else name}),
+                    [sorted(pair) for pair in late["impossible_pairs"]],
+                )
+                self.assertIsNone(late["position_m"])
 
     def test_guards(self):
         for name, data in [

@@ -21,10 +21,20 @@ and offline rules, but not the section, sources and outcome rules.
 3. Add tests for the cases the worked example does not cover (checked in
    review). Put them in a module under `tests/` and load the helper with
    `runpy.run_path`, as `run` in
-   [tests/test_skills.py](../tests/test_skills.py) does.
-4. Run `python3 tools/catalog.py`. It rewrites `skills/catalog.json`, and the
+   [tests/test_skills.py](../tests/test_skills.py) does. A `data-readiness`
+   skill has a module of its own, `tests/test_<name>.py` with the hyphens of
+   the name as underscores. It takes `run`, the worked example and the
+   assertions of `InputCheckTests` from
+   [tests/test_input_checks.py](../tests/test_input_checks.py).
+4. For a `data-readiness` skill, link it once in the README section "Before you
+   analyse" and name it in at least one other skill, in the description as
+   `(use <name>)` or under `## Related skills`. The README section is written
+   by hand and `tools/catalog.py` does not rewrite it. The suite checks both.
+5. Run `python3 tools/catalog.py`. It rewrites `skills/catalog.json`, and the
    skill count and catalog section of the README. Do not edit those by hand.
-5. Run `python3 -m unittest discover -s tests -v`.
+   Run it after step 4: a description that names the new skill is copied into
+   the catalog.
+6. Run `python3 -m unittest discover -s tests -v`.
 
 A skill is installed by copying its directory, so it must work alone. A skill
 never imports from `tools/` or from another skill. If two helpers need the same
@@ -53,6 +63,20 @@ Save Markdown files and `examples/output.json` as UTF-8.
 Links in Markdown files must start with `https://` or lead to an existing file.
 The check takes any `]` followed directly by a parenthesis for a link, even in
 code, so write a formula as `X[k] (t)`, with a space.
+
+In `docs/field-guide.md` every code block is a `sh` block: it opens with a
+line of three backticks and the word `sh`, and closes with a line of three
+backticks, with nothing before or after them. It holds only helper commands of
+the form
+`python3 skills/<name>/scripts/analyze.py <input>`, one on each line. The
+suite runs each of them from the repository root. Any other line in such a
+block, such as a `cd`, a comment or a flag, fails the suite. So does any other
+way of writing code in the guide: a fence of tildes, one that is indented or
+stands after a list marker or a quote mark, one of more than three backticks,
+one with another word after it, a line outside a block that is indented by
+four or more columns, which Markdown shows as code without a fence, and a
+line outside a block that holds `scripts/analyze.py`, as a command in running
+text or in HTML would. The suite would not run any of these.
 
 ## Frontmatter
 
@@ -146,6 +170,16 @@ Find gaps between consecutive recording files. Use when checking whether a recor
 | `bioacoustics` | Bioacoustics |
 | `animal-communication` | Animal communication |
 | `research-quality` | Research quality |
+| `data-readiness` | Data readiness |
+
+A `data-readiness` skill checks an input before the analysis and can stop it.
+The suite requires that the README section "Before you analyse" links each of
+them once and no other skill, and that another skill names each of them.
+
+Seven skills written before this category point to a `data-readiness` skill in
+their description, with `(use <name>)`. `INPUT_CHECKS` in
+[tests/test_checks.py](../tests/test_checks.py) lists the seven pairs, and a
+test keeps each pointer in place. Change the list when you move a pointer.
 
 A new category needs a line in `CATEGORIES` in `tools/catalog.py` and a row here.
 A test compares the two.
@@ -248,6 +282,11 @@ The rules for the body:
   continue on indented lines, but it has no bullets or numbered items of its own.
   The section has no code block. Each skill named exists and is not this one.
 - Words in backticks in other sections are not read as skill names.
+- The six sections have no place of their own for the output. Describe it under
+  `## Local check`: each key with its unit and what its sign means, and the input
+  that leads to each outcome (checked in review). The skeleton is too short to
+  show this. See
+  [recorder-clock-alignment](../skills/recorder-clock-alignment/SKILL.md).
 - If the file states a minimum Python version in the form used in the README
   (`Python 3.<n>+`), it must be the lowest version tested in CI.
 
@@ -312,6 +351,10 @@ rows below are invented:
 - Every line outside a code block that contains a pipe is read as part of the
   table. Write a pipe inside a cell as `\|`, and do not use pipes in the text
   around the table.
+- A number that `SKILL.md` quotes outside a formula gets a row too, such as a
+  typical sound speed under `## Gotchas` (checked in review).
+- In the `Source` cell, name the document, its date or version and the section
+  you read, and write the address as plain text (checked in review).
 - The rules for [code blocks](#code-blocks) and HTML are the same as in `SKILL.md`.
 
 When a source is not confirmed, name the gap under `## Gotchas` as well (checked
@@ -322,8 +365,43 @@ in review).
 `scripts/analyze.py` defines `analyze(d)`, which takes the parsed input and
 returns a dict. As a command it takes one JSON file and prints the result as
 JSON. The command block at the end of
-[an existing helper](../skills/turn-taking-analysis/scripts/analyze.py) can be
-copied.
+[an existing helper](../skills/recorder-clock-alignment/scripts/analyze.py) can
+be copied, with the function `load` above it. It turns every exception that a
+file, its JSON or the input can raise into `Input error`, including the
+`RecursionError` that Python raises for JSON nested deeper than it reads, about
+1000 levels on version 3.11. The module docstring of a new helper is the
+summary of the skill, word for word (checked in review).
+
+`load` reads the JSON text and refuses two things that `json.loads` alone
+lets by. Each is malformed input, wherever it stands in the file:
+
+- A key that one object holds twice. `json.loads` keeps the last of the two,
+  so the result would depend on the order of two lines.
+- A number with a decimal point or an exponent that a float does not hold. A
+  float reads `1e-400` as 0, `1e400` as infinity and `0.10000000000000001` as
+  0.1, each before a range is checked, and `NaN` and `Infinity` are no JSON.
+  The test is that the shortest decimal that gives the same float, `str(x)`,
+  is the number that was written. A number of at most 15 significant digits
+  and from 1e-307 to 1e308 in size always passes, and so does a number that
+  Python or JavaScript wrote from a float. A whole number is read exactly.
+  Python refuses to read a number of more than 4300 digits, whole or not,
+  and that ends in `Input error` as well.
+
+So a range check and a comparison see the number that the caller wrote, and
+`Fraction(str(x))` is that number. The helpers written before template 2 read
+their file with `json.loads` alone.
+
+The command reads its file as UTF-8, and a byte order mark at the start of
+the file is no part of the text: programs on Windows write one, and RFC 8259,
+section 8.1, lets a reader ignore it. The command block opens the file with
+`encoding="utf-8-sig"`, which reads a file with the mark and one without. The
+helpers written before template 2 refuse a file that starts with the mark.
+
+`analyze(d)` called in process takes what `load` returns. It cannot see what
+`load` refuses: a dict holds no key twice, and a float that never was text
+is taken for the shortest decimal that gives it, so `0.1 + 0.2` is
+0.30000000000000004 and `-0.0` is zero. NaN and infinity are outside every
+range, and are malformed input there too.
 
 The helper must run on every Python version in the CI matrix, currently 3.11 and
 3.13. The suite runs it from the skill directory as
@@ -349,6 +427,9 @@ other key is required and may not be `null`. The rules are (checked in review):
 - A `null` in a key that may not be `null` is malformed.
 - An empty list never leads to a `pass` that checked nothing. `## Input contract`
   says whether it is malformed or leads to `undetermined`.
+- An optional key that is present and not `null` is checked like a required one.
+  A limit of the wrong type is malformed, and so is one that cannot be a limit,
+  such as a negative tolerance. Neither leads to `undetermined`.
 
 ### Outcomes
 
@@ -373,11 +454,16 @@ The output has an `outcome` and a list of `reasons`:
 - `reasons` is a list of strings, none of them empty. The list itself may be empty
   only for `pass`.
 - `reasons` names every finding and every undetermined check, not only the one that
-  set the outcome (checked in review).
+  set the outcome (checked in review). Where a helper lists only a stated
+  number of the reasons of one kind (see [Cost](#cost)), the line that counts
+  the others stands for them.
 - A numeric check passes only against a limit the caller declared. A helper has
   no built-in acceptance threshold (checked in review).
 - With `undetermined`, still return the numbers that could be computed (checked in
   review).
+- The output has the same keys for every outcome. A value that could not be
+  computed is `null`, not left out, so a caller can tell it from a key that the
+  helper never writes (checked in review).
 
 For the invented skill above, where `files` is required and `max_gap_s` is
 optional:
@@ -414,6 +500,224 @@ example or by an independent calculation. Never copy them from the helper output
   such as three decimals (checked in review).
 - Round a value scaled by a large factor, such as parts per million, inside the
   helper, and state the number of decimals in `SKILL.md` (checked in review).
+- A float keeps about 16 digits, and an absolute timestamp such as epoch seconds
+  uses ten of them before the decimal point. The product of two such times loses
+  the fraction of a second. Subtract the first time before multiplying, or
+  compute in `fractions`. An example that is exact by construction then prints
+  exactly (checked in review).
+- `Fraction(0.6)` is the binary value of the float, a little below 0.6. Where a
+  comparison has to hold in the decimals the caller wrote, such as a value
+  that equals its limit, build the fraction from the text of the number,
+  `Fraction(str(x))`, and say so in `SKILL.md` (checked in review).
+- Do not decide an outcome on a float that several operations produced: a
+  sum, a root, a fitted value, a time rebuilt from a rounded one. Its last
+  digits are noise, and a value that equals its limit becomes a finding.
+  Settle one rule for the helper and state it in `SKILL.md`: compare exact
+  values, for instance squares in `fractions` where the formula has a root,
+  or compare the number as the result holds it, at the decimals it is
+  reported with (checked in review).
+- `sum()` of floats gives other last digits on Python 3.12 and later than on
+  3.11. Where an outcome or a reported number depends on a sum, use
+  `math.fsum` or `fractions`, so that both versions of the CI matrix agree
+  (checked in review).
+
+### Numeric ranges
+
+A helper answers for the numbers that a recording can have, and for no
+others. JSON holds whole numbers of any size and floats up to 1.8e308, and
+arithmetic that is right for all of them is long and is never used.
+
+- `## Input contract` states the range of every numeric input. The helper
+  raises `ValueError` for a number outside its range before any rule reads
+  it, and the message names the key and the range (checked in review).
+- Use the ranges below, unless the skill has a reason for another one, which
+  `SKILL.md` then gives (checked in review).
+- A helper that divides by a difference of its inputs, or takes a root of a
+  sum of them, also states the smallest size of a number that is not zero:
+  1e-12 for a time in seconds and 1e-6 for a coordinate in metres. A float
+  keeps 17 significant digits, so every input is then a whole multiple of one
+  unit, 1e-28 s for a time, and it can be shown that no result leaves the
+  range of a float. A helper that only compares its inputs needs no smallest
+  size. One that writes each number as a float may state one, so that no
+  number that is not zero is written as 0 (`annotation-format-conversion`
+  reads no cell below 1e-300 in size). A helper for which a very small number
+  is real, such as a softmax score of 1e-38, states no smallest size. It
+  states the resolution of its calculation instead, and returns
+  `undetermined`, with a reason of its own and without the number, for a
+  result below it: `score-threshold-calibration` fits on standard scores,
+  which lie from -1 to 1, and reports no fit when the slope there is not 0
+  and below 1e-20 in size. A result that a float cannot hold is
+  `undetermined` in the same way.
+- Inside the ranges every outcome is decided exactly, and every number in
+  the output is the exact value, rounded as `SKILL.md` says. Say in a comment
+  why no result is beyond a float. An input that the contract accepts never
+  ends in `ValueError` because a result overflowed (checked in review).
+- A whole number, such as a count, a channel, a row or an identifier, may be
+  written with a decimal point or an exponent: `1.0` and `2e3` are whole
+  numbers, and pandas writes a column of whole numbers that also holds nulls
+  that way ("Because NaN is a float, this forces an array of integers with
+  any missing values to become floating point", pandas user guide, "Nullable
+  integer data type"). `1.5`, `true` and `"1"` are not whole numbers. The
+  test is
+  `type(x) in (float, int) and x % 1 == 0`. The helper reads such a number
+  as the whole number, and writes it as one where the output carries it.
+  `## Input contract` says so for each such key (checked in review).
+- Test both ends of each range: the last number inside it and the first one
+  outside (checked in review).
+
+| Quantity | Range |
+| --- | --- |
+| A time, a duration or a tolerance, in seconds | at most 1e10 in size, which holds epoch seconds until the year 2286 |
+| A coordinate, in metres | at most 1e8 in size, which holds UTM and Earth-centred coordinates |
+| A sound speed, in metres per second | from 1 to 100000 |
+| A frequency or a sample rate, in hertz | at most 1e9 |
+| A level, a gain or an uncertainty, in decibels | at most 1000 in size |
+| A score of a detector or a classifier | at most 1e12 in size |
+| A count | a whole number from 0 to 1e15 |
+
+### Text
+
+A name is text by which a helper tells two things apart, or that it writes
+back: a recording, a label, an annotator, a sensor, an archive, a licence, a
+model, a version, an identifier.
+
+- A helper accepts a name in one form and refuses every other form as
+  malformed input. A name is 1 to 1000 characters, and each of them is of one
+  of three kinds:
+  - A character that shows. `str.isprintable()` says so, but for 267 letters
+    and marks that it lets by and Unicode does not draw (the property
+    Default_Ignorable_Code_Point: the grapheme joiner U+034F, the variation
+    selectors, the Hangul fillers, the Khmer inherent vowels) and the blank
+    Braille pattern U+2800. A helper holds these 268 as `UNSEEN`.
+  - A space: one of the 17 characters of the General Category Zs, by which
+    the Unicode Standard identifies its space characters (version 16.0,
+    section 6.2.3). They are U+0020, the no-break space U+00A0, U+1680, U+2000
+    to U+200A, U+202F, U+205F and the ideographic space U+3000, which a
+    Japanese keyboard types. A helper holds them as `SPACES`. Any number of
+    them may stand together: a path holds its folders as they are called.
+  - A joiner: U+200C or U+200D, the two characters of the property
+    Join_Control. They are part of the spelling of Persian, Sinhala and
+    Malayalam words, the three examples of Unicode Technical Standard #39,
+    section 3.1.1: a blanket exclusion of them "makes it impossible to create
+    identifiers with the correct visual appearance for common words or
+    phrases in those languages". A helper holds them as `JOINERS`.
+
+  A space or a joiner stands inside a name and not at either of its ends.
+  Nothing else is part of a name: a tab, a line end, a zero-width space, a
+  soft hyphen, a byte-order mark, a mark of direction and every other
+  control or format character, a variation selector, and a character that is
+  for private use or not assigned. The error names the first such character
+  by its place and its code point, in the same words in every helper:
+  `reference 1: recording: character 7 of 14, U+00AD, is no part of a name`,
+  and `... is no part of a name at an end of it` for a space or a joiner at
+  an end. The place counts the characters of the name in NFC. The rule ends
+  there: two letters that look alike, such as a Latin and a Cyrillic `a`,
+  are other names, and the reader looks for those. The helper does not trim,
+  fold or repair a name: a name that one helper repairs and the next does
+  not is two names (checked in review).
+- Two names can differ and look the same. A joiner asks for another shape of
+  the letters beside it, and "request a difference in display but do not
+  guarantee it" is what Unicode Standard Annex #31, section 2.3, says of
+  the joiners; between two Latin letters none shows. Two spaces, or two kinds
+  of space, look like one wherever a name is read in a table or on a web
+  page. So the look of a name is the name without its joiners and with each
+  run of spaces as one U+0020, in NFC. A helper that counts or compares the
+  names of one kind, such as recordings, labels, annotators, sensors or
+  identifiers, refuses an input in which two of them differ and have one
+  look, as malformed input. The error shows both, with what does not show
+  written as an escape: `recording 'rec  01.wav' and 'rec 01.wav' differ
+  only in spaces or joiners`. The helper never counts the two as two things
+  and never takes them for one: which of them is meant is for the caller to
+  say. One function does it, `apart`. A helper that matches a name against a
+  list without regard to case, such as a model, an archive or a licence,
+  matches it by its look as well and says so in `SKILL.md` (checked in
+  review).
+- A name is read in the Unicode form NFC, with `unicodedata.normalize`, so
+  that an accented letter is the same name as one code point and as a letter
+  with a combining mark. This is the only change a helper makes to a name.
+  It makes it once, where the name is read, before anything is counted,
+  compared or echoed, and the output carries that form: what one helper
+  writes, the next one reads as the same name. One function of the helper
+  does it, `form`, and `form(form(x))` is `form(x)` (checked in review).
+- Two keys of one object that have the same form, such as two sensors or
+  two annotators, are malformed input (checked in review).
+- Text is put in order by the code points of its form, as Python compares
+  `str`, and never after it was put in quotes or escaped for JSON (checked in
+  review).
+- A helper that matches a kind of name without regard to case, such as a
+  model or an archive, makes a second form of the first one, for matching
+  only, and states in `SKILL.md` what it ignores. The name is decomposed
+  first, then loses what the rule ignores, such as separators, and is then
+  folded: `NFD(casefold(NFD(kept(NFD(text)))))`. Folding first turns the
+  combining mark U+0345 into a letter, and dropping separators before the
+  first decomposition splits a symbol from the mark it is written with. The
+  second form is a fixed point as well. The output carries the first form
+  (checked in review).
+- A cell of a table becomes a name when it is read:
+  `annotation-format-conversion` takes a cell without the white space at its
+  ends, the Unicode set that `str.strip()` uses, and applies the rule above
+  to what is left. A cell of white space only is blank. The path of a file
+  is a name like any other: it becomes the recording of an event, and the
+  helper that reads the event applies the same rule.
+- Which characters show is what the Python that runs the helper knows. A
+  character that is newer than its Unicode tables does not show. The spaces
+  and the joiners are fixed lists, the same in every Python.
+- Test the rule by property, on generated strings that mix combining marks,
+  letters whose case folding is longer than the letter, joiners and every
+  kind of space, and not on the strings of one bug. Keep names as they are
+  really written among the tests: a Persian word with U+200C, a Sinhala one
+  with U+200D, a Japanese file name with U+3000 and a path with two spaces
+  in a row. Then give the output of a helper to the helper that reads it
+  next, and check that they count the same names (checked in review).
+
+### Order
+
+- The outcome does not depend on the order of rows, pairs, items or keys.
+  Where a rule has to choose between two items that are alike, it chooses by
+  their values, not by their place in the input (checked in review).
+- Malformed input is malformed wherever it stands. Check every row before a
+  rule can skip it, for example before two rows are merged (checked in
+  review). One case is apart: a table that a helper does not convert,
+  because its header or its file cells do not say what the rows are, is
+  `undetermined` with that reason, and its other cells are not read. What
+  they hold is reported when the table is one that the helper reads.
+  `SKILL.md` names the faults that end the reading there.
+- A finding that one row or one variant of a calculation establishes is not
+  withdrawn because another one could not be decided. The result is `finding`
+  and `reasons` names both (checked in review).
+- Test by shuffling: the same rows in every order, or in a few hundred random
+  orders, give the same outcome (checked in review).
+
+### Cost
+
+- The time and the memory that a helper takes grow no faster than about in
+  proportion to the bytes of its input. A membership test on a list, a sum
+  that copies its total, or a search window that one long event widens, each
+  inside a loop over the rows, makes it quadratic (checked in review).
+- A value of the caller that is echoed in the output has a stated largest
+  depth, and a deeper one is malformed input: `json.dumps` with an indent
+  prints a line for each level, and Python stops with `RecursionError` at
+  about 1000 levels (checked in review).
+- `analyze` raises `ValueError`, and not `RecursionError`, for a value that
+  is nested deeper than Python reads, whichever key holds it. Do not build a
+  message from a value before its type is checked.
+- Where the output or the work is larger than the input by its nature, such
+  as a list of the pairs that disagree or a comparison of every pair of
+  events at the same time, `## Input contract` bounds the number that sets
+  its size, and an input beyond it is malformed input: 100 sensors in
+  `tdoa-localization`, 50 different labels on one item in
+  `inter-annotator-agreement`, 1000000 pairs of events within reach of each
+  other in `detector-performance-evaluation` (checked in review).
+- What is printed is bounded like the time. No part of the output grows with
+  the product of two sizes of the input. A name is at most 1000 characters
+  (see [Text](#text)), so a name that the output repeats, for each event or
+  each pair, costs a bounded number of bytes each time. Where the reasons of
+  one kind could outgrow the input, such as one for each row of a table or
+  one for each pair of sensors, the helper lists the first 20 and then one
+  line that says how many more there are. The outcome and the other keys of
+  the output still cover all of them (checked in review).
+- Measure it: the bytes of the output against the bytes of the input, for an
+  input of n rows and one of 2n. The ratio must not grow (checked in review).
 
 ### Allowed imports
 
@@ -422,7 +726,7 @@ and their submodules:
 
 `bisect`, `cmath`, `collections`, `csv`, `datetime`, `decimal`, `fractions`,
 `functools`, `heapq`, `io`, `itertools`, `json`, `math`, `operator`, `pathlib`,
-`random`, `re`, `statistics`, `string`, `sys`.
+`random`, `re`, `statistics`, `string`, `sys`, `unicodedata`.
 
 Any other import fails the suite, including `os`, `subprocess`, `urllib` and
 third-party packages. These fail too:
@@ -436,3 +740,33 @@ third-party packages. These fail too:
 
 The check reads import statements and bare names. It does not follow attributes, such
 as `random._os`, so look for those in review.
+
+## Shared event format
+
+An event is an annotation or a detection with a start and an end in one
+recording. A helper that writes or reads events uses this format, so that the
+output of one skill can be the input of another. An event is a JSON object with
+these keys:
+
+| Key | Required | Value |
+| --- | --- | --- |
+| `recording` | yes | Name of the recording that holds the event. |
+| `start_s` | yes | Start of the event, in seconds from the start of `recording`. |
+| `end_s` | yes | End of the event, in seconds from the start of `recording`. |
+| `low_hz` | no | Lower frequency bound of the event, in hertz. |
+| `high_hz` | no | Upper frequency bound of the event, in hertz. |
+| `label` | yes | Class given to the event, such as a species or a call type. |
+| `channel` | no | Channel of the recording the event was marked on. |
+| `score` | no | Score that a detector or classifier gave the event. |
+| `source_row` | no | Row of the source table the event was read from. |
+
+- A helper that converts another format to this one writes all nine keys. A value
+  that the source does not supply is `null`.
+- A helper that reads events requires the four keys marked `yes`. The other five
+  are optional, unless its `## Input contract` says otherwise. The rules for
+  [required and optional keys](#malformed-input) apply to each event.
+- Both times count from the start of the recording, never from the start of a
+  deployment or of a table that covers several files.
+- A test compares the table above with `EVENT_KEYS` and `REQUIRED_EVENT_KEYS`
+  in [tests/test_input_checks.py](../tests/test_input_checks.py). Change both
+  together.

@@ -26,6 +26,7 @@ CATEGORIES = {
     "bioacoustics": "Bioacoustics",
     "animal-communication": "Animal communication",
     "research-quality": "Research quality",
+    "data-readiness": "Data readiness",
 }
 STATUSES = ("checked", "cross-taxon-example", "sources-pending")
 TEMPLATES = ("1", "2")

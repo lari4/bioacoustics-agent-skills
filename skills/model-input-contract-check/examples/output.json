@@ -1,0 +1,38 @@
+{
+  "outcome": "finding",
+  "reasons": [
+    "window_s: declared 2.0, the registry has 3.0"
+  ],
+  "model": {
+    "name": "Invented Frog Net",
+    "version": "1.2"
+  },
+  "mismatches": [
+    {
+      "field": "window_s",
+      "declared": 2.0,
+      "registry": 3.0,
+      "source": "https://example.org/invented-frog-net/1.2"
+    }
+  ],
+  "skipped": [],
+  "licenses": {
+    "code": {
+      "value": "MIT",
+      "source": "https://example.org/invented-frog-net/code",
+      "checked": "2026-01-31"
+    },
+    "weights": {
+      "value": "not stated",
+      "source": "https://example.org/invented-frog-net/1.2",
+      "checked": "2026-01-31"
+    },
+    "training_data": {
+      "value": "CC-BY-4.0",
+      "source": "https://example.org/invented-frog-net/data",
+      "checked": "2026-01-31"
+    }
+  },
+  "mixed_checkpoints": false,
+  "resampling_note": "recording_sample_rate_hz 44100 differs from the model input rate 22050: resample before the model, and check whether a wrapper already does"
+}

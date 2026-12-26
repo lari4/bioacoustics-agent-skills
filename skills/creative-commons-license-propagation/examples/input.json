@@ -1,0 +1,40 @@
+{
+  "records": [
+    {
+      "id": "IBA-101",
+      "license": "CC BY 4.0",
+      "recordist": "A. Invented"
+    },
+    {
+      "id": "IBA-102",
+      "license": "//creativecommons.org/licenses/by-nc-sa/4.0/",
+      "recordist": "B. Imagined"
+    },
+    {
+      "id": "IBA-103",
+      "license": "CC BY-NC-SA 4.0",
+      "recordist": "B. Imagined"
+    },
+    {
+      "id": "IBA-104",
+      "license": "CC BY-NC-SA 3.0",
+      "recordist": "C. Madeup"
+    },
+    {
+      "id": "IBA-105",
+      "license": "https://creativecommons.org/licenses/by-nc-nd/4.0/",
+      "recordist": "D. Fictional"
+    },
+    {
+      "id": "IBA-106",
+      "license": "CC-BY-4.0",
+      "recordist": "A. Invented"
+    }
+  ],
+  "intended_use": {
+    "commercial": false,
+    "modify": true,
+    "redistribute": true,
+    "outbound_license": "CC BY-NC-SA 4.0"
+  }
+}

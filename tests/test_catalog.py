@@ -411,6 +411,49 @@ class GeneratorTests(unittest.TestCase):
 """,
         )
 
+    def test_data_readiness_category(self):
+        skills = self.build({"demo": skill_page("demo", category="data-readiness")})
+        self.assertEqual(skills[0]["category"], "data-readiness")
+
+    def test_data_readiness_section_is_last(self):
+        # The skills are written in the reverse of the README order, so the
+        # order of the sections comes from the categories and not from the cases.
+        text = self.render(
+            {"category": "data-readiness"},
+            {"category": "research-quality"},
+            {"category": "animal-communication"},
+            {},
+        )
+        section = text.split(START)[1].split(END)[0]
+        self.assertEqual(
+            re.findall(r"^## (.+) · \d+$", section, re.MULTILINE),
+            [
+                "Bioacoustics",
+                "Animal communication",
+                "Research quality",
+                "Data readiness",
+            ],
+        )
+        self.assertTrue(
+            section.endswith(
+                """
+## Data readiness · 1
+
+| Skill | What it does |
+| --- | --- |
+| [skill-0](skills/skill-0/SKILL.md) | Do a thing. |
+
+"""
+            )
+        )
+
+    def test_data_readiness_title_needs_a_skill(self):
+        text = self.render(
+            {}, {"category": "animal-communication"}, {"category": "research-quality"}
+        )
+        self.assertIn("## Research quality · 1", text)
+        self.assertNotIn("Data readiness", text)
+
     def test_readme_outside_markers(self):
         text = self.render({}, {})
         self.assertEqual(

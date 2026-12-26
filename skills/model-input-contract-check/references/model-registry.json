@@ -1,0 +1,234 @@
+{
+  "checked": "2026-12-25",
+  "about": "One entry per audio model and full version. Each value was read on the page in `source` on the date in `checked`; `note` quotes or describes what that page says. `not stated`: the pages read do not state the value. `variable`, for `window_s` only: the page states that the input length is not fixed. `primary sources conflict`, for a licence only: two primary pages state different licences, and `note` names both. A licence that a page names is written as its SPDX identifier.",
+  "models": [
+    {
+      "name": "BirdNET",
+      "version": "2.4",
+      "note": "Published as BirdNET Model V2.4 (Zenodo record 15050749) and documented as BirdNET 2.4, the model of BirdNET-Analyzer 2.x, from June 2023.",
+      "contract": {
+        "model_input_sample_rate_hz": {
+          "value": 48000,
+          "source": "https://birdnet-team.github.io/BirdNET-Analyzer/stable/models.html",
+          "checked": "2026-12-25",
+          "note": "\"48 kHz sampling rate and 3-second segments; recordings with another sampling rate are resampled\""
+        },
+        "window_s": {
+          "value": 3.0,
+          "source": "https://birdnet-team.github.io/BirdNET-Analyzer/stable/models.html",
+          "checked": "2026-12-25",
+          "note": "\"48 kHz sampling rate and 3-second segments; recordings with another sampling rate are resampled\""
+        },
+        "channels": {
+          "value": "not stated",
+          "source": "https://birdnet-team.github.io/BirdNET-Analyzer/stable/models.html",
+          "checked": "2026-12-25",
+          "note": "Neither this page nor the Zenodo record of the model files, https://zenodo.org/records/15050749 , gives a number of channels."
+        },
+        "embedding_size": {
+          "value": 1024,
+          "source": "https://birdnet-team.github.io/BirdNET-Analyzer/stable/models.html",
+          "checked": "2026-12-25",
+          "note": "\"EfficientNetB0-like backbone with an embedding size of 1024\""
+        },
+        "label_scheme": {
+          "value": "not stated",
+          "source": "https://birdnet-team.github.io/BirdNET-Analyzer/stable/models.html",
+          "checked": "2026-12-25",
+          "note": "The page gives 6,522 classes (6,511 species and 11 classes of other sounds) and 27 label languages, and names no taxonomy for them."
+        }
+      },
+      "licenses": {
+        "code": {
+          "value": "MIT",
+          "source": "https://github.com/birdnet-team/BirdNET-Analyzer/blob/main/README.md",
+          "checked": "2026-12-25",
+          "note": "The licence of BirdNET-Analyzer, the software that runs the model: \"The source code for this project is licensed under the MIT License.\""
+        },
+        "weights": {
+          "value": "primary sources conflict",
+          "source": "https://birdnet-team.github.io/BirdNET-Analyzer/stable/models.html",
+          "checked": "2026-12-25",
+          "note": "This page and the README of BirdNET-Analyzer say CC BY-NC-SA 4.0: \"BirdNET 2.4 and the older BirdNET models are licensed under the Creative Commons Attribution-NonCommercial-ShareAlike 4.0 International License (CC BY-NC-SA 4.0).\" The Zenodo record of the model files, https://zenodo.org/records/15050749 , says \"Creative Commons Attribution Non Commercial 4.0 International\" (CC BY-NC 4.0)."
+        },
+        "training_data": {
+          "value": "not stated",
+          "source": "https://birdnet-team.github.io/BirdNET-Analyzer/stable/models.html",
+          "checked": "2026-12-25",
+          "note": "Neither this page nor the Zenodo record states a licence for the training data."
+        }
+      }
+    },
+    {
+      "name": "BirdNET+",
+      "version": "3.0.1",
+      "note": "Published as BirdNET+ V3.0 Global 12K, version 3.0.1 of the model files (Zenodo record 24362980, 19 November 2026). BirdNET-Analyzer calls it BirdNET 3.0. Version 3.0.1 is a new export of the weights of 3.0 with conversion fixes.",
+      "contract": {
+        "model_input_sample_rate_hz": {
+          "value": 32000,
+          "source": "https://zenodo.org/records/24362980",
+          "checked": "2026-12-25",
+          "note": "\"Mono audio at 32 kHz, variable length.\""
+        },
+        "window_s": {
+          "value": "variable",
+          "source": "https://zenodo.org/records/24362980",
+          "checked": "2026-12-25",
+          "note": "\"Mono audio at 32 kHz, variable length. TFLite models are most accurate on 3-second segments; Core ML models and the TensorFlow SavedModel take exactly 3 s.\" BirdNET-Analyzer runs the model on 3-second segments."
+        },
+        "channels": {
+          "value": 1,
+          "source": "https://zenodo.org/records/24362980",
+          "checked": "2026-12-25",
+          "note": "\"Mono audio at 32 kHz, variable length.\""
+        },
+        "embedding_size": {
+          "value": 1280,
+          "source": "https://github.com/birdnet-team/birdnet-V3.0-dev/blob/main/README.md",
+          "checked": "2026-12-25",
+          "note": "\"Two outputs: predictions (scores, one per class) and embeddings (1280-d).\" The Zenodo record names this repository for more information and gives no size."
+        },
+        "label_scheme": {
+          "value": "BirdNET+ Taxonomy v0.5",
+          "source": "https://zenodo.org/records/24362980",
+          "checked": "2026-12-25",
+          "note": "\"Labels linked to the BirdNET+ Taxonomy v0.5 (Nov 2026): BirdNET ID, scientific name, iNaturalist ID, eBird code, and common names in 36 languages\""
+        }
+      },
+      "licenses": {
+        "code": {
+          "value": "MIT",
+          "source": "https://github.com/birdnet-team/birdnet-V3.0-dev/blob/main/README.md",
+          "checked": "2026-12-25",
+          "note": "The licence of the reference code of the model: \"The source code is licensed under the MIT License\""
+        },
+        "weights": {
+          "value": "Apache-2.0",
+          "source": "https://zenodo.org/records/24362980",
+          "checked": "2026-12-25",
+          "note": "\"Model weights are licensed under the Apache License 2.0 (MODEL_LICENSE.txt). Please read ACCEPTABLE_USE.txt before using the models.\" The licence file says that the acceptable use policy \"is guidance and does not add conditions to this license\"."
+        },
+        "training_data": {
+          "value": "not stated",
+          "source": "https://zenodo.org/records/24362980",
+          "checked": "2026-12-25",
+          "note": "The record names the archives the training data came from and \"non-public collections\", and states no licence for the data."
+        }
+      }
+    },
+    {
+      "name": "Perch",
+      "version": "2.0",
+      "note": "Called Perch 2.0 in its paper (arXiv:2508.04665v2). The model page read is that of the Kaggle variation perch_v2, version 2. The page of the variation perch_v2_cpu was not read.",
+      "contract": {
+        "model_input_sample_rate_hz": {
+          "value": 32000,
+          "source": "https://arxiv.org/html/2508.04665v2",
+          "checked": "2026-12-25",
+          "note": "\"The model frontend consumes monaural audio sampled at 32 kHz and produces a log mel-spectrogram.\""
+        },
+        "window_s": {
+          "value": 5.0,
+          "source": "https://arxiv.org/html/2508.04665v2",
+          "checked": "2026-12-25",
+          "note": "\"The frontend takes in audio segments of length 5 s (160,000 samples)\""
+        },
+        "channels": {
+          "value": 1,
+          "source": "https://arxiv.org/html/2508.04665v2",
+          "checked": "2026-12-25",
+          "note": "\"The model frontend consumes monaural audio sampled at 32 kHz\""
+        },
+        "embedding_size": {
+          "value": 1536,
+          "source": "https://arxiv.org/html/2508.04665v2",
+          "checked": "2026-12-25",
+          "note": "\"We average over the spatial dimensions to obtain a single 1536-dimensional mean embedding\""
+        },
+        "label_scheme": {
+          "value": "iNaturalist taxonomy",
+          "source": "https://www.kaggle.com/models/google/bird-vocalization-classifier",
+          "checked": "2026-12-25",
+          "note": "\"The predicted classes are detailed in the assets/labels.csv file, following the iNaturalist taxonomy. An additional set of conversions to eBird six-letter codes is also provided in assets/perch_v2_ebird_classes.csv.\""
+        }
+      },
+      "licenses": {
+        "code": {
+          "value": "Apache-2.0",
+          "source": "https://github.com/google-research/perch-hoplite/blob/main/LICENSE",
+          "checked": "2026-12-25",
+          "note": "The licence file of Perch Hoplite, which the model page names as its inference wrappers: Apache License, Version 2.0."
+        },
+        "weights": {
+          "value": "Apache-2.0",
+          "source": "https://www.kaggle.com/models/google/bird-vocalization-classifier",
+          "checked": "2026-12-25",
+          "note": "Under the heading License: \"Licensed under the Apache License, Version 2.0\". The variation perch_v2 is listed with the licence Apache 2.0."
+        },
+        "training_data": {
+          "value": "not stated",
+          "source": "https://www.kaggle.com/models/google/bird-vocalization-classifier",
+          "checked": "2026-12-25",
+          "note": "The page says the model \"was trained on a combination of publicly available audio from Xeno-Canto, iNaturalist, Animal Sound Archive, and FSD50k\". Neither it nor the paper states a licence for that data."
+        }
+      }
+    },
+    {
+      "name": "multispecies-whale",
+      "version": "2",
+      "note": "The Google multispecies whale model, Kaggle handle google/multispecies-whale, framework TensorFlow 2, variation default, version 2.",
+      "contract": {
+        "model_input_sample_rate_hz": {
+          "value": 24000,
+          "source": "https://www.kaggle.com/models/google/multispecies-whale",
+          "checked": "2026-12-25",
+          "note": "\"when applied to a 5-second context window of 24kHz mono audio, outputs 12 scores\""
+        },
+        "window_s": {
+          "value": 5.0,
+          "source": "https://www.kaggle.com/models/google/multispecies-whale",
+          "checked": "2026-12-25",
+          "note": "\"when applied to a 5-second context window of 24kHz mono audio, outputs 12 scores\""
+        },
+        "channels": {
+          "value": 1,
+          "source": "https://www.kaggle.com/models/google/multispecies-whale",
+          "checked": "2026-12-25",
+          "note": "The input is a tensor \"of shape [batch_size, num_samples, num_channels], where it is required that num_channels = 1\"."
+        },
+        "embedding_size": {
+          "value": 1280,
+          "source": "https://www.kaggle.com/models/google/multispecies-whale",
+          "checked": "2026-12-25",
+          "note": "The attribute features \"produces feature vectors of shape [batch_size, 1280]\"."
+        },
+        "label_scheme": {
+          "value": "not stated",
+          "source": "https://www.kaggle.com/models/google/multispecies-whale",
+          "checked": "2026-12-25",
+          "note": "The page lists the 12 classes by index, \"0: Oo, 1: Mn, 2: Eg, 3: Be, 4: Upcall, 5: Bp, 6: Call, 7: Gunshot, 8: Echolocation, 9: Bm, 10: Whistle, 11: Ba\", seven species and five kinds of call, and names no scheme for them."
+        }
+      },
+      "licenses": {
+        "code": {
+          "value": "not stated",
+          "source": "https://www.kaggle.com/models/google/multispecies-whale",
+          "checked": "2026-12-25",
+          "note": "The page states one licence, for the model, and names none for source code."
+        },
+        "weights": {
+          "value": "Apache-2.0",
+          "source": "https://www.kaggle.com/models/google/multispecies-whale",
+          "checked": "2026-12-25",
+          "note": "Under Terms of Use the developers ask for uses with societal or environmental benefit and add: \"(The official license remains Apache 2.0.)\" The variation is listed with the licence Apache 2.0."
+        },
+        "training_data": {
+          "value": "not stated",
+          "source": "https://www.kaggle.com/models/google/multispecies-whale",
+          "checked": "2026-12-25",
+          "note": "The page cites the data sets and their contributors and states no licence for the data."
+        }
+      }
+    }
+  ]
+}

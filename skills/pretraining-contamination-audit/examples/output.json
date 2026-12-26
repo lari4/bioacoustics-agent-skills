@@ -1,0 +1,43 @@
+{
+  "outcome": "finding",
+  "reasons": [
+    "likely-seen, 1 of 4 items: uploaded on or before a cutoff of the archive: \"invented-frog-archive\"",
+    "unknown, 1 of 4 items: a cutoff of the archive is null and none is on or after the upload date: \"Invented Pond Library\""
+  ],
+  "model": {
+    "name": "Invented Frog Net",
+    "version": "1.2"
+  },
+  "counts": {
+    "likely-seen": 1,
+    "unknown": 1,
+    "after-cutoff": 1,
+    "not-in-declared-sources": 1
+  },
+  "items": [
+    {
+      "archive": "invented-frog-archive",
+      "catalog_id": "IFA-1041",
+      "uploaded": "2023-11-05",
+      "class": "likely-seen"
+    },
+    {
+      "archive": "Invented Frog Archive",
+      "catalog_id": "IFA-2210",
+      "uploaded": "2024-09-12",
+      "class": "after-cutoff"
+    },
+    {
+      "archive": "Invented Pond Library",
+      "catalog_id": "IPL-77",
+      "uploaded": "2022-03-01",
+      "class": "unknown"
+    },
+    {
+      "archive": "Invented Marsh Collection",
+      "catalog_id": "IMC-5",
+      "uploaded": "2021-01-15",
+      "class": "not-in-declared-sources"
+    }
+  ]
+}
