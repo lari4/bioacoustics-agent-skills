@@ -5,7 +5,10 @@ published example, or an independent calculation. The scaffold is in
 tests/test_input_checks.py.
 """
 
+import csv
+import io
 import math
+import random
 import re
 import sys
 
@@ -396,6 +399,84 @@ class AnnotationFormatConversionTests(InputCheckTests):
                 with self.assertRaisesRegex(ValueError, "^row 3: "):
                     self.convert("birdnet", table)
 
+    def test_birdnet_quote_outside_a_field_in_quotes(self):
+        # By hand: the header is on line 1, and the row with the quote starts
+        # on line 2. A field is in quotes from its first character to its
+        # last, or it holds no quote (RFC 4180). In each table below a quote
+        # stands elsewhere. Read as plain text, the quote after the space
+        # would end its field at the line end, and line 3 would be a
+        # detection of its own, from 4 to 6 s in a file named b.wav".
+        row = "1,3,Parus major,Great Tit,0.9,"
+        for label, file in [
+            ("a space before the opening quote", ' "a.wav\n4,6,call,x,0.8,b.wav"'),
+            ("a tab before the opening quote", '\t"a.wav\n4,6,call,x,0.8,b.wav"'),
+            ("a quote inside a plain field", 'a"b.wav'),
+            ("a quote at the end of a plain field", 'a.wav"'),
+            ("a space after the closing quote", '"a.wav" '),
+            ("a lone quote", '"'),
+        ]:
+            with self.subTest(label):
+                table = f"{self.BIRDNET_HEADER}\n{row}{file}\n"
+                wrong = "^row 2: a quote is not closed, or stands in a field"
+                with self.assertRaisesRegex(ValueError, wrong):
+                    self.convert("birdnet", table, source_files=2)
+        # The header row is read in the same way.
+        table = self.BIRDNET_HEADER.replace("File", ' "File"') + self.DETECTION
+        with self.assertRaisesRegex(ValueError, "^row 1: a quote is not closed"):
+            self.convert("birdnet", table)
+        # By hand: without a quote a line end ends the row, whatever stands
+        # around it, so these are two detections, on lines 2 and 3.
+        table = f"{self.BIRDNET_HEADER}\n{row} a.wav \n4,6,call,x,0.8, b.wav\n"
+        output = self.convert("birdnet", table, source_files=2)
+        expected = [
+            self.event(2, 1.0, 3.0, None, None, "Parus major", 0.9, "a.wav"),
+            self.event(3, 4.0, 6.0, None, None, "call", 0.8, "b.wav"),
+        ]
+        self.assert_events(output, expected, ["Common name"])
+        # A field in quotes may be empty, and a quote written twice inside
+        # quotes is one quote. By hand: the label is blank, so it is null.
+        table = f'{self.BIRDNET_HEADER}\n1,3,"",Great Tit,0.9,"a ""b"".wav"\n'
+        output = self.convert("birdnet", table)
+        expected = [self.event(2, 1.0, 3.0, None, None, None, 0.9, 'a "b".wav')]
+        self.assert_events(output, expected, ["Common name"])
+
+    def test_birdnet_reads_what_a_csv_writer_writes(self):
+        # Independent calculation: the csv writer of Python writes the rows,
+        # and puts a field in quotes where it holds a comma, a quote or a
+        # line end, or puts every field in quotes. The helper must give back
+        # the fields that were written, without the spaces around them, and
+        # the line each row starts on. That line is counted here: one line
+        # for each row before it and one for each line end inside the fields
+        # of those rows, where a carriage return with a line feed after it is
+        # one line end.
+        rng = random.Random(20261226)
+        pieces = ["a", "b c", ",", '"', '""', "\n", "\r\n", "\r", " ", "é", ";", "'"]
+        for quoting, end in [
+            (csv.QUOTE_MINIMAL, "\r\n"),
+            (csv.QUOTE_ALL, "\n"),
+            (csv.QUOTE_ALL, "\r"),
+            (csv.QUOTE_NONNUMERIC, "\r\n"),
+        ]:
+            buffer = io.StringIO(newline="")
+            writer = csv.writer(buffer, quoting=quoting, lineterminator=end)
+            writer.writerow(self.BIRDNET_HEADER.split(","))
+            expected, line = [], 2
+            for k in range(60):
+                label, file = (
+                    "".join(rng.choices(pieces, k=rng.randint(1, 6))) for _ in range(2)
+                )
+                writer.writerow([k, k + 1, label, "x", 0.5, file])
+                kept, name = (text.strip() or None for text in (label, file))
+                event = self.event(line, k + 0.0, k + 1.0, None, None, kept, 0.5, name)
+                expected.append(event)
+                line += 1 + len(re.findall(r"\r\n|\r|\n", label + "," + file))
+            with self.subTest(quoting=quoting, end=end):
+                output = self.convert(
+                    "birdnet", buffer.getvalue(), source_files=60, recording={}
+                )
+                self.assertEqual(output["events"], expected)
+                self.assertEqual(output["columns_not_carried"], ["Common name"])
+
     def test_audacity_by_position_without_frequency_lines(self):
         # No header: the first line is a label. The third column is the label
         # text and may be left out. No label has a frequency, so the sample
@@ -450,6 +531,19 @@ class AnnotationFormatConversionTests(InputCheckTests):
             self.event(2, 1.0, 2.0, label="b"),
         ]
         self.assert_events(output, expected, ["column 4", "column 5"])
+        # By hand: a frequency line is read by position too, the backslash and
+        # the two frequencies. Its fourth and fifth cells are not carried
+        # either, also where no label line has that many cells.
+        for label, line, columns in [
+            ("one cell more", "\\\t100\t500\textra", ["column 4"]),
+            ("two cells more", "\\\t100\t500\ta\tb", ["column 4", "column 5"]),
+            ("no cell more", "\\\t100\t500", []),
+        ]:
+            with self.subTest(label):
+                output = self.convert("audacity", f"1\t2\tcall\n{line}\n")
+                self.assert_outcome(output, "pass")
+                expected = [self.event(1, 1.0, 2.0, 100.0, 500.0, "call")]
+                self.assert_events(output, expected, columns)
 
     def test_recording_name_is_optional(self):
         # Without a name, a table that names no file gives events whose
@@ -706,18 +800,164 @@ class AnnotationFormatConversionTests(InputCheckTests):
         table = self.tsv(header, ("0.2", "0.3", "a.wav", "0.1"))
         output = self.convert("raven", table)
         self.assertEqual(output["events"][0]["end_s"], 0.2)
-        # Cells whose sum needs more than 1000 digits are taken as the floats
-        # that they are read as. By hand: each begin time below is above 0 by
-        # less than any float is, so it is read as 0, and the end is
-        # 10.25 + 2.5 - 0 = 12.75.
-        for begin in ("1e-999999999", "0." + "0" * 1200 + "1"):
+        # The sum is exact for a cell of up to 1000 characters. By hand: with
+        # the begin time written as 1 and 997 zeros after the point the end
+        # is 10.25 + 2.5 - 1 = 11.75. With a 1 after those zeros it is below
+        # 11.75 by 1e-998, and the float nearest to that is 11.75 too. The
+        # second cell has 1000 characters.
+        for begin in ("1." + "0" * 997, "1." + "0" * 997 + "1"):
+            with self.subTest(digits=len(begin)):
+                table = self.tsv(header, (begin, "2.5", "a.wav", "10.25"))
+                output = self.convert("raven", table, recording={"duration_s": 11.75})
+                self.assert_outcome(output, "pass")
+                event = self.event(2, 10.25, 11.75, recording="a.wav")
+                self.assert_events(output, [event])
+        # A cell of 1001 characters is not read, whatever number it writes,
+        # and spaces around a number do not count.
+        for begin in ("1." + "0" * 999, "0" * 1001, "1." + "0" * 4500):
+            with self.subTest(characters=len(begin)):
+                table = self.tsv(header, (begin, "2.5", "a.wav", "10.25"))
+                long = r"^row 2: Begin Time \(s\) has more than 1000 characters$"
+                with self.assertRaisesRegex(ValueError, long):
+                    self.convert("raven", table)
+        table = self.tsv(header, (" " * 600 + "1" + " " * 600, "2.5", "a.wav", "10.25"))
+        output = self.convert("raven", table)
+        self.assert_events(output, [self.event(2, 10.25, 11.75, recording="a.wav")])
+        # By hand: a zero may be written with any exponent, and the end is
+        # then 10.25 + 2.5 - 0 = 12.75.
+        table = self.tsv(header, ("0e-999999999", "2.5", "a.wav", "10.25"))
+        output = self.convert("raven", table)
+        self.assert_events(output, [self.event(2, 10.25, 12.75, recording="a.wav")])
+
+    def test_cell_below_every_float_is_malformed(self):
+        # By hand: each cell is above 0 by less than the smallest float, about
+        # 4.9e-324, so a float holds it as 0 although it is not zero. Like a
+        # cell beyond the largest float, it is not read. The first would take
+        # a number of a billion digits to add exactly.
+        header = (*self.TIMES, "Begin File", "File Offset (s)")
+        for begin in ("1e-999999999", "0." + "0" * 900 + "1", "1e-400", "-1E-400"):
             with self.subTest(begin=begin[:12]):
                 self.assertEqual(float(begin), 0.0)
                 table = self.tsv(header, (begin, "2.5", "a.wav", "10.25"))
-                output = self.convert("raven", table)
+                wrong = "^row 2: Begin Time .s. is not a number: "
+                with self.assertRaisesRegex(ValueError, wrong):
+                    self.convert("raven", table)
+        # The smallest float itself is read. By hand: 5e-324 is that float,
+        # and the label starts there and ends at 2 s.
+        self.assertGreater(float("5e-324"), 0.0)
+        output = self.convert("audacity", "5e-324\t2\tsong\n")
+        self.assert_outcome(output, "pass")
+        self.assert_events(output, [self.event(1, 5e-324, 2.0, label="song")])
+        with self.assertRaisesRegex(ValueError, "^row 1: a time is not a number"):
+            self.convert("audacity", "1e-400\t2\tsong\n")
+        table = self.BIRDNET_HEADER + "\n0.0,3.0,Parus major,Great Tit,1e-400,a.wav\n"
+        with self.assertRaisesRegex(ValueError, "^row 2: Confidence is not a number"):
+            self.convert("birdnet", table)
+
+    def test_checks_are_made_on_the_digits_of_the_cells(self):
+        # By hand: each pair of cells below differs after more digits than a
+        # float holds, so both cells are read as one float, and the check is
+        # made on the cells as they are written.
+        # An end of 60.00000000000000001 s is past a duration of 60 s.
+        self.assertEqual(float("60.00000000000000001"), 60.0)
+        output = self.convert("audacity", "1\t60.00000000000000001\tsong\n")
+        reason = "row 1: end 60.000000000 s is past the duration 60.000000000 s"
+        self.assert_outcome(output, "finding")
+        self.assertEqual(output["reasons"], [reason])
+        self.assertEqual(output["events"][0]["end_s"], 60.0)
+        # The duration is read as the decimal that was written: an end of
+        # 0.3 s is not past a duration of 0.3 s, though the float 0.3 is a
+        # little below that decimal, and an end of 0.30000000000000001 s is.
+        for end, outcome in (("0.3", "pass"), ("0.30000000000000001", "finding")):
+            with self.subTest(end=end):
+                self.assertEqual(float(end), 0.3)
+                recording = {"name": "a.wav", "duration_s": 0.3}
+                table = f"0.1\t{end}\tsong\n"
+                output = self.convert("audacity", table, recording=recording)
+                self.assert_outcome(output, outcome)
+        # A frequency of 24000.000000000001 Hz is above half of 48000 Hz.
+        self.assertEqual(float("24000.000000000001"), 24000.0)
+        output = self.convert("audacity", "1\t2\tsong\n\\\t100\t24000.000000000001\n")
+        self.assert_outcome(output, "finding", "row 1: 24000.000000 Hz is above half")
+        # A low frequency above the high one by 1e-19 Hz.
+        low, high = "1000.0000000000000000001", "1000"
+        self.assertEqual(float(low), float(high))
+        output = self.convert("audacity", f"1\t2\tsong\n\\\t{low}\t{high}\n")
+        self.assert_outcome(output, "finding", "row 1: low frequency 1000.000000 Hz")
+        # A frequency a little below -1 is not the -1 that stands for an
+        # undefined one: it is a frequency below zero.
+        self.assertEqual(float("-1.0000000000000000001"), -1.0)
+        table = "1\t2\tsong\n\\\t-1.0000000000000000001\t500\n"
+        output = self.convert("audacity", table)
+        self.assert_outcome(output, "finding", "row 1: frequency -1.000000 Hz is below")
+        self.assertEqual(output["events"][0]["low_hz"], -1.0)
+        for undefined in ("-1", "-1.0", "-1e0", "-10E-1", " -1.000 "):
+            with self.subTest(undefined=undefined):
+                table = f"1\t2\tsong\n\\\t{undefined}\t500\n"
+                output = self.convert("audacity", table)
                 self.assert_outcome(output, "pass")
-                event = self.event(2, 10.25, 12.75, recording="a.wav")
+                event = self.event(1, 1.0, 2.0, None, 500.0, "song")
                 self.assert_events(output, [event])
+        # A start before 0 s by 1e-30 s.
+        output = self.convert("audacity", "-1e-30\t2\tsong\n")
+        self.assert_outcome(output, "finding", "row 1: start -0.000000000 s is before")
+        # The one check on the floats of the event: a start and an end that
+        # share a float leave an event without extent, whatever digits follow.
+        start, end = "1.0000000000000000001", "1.0000000000000000002"
+        self.assertEqual(float(start), float(end))
+        output = self.convert("audacity", f"{start}\t{end}\tsong\n")
+        reason = "row 1: start 1.000000000 s is not before end 1.000000000 s"
+        self.assert_outcome(output, "finding")
+        self.assertEqual(output["reasons"], [reason])
+
+    def test_finding_when_collapsed_rows_differ_beyond_a_float(self):
+        # By hand: lines 2 and 3 are two views of selection 1 in a.wav. Their
+        # end times, 3660.0000000000003 and 3660.0000000000004, are read as
+        # one float and are two numbers: the rows disagree, in either order.
+        # The end in the file is 59.7 + end - 3659.7000000000003, which is
+        # 60.0 for the first end and 60.0000000000001 for the second, past
+        # the 60 s of the recording. Only the row that comes first is checked
+        # against the duration, so the second reason depends on the order and
+        # the outcome does not.
+        ends = ("3660.0000000000003", "3660.0000000000004")
+        self.assertEqual(float(ends[0]), float(ends[1]))
+        header = ("Selection", "View", *self.TIMES, "File Offset (s)", "Begin File")
+        rows = [
+            ("1", view, "3659.7000000000003", end, "59.7", "a.wav")
+            for view, end in zip(("Spectrogram 1", "Waveform 1"), ends)
+        ]
+        disagree = "rows 2 and 3 of one selection disagree"
+        past = "row 2: end 60.000000000 s is past the duration 60.000000000 s"
+        for label, order, reasons in [
+            ("the end inside the recording first", rows, [disagree]),
+            ("the end past the recording first", rows[::-1], [disagree, past]),
+        ]:
+            with self.subTest(label):
+                output = self.convert("raven", self.tsv(header, *order))
+                self.assert_outcome(output, "finding")
+                self.assertEqual(output["reasons"], reasons)
+                self.assertEqual(output["rows_collapsed"], 1)
+        # The same for each other number that the views are compared in. By
+        # hand: the two cells of a pair are one float and two numbers.
+        header = (*header, "Low Freq (Hz)", "High Freq (Hz)")
+        good = ("1", "Waveform 1", "1", "2", "0.5", "a.wav", "100", "200")
+        for label, place, cell in [
+            ("the begin time", 2, "1.00000000000000000001"),
+            ("the file offset", 4, "0.50000000000000000001"),
+            ("the low frequency", 6, "100.00000000000000001"),
+            ("the high frequency", 7, "200.00000000000000001"),
+        ]:
+            with self.subTest(label):
+                self.assertEqual(float(cell), float(good[place]))
+                other = (*good[:place], cell, *good[place + 1 :])
+                output = self.convert("raven", self.tsv(header, good, other))
+                self.assert_outcome(output, "finding", disagree)
+        # Rows that write one number in two ways agree. By hand: 1.0, 1 and
+        # 10e-1 are all 1, and 2E2 is 200.
+        other = ("1", "View 2", "10e-1", "2.000", "5e-1", "a.wav", "100.0", "2E2")
+        output = self.convert("raven", self.tsv(header, good, other))
+        self.assert_outcome(output, "pass")
+        self.assertEqual(output["rows_collapsed"], 1)
 
     def test_finding_for_a_start_before_the_recording(self):
         # By hand: a time counts from the start of the recording, so no event
@@ -1298,6 +1538,22 @@ class AnnotationFormatConversionTests(InputCheckTests):
         output = self.convert("raven", self.with_cell(self.CHANNEL, "2.0"))
         events = [self.event(n, 1.0, 2.0, 100.0, channel=n - 1) for n in (2, 3)]
         self.assert_events(output, events)
+        # By hand: 20e-1 is 2 as well.
+        output = self.convert("raven", self.with_cell(self.CHANNEL, "20e-1"))
+        self.assert_events(output, events)
+        # The cell is judged as it is written. By hand: each of these is not
+        # a whole number, and the float nearest to it is one.
+        for cell, near in [
+            ("1.00000000000000001", 1.0),
+            ("2.0000000000000000000000001", 2.0),
+            ("0.99999999999999999999", 1.0),
+            ("9007199254740992.5", 9007199254740992.0),
+        ]:
+            with self.subTest(channel=cell):
+                self.assertEqual(float(cell), near)
+                wrong = f"^row 3: Channel is not a whole number: '{cell}'$"
+                with self.assertRaisesRegex(ValueError, wrong):
+                    self.convert("raven", self.with_cell(self.CHANNEL, cell))
 
     def test_raven_end_beyond_a_float(self):
         # The end in the file is the file offset plus the end less the begin.
@@ -1415,6 +1671,8 @@ class AnnotationFormatConversionTests(InputCheckTests):
             ("a recording that is a list", {"recording": []}),
             ("a recording that is a name", {"recording": "meadow-01.wav"}),
             ("a name that is a number", {"recording": {"name": 1}}),
+            ("an empty name", {"recording": {"name": ""}}),
+            ("a name of spaces", {"recording": {"name": "   "}}),
             ("a zero duration", {"recording": {"duration_s": 0}}),
             ("a negative duration", {"recording": {"duration_s": -60}}),
             ("a duration as text", {"recording": {"duration_s": "60"}}),
@@ -1444,12 +1702,15 @@ class AnnotationFormatConversionTests(InputCheckTests):
                     output = self.convert(fmt, table, label_column=value)
                     self.assert_outcome(output, "pass")
 
-    def test_a_row_too_long_for_the_csv_reader(self):
-        # By hand: the header is line 1, so the long row is line 2.
-        table = self.BIRDNET_HEADER + "\n0.0,3.0," + "a" * 200000 + ",b,0.5,a.wav\n"
-        too_long = "^row 2: field larger than field limit"
-        with self.assertRaisesRegex(ValueError, too_long):
-            self.convert("birdnet", table)
+    def test_a_csv_field_of_any_length_is_read(self):
+        # By hand: the header is line 1, so the long row is line 2. Its
+        # scientific name has 200000 letters and is the label of the event.
+        name = "a" * 200000
+        table = self.BIRDNET_HEADER + "\n0.0,3.0," + name + ",b,0.5,a.wav\n"
+        output = self.convert("birdnet", table)
+        self.assert_outcome(output, "pass")
+        expected = [self.event(2, 0.0, 3.0, None, None, name, 0.5, "a.wav")]
+        self.assert_events(output, expected, ["Common name"])
 
     def test_missing_required_keys(self):
         self.assert_requires("format", "table", "source_files")

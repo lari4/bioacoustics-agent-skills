@@ -29,9 +29,12 @@ LIMITS = (
 )
 RESIDUAL, SHIFT = (key for key, *_ in LIMITS)
 # The decimals of a residual and of a shift in the output, three more than in
-# a reason. A float computes a root to about 16 digits, and the digits after
-# these are its rounding and not the result.
+# a reason.
 RESIDUAL_PLACES, SHIFT_PLACES = 12, 9
+# The significant digits of a square root. Every number that is reported is
+# rounded from a fraction that is right to these digits, never from a
+# difference of floats.
+ROOT_DIGITS = 50
 TOO_LARGE = "the numbers are too large to report"
 # The validated input, in fractions: the sensors in the order given, a point
 # and an arrival time for each, the three settings, and each limit by its key,
@@ -61,6 +64,28 @@ def exact(x, name):
 def square(a, b):
     """Return the squared distance between two points, as a fraction."""
     return sum((p - q) ** 2 for p, q in zip(a, b))
+
+
+def root(value):
+    """Return the square root of a fraction as a fraction, right to ROOT_DIGITS.
+
+    It is never above the root, and it is exact for the square of a fraction.
+    """
+    whole = value.numerator * value.denominator  # Its root over the denominator.
+    shift = max(0, ROOT_DIGITS - whole.bit_length() * 3 // 20)  # Decimal digits.
+    return Fraction(math.isqrt(whole * 100**shift), value.denominator * 10**shift)
+
+
+def fixed(value, places):
+    """Return a fraction as text with that many decimals, a tie to the even digit.
+
+    The text of a larger number is never that of a smaller one, so a value
+    above its limit is not printed below it.
+    """
+    check(abs(value) <= sys.float_info.max, TOO_LARGE)
+    scaled = round(value * 10**places)
+    whole, rest = divmod(abs(scaled), 10**places)
+    return f"{'-' if scaled < 0 else ''}{whole}.{rest:0{places}d}"
 
 
 def longer(q, near, far):
@@ -134,11 +159,11 @@ def impossible_pairs(v):
     for (a, p, t), (b, q, u) in combinations(zip(v.names, v.points, v.times), 2):
         excess = (abs(t - u) - 2 * v.time_error) * slow
         if excess > 0 and excess**2 > square(p, q):
-            largest = float(math.sqrt(square(p, q)) / slow + 2 * v.time_error)
+            largest = root(square(p, q)) / slow + 2 * v.time_error
             pairs.append([a, b])
             reasons.append(
-                f"arrivals at {a} and {b} differ by {float(abs(t - u)):.9f} s, "
-                f"above the largest possible {largest:.9f} s"
+                f"arrivals at {a} and {b} differ by {fixed(abs(t - u), 9)} s, "
+                f"above the largest possible {fixed(largest, 9)} s"
             )
     return pairs, reasons
 
@@ -148,17 +173,16 @@ def residuals(v, solved):
 
     A residual is the arrival-time difference to the first sensor, less the
     difference of the two distances to the solved position over the sound
-    speed. The numbers are floats. The comparison with the limit is made on
-    the fractions, with each distance left as the root of its square.
+    speed. The numbers are fractions, right to about ROOT_DIGITS. The
+    comparison with the limit is exact, with each distance left as the root
+    of its square.
     """
     limit = v.limits[RESIDUAL]
     first, *squares = (square(solved, point) for point in v.points)
     found, over = {}, False
     for name, time, far in zip(v.names[1:], v.times[1:], squares):
         step = time - v.times[0]
-        metres = math.sqrt(far) - math.sqrt(first)
-        seconds = float(step) - metres / float(v.speed)
-        found[name] = round(seconds, RESIDUAL_PLACES) + 0.0  # Never -0.0.
+        found[name] = step - (root(far) - root(first)) / v.speed
         if limit is not None:
             late = longer(v.speed * (step - limit), first, far)
             early = longer(-v.speed * (step + limit), far, first)
@@ -191,6 +215,7 @@ def locate(d):
     impossible, reasons = impossible_pairs(v)
     out = dict.fromkeys(["position_m", "residuals_s", *(n for _, n, *_ in LIMITS)])
     over = dict.fromkeys(v.limits, False)  # Whether each limit is exceeded.
+    judged = {}  # The number that each limit judges, as a fraction.
     if count < size + 2:
         reasons.append(f"too few sensors: {count} given, {size + 2} needed in {size}-D")
     elif impossible:
@@ -199,14 +224,19 @@ def locate(d):
         reasons.append(f"{ILL_CONDITIONED}: the position is not fixed")
     else:
         out["position_m"] = [float(x) for x in solved]
-        out["residuals_s"], over[RESIDUAL] = residuals(v, solved)
-        out["worst_residual_s"] = max(abs(r) for r in out["residuals_s"].values())
+        found, over[RESIDUAL] = residuals(v, solved)
+        judged[RESIDUAL] = max(map(abs, found.values()))
+        # Rounded as fractions, so a tie goes to the even digit.
+        shown = {n: float(round(r, RESIDUAL_PLACES)) for n, r in found.items()}
+        out["residuals_s"] = shown
+        out["worst_residual_s"] = max(map(abs, shown.values()))
         shift = largest_shift(v, solved)
         if shift is None:
             moved = "when an input is moved by its uncertainty"
             reasons.append(f"{ILL_CONDITIONED} {moved}")
         else:
-            out["largest_position_shift_m"] = round(math.sqrt(shift), SHIFT_PLACES)
+            judged[SHIFT] = root(shift)
+            out["largest_position_shift_m"] = float(round(root(shift), SHIFT_PLACES))
             # Squares in place of roots: a shift equal to its limit passes.
             limit = v.limits[SHIFT]
             over[SHIFT] = limit is not None and shift > limit**2
@@ -216,8 +246,10 @@ def locate(d):
             reasons.append(f"{key} is not declared, so the {label} was not judged")
         elif over[key]:
             finding = True
-            both = (out[name], float(v.limits[key]))
-            value, limit = (f"{x:.{places}f}" for x in both)
+            # The value is above its limit, and its root is right to
+            # ROOT_DIGITS only, so it is shown at the limit or above.
+            both = (max(judged[key], v.limits[key]), v.limits[key])
+            value, limit = (fixed(x, places) for x in both)
             reasons.append(f"{label} {value} {unit} exceeds {key} {limit}")
     outcome = "finding" if finding else "undetermined" if reasons else "pass"
     head = dict(outcome=outcome, reasons=reasons, reference_sensor=v.names[0])
@@ -226,14 +258,9 @@ def locate(d):
 
 def analyze(d):
     try:
-        out = locate(d)
-        # A residual is a time less a distance over the sound speed, which a
-        # sound speed close to zero turns into infinity without an error.
-        finite = all(map(math.isfinite, (out["residuals_s"] or {}).values()))
-    except OverflowError:  # A number too large for a float.
-        finite = False
-    check(finite, TOO_LARGE)
-    return out
+        return locate(d)
+    except OverflowError:  # A position, a residual or a shift beyond a float.
+        raise ValueError(TOO_LARGE) from None
 
 
 if __name__ == "__main__":
@@ -250,5 +277,6 @@ if __name__ == "__main__":
         AttributeError,
         ArithmeticError,
         IndexError,
+        RecursionError,  # JSON nested deeper than Python reads.
     ) as error:
         sys.exit(f"Input error: {error}")

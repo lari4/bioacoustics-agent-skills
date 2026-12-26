@@ -126,9 +126,12 @@ t_reference = t_first
     + (t_other - t_first - offset_at_first_event_s) / (1 + drift_ppm / 1e6)
 ```
 
-The divisor is the fitted rate. It is above zero whenever the outcome is not a
-`finding`, so the division is defined, and a later time of the other clock
-gives a later reference time. Do not apply the formula after a `finding`.
+The divisor is the fitted rate. Apply the formula only when `drift_ppm` is a
+number and the outcome is not a `finding`. The rate is then above zero, so the
+division is defined, and a later time of the other clock gives a later
+reference time. Where the pairs span 0 s of reference time, as one pair does,
+`drift_ppm` and `offset_at_first_event_s` are `null`: no line was fitted, and
+there is nothing to convert with.
 
 Return the pairs and where they came from, any travel-time correction, the limit
 and why you chose it, and the whole output. An `undetermined` outcome is a result

@@ -125,5 +125,6 @@ if __name__ == "__main__":
         AttributeError,
         ArithmeticError,
         IndexError,
+        RecursionError,  # JSON nested deeper than Python reads.
     ) as error:
         sys.exit(f"Input error: {error}")

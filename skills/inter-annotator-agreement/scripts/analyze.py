@@ -69,12 +69,12 @@ def analyze(d):
     # An item with fewer than two ratings offers nothing to compare.
     used = [Counter(x for x in item if x is not None) for item in items]
     used = [counts for counts in used if sum(counts.values()) >= 2]
-    totals = sum(used, Counter())
-    n = sum(totals.values())
-    pairs = Counter()
+    totals, pairs = Counter(), Counter()
     for counts in used:
+        totals.update(counts)  # In place: a sum of counters copies them each time.
         for a, b in combinations(sorted(counts), 2):
             pairs[a, b] += counts[a] * counts[b]
+    n = sum(totals.values())
 
     reasons = []
     alpha = agreement = None
@@ -131,5 +131,6 @@ if __name__ == "__main__":
         AttributeError,
         ArithmeticError,
         IndexError,
+        RecursionError,  # JSON nested deeper than Python reads.
     ) as error:
         sys.exit(f"Input error: {error}")

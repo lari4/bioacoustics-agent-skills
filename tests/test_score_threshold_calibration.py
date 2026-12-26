@@ -18,6 +18,7 @@ from test_input_checks import (
     command,
     example_input,
     example_output,
+    load,
     run,
     write_input,
 )
@@ -48,17 +49,19 @@ def two_score_fit(low, high):
     return logit1 - slope * x1, slope, error
 
 
-def decimal_fit(rows, places=9):
-    """Return intercept, slope and its standard error from arithmetic of 50 digits.
+def decimal_line(rows, digits=50):
+    """Return intercept, slope and its standard error as decimals of many digits.
 
     Written here without the helper: plain Newton steps from zero on the
     scores as supplied, with no centring and no halving, until a step changes
-    neither coefficient by 1e-40. The standard error is the square root of the
-    slope's entry of the inverse of the information matrix. Each number is
-    rounded to the given decimals.
+    neither coefficient by more than 1e-40 of its size. The standard error is
+    the square root of the slope's entry of the inverse of the information
+    matrix. The numbers are right to about 40 digits less those that the
+    closeness of the scores costs: scores that agree in their first 8 digits
+    cost 16.
     """
     with decimal.localcontext() as context:
-        context.prec = 50
+        context.prec = digits
         points = [(Decimal(str(x)), y) for x, y in rows]
         a = b = Decimal(0)
         for _ in range(60):
@@ -71,11 +74,23 @@ def decimal_fit(rows, places=9):
             det = h00 * h11 - h01 * h01
             da, db = (h11 * g0 - h01 * g1) / det, (h00 * g1 - h01 * g0) / det
             a, b = a + da, b + db
-            if max(abs(da), abs(db)) < Decimal("1e-40"):
-                # The sums are those of the step before, 1e-40 away.
-                fitted = (a, b, (h00 / det).sqrt())
-                return tuple(float(round(v, places)) for v in fitted)
+            small = Decimal("1e-40")
+            if abs(da) <= small * (1 + abs(a)) and abs(db) <= small * (1 + abs(b)):
+                # The sums are those of the step before, that close.
+                return a, b, (h00 / det).sqrt()
     raise AssertionError("the reference fit did not converge")
+
+
+def decimal_fit(rows, places=9):
+    """Return the numbers of decimal_line as floats, rounded to some decimals."""
+    return tuple(float(round(v, places)) for v in decimal_line(rows))
+
+
+def decimal_logit(share):
+    """Return ln(share / (1 - share)) of a fraction, as a decimal of 50 digits."""
+    with decimal.localcontext() as context:
+        context.prec = 50
+        return (Decimal(share.numerator) / (share.denominator - share.numerator)).ln()
 
 
 class ScoreThresholdCalibrationTests(InputCheckTests):
@@ -145,6 +160,32 @@ class ScoreThresholdCalibrationTests(InputCheckTests):
             self.assertEqual(output["outcome"], "pass")
             self.assertEqual(missing, [False] * 3)
         return output
+
+    def assert_threshold(self, rows, target, output, digits=50):
+        """Check a pass against decimal_line, the fit made here in decimals.
+
+        A validated score reaches the target when the fitted probability
+        there is at least the target less 0.0000000005, which is compared on
+        the log odds. The threshold, read as the number that the output
+        prints, must be above every validated score that does not reach the
+        target and not above any that does, and the fitted probability at
+        the threshold must reach the target in the same sense. Returns the
+        score at which the line reaches the target itself.
+        """
+        a, b, _ = decimal_line(rows, digits)
+        limit = decimal_logit(Fraction(str(target)) - Fraction(1, 2 * 10**9))
+        scores = sorted({Decimal(str(x)) for x, _ in rows})
+        reach = [x for x in scores if a + b * x >= limit]
+        self.assertTrue(reach, "no validated score reaches the target")
+        self.assert_outcome(output, "pass")
+        shown = Decimal(str(output["threshold_score"]))
+        self.assertLessEqual(shown, reach[0])
+        for x in scores:
+            if x < reach[0]:
+                self.assertGreater(shown, x)
+        self.assertGreaterEqual(a + b * shown, limit)
+        self.assertIs(output["target_met_at_lowest_score"], reach[0] == scores[0])
+        return (decimal_logit(Fraction(str(target))) - a) / b
 
     def assert_fit(self, output, intercept, slope, error, delta=1e-9):
         """Compare the fit, which the helper rounds to nine decimals."""
@@ -561,6 +602,258 @@ class ScoreThresholdCalibrationTests(InputCheckTests):
         self.assert_outcome(output, "finding", "slope -10986122.886681 is at or below")
         self.assert_fit(output, math.log(3) + slope / 4, -slope, error, delta=1e-6)
 
+    def test_threshold_is_the_number_that_the_output_prints(self):
+        # By hand, with two score values (see two_score_fit): 1 of 4 is
+        # correct at the score 100000000 and 3 of 4 at 100000000.00000001,
+        # so the fitted probabilities are 0.25 and 0.75 and a target of 0.5
+        # is reached between the two scores. They are floats next to each
+        # other, so no float lies between them: the one threshold that
+        # leaves out the lower score and keeps the higher one is the higher
+        # score. The line reaches the target halfway, at 100000000.000000005
+        # as a decimal, and the float nearest to that is the lower score,
+        # which would select every detection.
+        low, high = 100000000.0, 100000000.00000001
+        self.assertEqual(math.nextafter(low, math.inf), high)
+        self.assertEqual(float("100000000.000000005"), low)
+        rows = self.rows((low, 1, 3), (high, 3, 1))
+        output = self.calibrate(rows, target=0.5)
+        self.assert_outcome(output, "pass")
+        self.assertEqual(output["threshold_score"], high)
+        self.assertEqual(json.dumps(output["threshold_score"]), "100000000.00000001")
+        self.assertIs(output["target_met_at_lowest_score"], False)
+        # The same at 1e15, where a float holds no decimals of a score: the
+        # floats next to each other are 0.125 apart.
+        low = 1000000000000000.0
+        high = math.nextafter(low, math.inf)
+        output = self.calibrate(self.rows((low, 1, 3), (high, 3, 1)), target=0.5)
+        self.assert_outcome(output, "pass")
+        self.assertEqual(output["threshold_score"], high)
+
+    def test_threshold_is_not_rounded_to_below_the_target(self):
+        # By hand, with two score values: 1 of 4 is correct at the score 0.25
+        # and 3 of 4 at 0.2500000014, so the line reaches the target 0.75 at
+        # 0.2500000014, where the log odds are ln 3. Rounded to nine decimals
+        # that is 0.250000001, which is 4/14 of the way back to 0.25: the log
+        # odds there are ln 3 * (1 - 4/7) = 0.4708 and the probability is
+        # 0.6156, far below the target. The next number of nine decimals,
+        # 0.250000002, is above the validated score that reaches the target.
+        # So the threshold is that score as it was written.
+        self.assertAlmostEqual(logistic(math.log(3) * 3 / 7), 0.6156, places=4)
+        rows = self.rows((0.25, 1, 3), (0.2500000014, 3, 1))
+        output = self.calibrate(rows, target=0.75, scale="confidence")
+        self.assert_outcome(output, "pass")
+        self.assertEqual(output["threshold_score"], 0.2500000014)
+        self.assertIs(output["target_met_at_lowest_score"], False)
+        # By hand: 1 of 4 is correct at the score 0 and 3 of 4 at 0.000000005,
+        # so the log odds rise from -ln 3 to ln 3 and are 0, the target 0.5,
+        # halfway, at 0.0000000025. That is a tie at nine decimals and goes
+        # to the even digit, 0.000000002, where the log odds are -ln 3 / 5
+        # and the probability is 0.4453, below the target. At 0.000000003 the
+        # log odds are ln 3 / 5 and the probability is 0.5547: the threshold.
+        self.assertAlmostEqual(logistic(-math.log(3) / 5), 0.4453, places=4)
+        rows = self.rows((0, 1, 3), (0.000000005, 3, 1))
+        output = self.calibrate(rows, target=0.5)
+        self.assert_outcome(output, "pass")
+        self.assertEqual(output["threshold_score"], 0.000000003)
+        # By hand: with the higher score at 0.0000000048 the line reaches
+        # the target at 0.0000000024, which is 0.000000002 at nine decimals
+        # and no tie. The log odds there are ln 3 * (2 * 2 / 4.8 - 1) =
+        # -0.1831 and the probability is 0.4544, below the target, so the
+        # threshold is the next number of nine decimals, 0.000000003, where
+        # the log odds are ln 3 / 4 and the probability is 0.5682.
+        self.assertAlmostEqual(logistic(-math.log(3) / 6), 0.4544, places=4)
+        rows = self.rows((0, 1, 3), (0.0000000048, 3, 1))
+        output = self.calibrate(rows, target=0.5)
+        self.assert_outcome(output, "pass")
+        self.assertEqual(output["threshold_score"], 0.000000003)
+        # By hand: with the scores 0 and 5 the line reaches the target at
+        # 2.5, and no rounding is needed.
+        output = self.calibrate(self.rows((0, 1, 3), (5, 3, 1)), target=0.5)
+        self.assertEqual(output["threshold_score"], 2.5)
+
+    def test_crossing_halfway_between_two_numbers_goes_to_the_even_one(self):
+        # By hand, with two score values: 1 of 4 is correct at the score 0
+        # and 3 of 4 at the higher score, so the log odds are -ln 3 and ln 3
+        # and the line reaches the target 0.5 exactly halfway. With the
+        # higher score at 1.000000001 that is 0.5000000005, halfway between
+        # 0.5 and 0.500000001, and the even one is 0.5. The fit has 100
+        # digits, and its digits after those would put the crossing on one
+        # side or the other by chance. The slope is 2 ln 3 = 2.2, so at 0.5
+        # the log odds are 1.1e-9 below 0 and the probability is 2.7e-10
+        # below 0.5, which reaches the target at nine decimals.
+        for high, even in [
+            (1.000000001, 0.5),
+            (1.000000003, 0.500000002),
+            (1.000000005, 0.500000002),
+            (3.000000001, 1.5),
+            (3.000000007, 1.500000004),
+        ]:
+            with self.subTest(high=high):
+                tie = Fraction(str(high)) / 2
+                self.assertEqual(tie * 10**9 % 1, Fraction(1, 2))
+                self.assertEqual(round(tie, 9), Fraction(str(even)))
+                rows = self.rows((0, 1, 3), (high, 3, 1))
+                output = self.calibrate(rows, target=0.5)
+                self.assert_outcome(output, "pass")
+                self.assertEqual(output["threshold_score"], even)
+
+    def test_three_scores_of_which_two_are_close(self):
+        # By hand, from the two score equations, sum(y - p) = 0 and
+        # sum(x * (y - p)) = 0, with r1 = 1 - 4 p1 at the score 0.25 (1 of 4
+        # correct), r2 = 3 - 4 p2 at 0.250000005 (3 of 4) and r3 = 1 - p3 at
+        # the score 1 (1 of 1): r1 + r2 + r3 = 0 and 0.25 r1 + 0.250000005 r2
+        # + r3 = 0. The second less 0.25 times the first is 0.000000005 r2 =
+        # -0.75 r3, and r3 is above 0, so r2 is below 0: the fitted
+        # probability at 0.250000005 is above 3/4. Then r1 = -r2 - r3 is
+        # above 0, and the probability at 0.25 is below 1/4. So the target
+        # 0.75 is first reached at the validated score 0.250000005, and the
+        # threshold lies above 0.25 and not above 0.250000005.
+        # Independent calculation: decimal_line puts the line at the target
+        # within 1e-20 of 0.250000005, and not above it. The slope is 4.4e8,
+        # so r3 is about exp(-3e8) and the probability at 0.250000005 is
+        # above 3/4 by as little. A fit in floats loses the difference of
+        # the two scores in the determinant and returned the threshold 1.
+        rows = self.rows((0.25, 1, 3), (0.250000005, 3, 1), (1, 1, 0))
+        output = self.calibrate(rows, target=0.75, scale="confidence")
+        crossing = self.assert_threshold(rows, 0.75, output)
+        self.assertTrue(0 <= Decimal("0.250000005") - crossing < Decimal("1e-20"))
+        self.assertEqual(output["threshold_score"], 0.250000005)
+        a, b, error = decimal_line(rows)
+        self.assertEqual(output["slope"], float(round(b, 9)))
+        self.assertEqual(output["intercept"], float(round(a, 9)))
+        self.assertEqual(output["slope_standard_error"], float(round(error, 9)))
+
+    def test_undetermined_when_a_score_is_at_the_limit_of_the_target(self):
+        # By hand, with two score values: 3 of 4 are correct at the score 1,
+        # so the fitted probability there is exactly 0.75, whatever the share
+        # at the score 0. A score reaches the target when the probability is
+        # at least the target less 0.0000000005. With a target of
+        # 0.7500000005 that limit is 0.75 itself. The fit is a number of 100
+        # digits and cannot show that it is equal to its limit, so the helper
+        # does not decide, and it says the same for both tables. In floats
+        # the first table gave a finding and the second a pass.
+        close = (
+            "the fitted probability at the validated score 1.000000 is too close "
+            "to target_probability less 0.0000000005 to tell whether that score "
+            "reaches the target"
+        )
+        for low in ((0, 1, 3), (0, 1, 4)):
+            with self.subTest(low=low):
+                rows = self.rows(low, (1, 3, 1))
+                output = self.calibrate(rows, target=0.7500000005)
+                self.assert_outcome(output, "undetermined")
+                self.assertEqual(output["reasons"], [close])
+                # The fit is returned: by hand, see two_score_fit.
+                self.assert_fit(output, *two_score_fit(low, (1, 3, 1)))
+                # By hand: a target lower by 1e-10 has its limit below 0.75,
+                # and the score 1 reaches it. The line is at that target
+                # above the score 1 by less than nine decimals, so the
+                # threshold is 1. A target higher by 1e-10 is not reached.
+                output = self.calibrate(rows, target=0.7500000004)
+                self.assert_outcome(output, "pass")
+                self.assertEqual(output["threshold_score"], 1.0)
+                output = self.calibrate(rows, target=0.7500000006)
+                self.assert_outcome(output, "finding", "not reached within")
+        # By hand: 1 of 4 is correct at the score 0, so a target of
+        # 0.2500000005 has its limit at the probability there, and the helper
+        # cannot tell whether the target is met at the lowest score.
+        output = self.calibrate(self.rows((0, 1, 3), (1, 3, 1)), target=0.2500000005)
+        self.assert_outcome(output, "undetermined")
+        self.assertEqual(output["reasons"], [close.replace("1.000000", "0.000000")])
+
+    def test_undetermined_when_the_slope_is_at_its_limit(self):
+        # A slope is 0 at nine decimals when it is at or below 0.0000000005,
+        # and the helper does not decide on a slope within 1e-20 of that
+        # limit, taken in standard scores. The slope is a logarithm divided
+        # by a difference of scores, and no table was found that puts it
+        # that close, so the band is widened here to 0.1. By hand, with two
+        # score values: 1 of 2 are correct at the score 0 and 11 of 21 at the
+        # score 1, so the slope is ln(11/10) = 0.0953. The mean score is
+        # 21/23 and the spread 21/23, so the slope in standard scores is
+        # 0.0953 * 21/23 = 0.0870, within 0.1 of 0.0000000005 * 21/23.
+        rows = self.rows((0, 1, 1), (1, 11, 10))
+        data = self.case(validated=rows, target_probability=0.5)
+        self.assertLess(math.log(1.1) * 21 / 23, 0.1)
+        analyze = load(self.NAME)
+        self.assertEqual(analyze.__globals__["CLOSE"], Fraction(1, 10**20))
+        self.assert_outcome(analyze(data), "pass")
+        analyze.__globals__["CLOSE"] = Fraction(1, 10)
+        output = analyze(data)
+        self.assert_outcome(output, "undetermined")
+        close = (
+            "the fitted slope is too close to 0.0000000005 to tell whether it "
+            "is 0 at the nine decimals reported"
+        )
+        self.assertEqual(output["reasons"], [close])
+        self.assert_fit(output, *two_score_fit((0, 1, 1), (1, 11, 10)))
+        self.assertIsNone(output["threshold_score"])
+        # By hand: with 11 of 21 correct at the score 0 and 1 of 2 at the
+        # score 1 the slope is below zero, which is exact: a finding, however
+        # wide the band is.
+        rows = self.rows((0, 11, 10), (1, 1, 1))
+        output = analyze(self.case(validated=rows, target_probability=0.5))
+        self.assert_outcome(output, "finding", "slope -0.095310 is at or below zero")
+
+    def test_outcome_and_threshold_match_a_fit_in_decimals(self):
+        # Independent calculation: decimal_line, plain Newton steps in
+        # decimals of 80 digits on the scores as supplied. 240 seeded tables
+        # of three to six scores: scores of up to three decimals, scores that
+        # differ from the ninth to the twelfth decimal, and both kinds moved
+        # up by a million. The target is a round number, or the fitted
+        # probability at a validated score moved by nothing, by 1e-10 or by
+        # 1e-9. A slope of zero at nine decimals is a finding, a target above
+        # the probability at the highest score less 0.0000000005 is a
+        # finding, and a pass has the threshold that assert_threshold checks.
+        # In two tables of three the share correct rises with the score. A
+        # table is left out where a score is within 1e-12 of the limit, on
+        # the log odds.
+        rng = random.Random(20261226)
+        seen = {}
+        for number in range(240):
+            base = rng.choice([0, 0, 1000000])
+            close = [Fraction(1, 10**k) for k in (9, 10, 11, 12)]
+            step = rng.choice([Fraction(1, 1000)] * 2 + close)
+            count = rng.randint(3, 6)
+            places = rng.sample(range(1, 40), count)
+            scores = [float(base + rng.choice([1, 250]) * step * k) for k in places]
+            if len(set(scores)) < count:
+                continue
+            counts = [(rng.randint(1, 5), rng.randint(1, 5)) for _ in scores]
+            if number % 3:  # The share correct rises with the score.
+                counts.sort(key=lambda pair: Fraction(pair[0], sum(pair)))
+            rows = self.rows(*((x, *pair) for x, pair in zip(sorted(scores), counts)))
+            rng.shuffle(rows)
+            try:
+                a, b, _ = decimal_line(rows, 80)
+            except (AssertionError, decimal.DecimalException):
+                continue  # Plain Newton steps do not arrive from zero.
+            at = Decimal(str(rng.choice(scores)))
+            with decimal.localcontext() as context:
+                context.prec = 50
+                fitted = 1 / (1 + (-(a + b * at)).exp())
+                moved = fitted + Decimal(rng.choice(["0", "1e-10", "-1e-10", "1e-9"]))
+            target = rng.choice([0.5, 0.75, 0.9, float(round(moved, 12))])
+            if not 0 < target < 1:
+                continue
+            limit = decimal_logit(Fraction(str(target)) - Fraction(1, 2 * 10**9))
+            odds = [a + b * Decimal(str(x)) for x in sorted(scores)]
+            if min(abs(t - limit) for t in odds) < Decimal("1e-12"):
+                continue
+            output = self.calibrate(rows, target=target)
+            with self.subTest(number=number, rows=rows, target=target):
+                wanted = [float(round(v, 9)) for v in decimal_line(rows, 80)]
+                self.assertEqual([output[key] for key in self.FIT_KEYS], wanted)
+                if round(b, 9) <= 0:
+                    self.assert_outcome(output, "finding", "is at or below zero")
+                elif odds[-1] < limit:
+                    self.assert_outcome(output, "finding", "not reached within")
+                else:
+                    self.assert_threshold(rows, target, output, 80)
+                kind = output["reasons"][0][:5] if output["reasons"] else "pass"
+                seen[kind] = seen.get(kind, 0) + 1
+        # Counted from the seeded draw: every kind of outcome is checked.
+        self.assertEqual(seen, {"pass": 105, "targe": 83, "slope": 39})
+
     def test_target_already_met_at_the_lowest_score(self):
         # By hand: the same fit gives the probability 1/4 at the lowest
         # validated score, 1. A target of 0.2 or 0.1 is met there already.
@@ -667,6 +960,20 @@ class ScoreThresholdCalibrationTests(InputCheckTests):
             shuffled.shuffle(rows)
             output = self.calibrate(rows, target=0.6, scale="confidence")
             self.assertEqual(output, first)
+        # By hand: -0.0 and 0.0 are one score, and JSON prints them in two
+        # ways. The lowest score is reported as 0.0 whichever row comes
+        # first, so the output is the same text. With two score values: 1 of
+        # 2 correct at 0 and 2 of 3 at the score 1, so a target of 0.5 is met
+        # at the lowest score, which is the threshold.
+        rows = [[-0.0, 1], [0.0, 0], [1, 1], [1, 1], [1, 0]]
+        texts = set()
+        for order in (rows, rows[1:] + rows[:1], rows[::-1]):
+            output = self.calibrate(order)
+            self.assert_outcome(output, "pass")
+            texts.add(json.dumps(output))
+            for zero in (output["score_range"][0], output["threshold_score"]):
+                self.assertEqual((zero, math.copysign(1, zero)), (0.0, 1.0))
+        self.assertEqual(len(texts), 1)
 
     def test_finding_for_a_negative_slope(self):
         # By hand: 3 of 4 correct at the score 1 and 1 of 4 at the score 3,
@@ -895,11 +1202,32 @@ class ScoreThresholdCalibrationTests(InputCheckTests):
         self.assertEqual(len(output["reasons"]), 1)
 
     def test_undetermined_when_the_fit_does_not_converge(self):
+        # By construction: 1 of 4 is correct at the score 0 and 3 of 4 at the
+        # score 1, and one more detection, at -1e308, is incorrect. With a
+        # slope above zero the fitted probability at -1e308 is 0 to more
+        # digits than any arithmetic holds, so that detection is fitted as it
+        # is, and the line is the one through the other two scores: slope
+        # 2 ln 3. The fit is made on standard scores, in which the scores 0
+        # and 1 are 1e-308 of the spread apart and the slope is about 2e308.
+        # Newton's method from zero does not get there in 100 steps, and the
+        # helper says so. A slope of 0, which a fit that stops early
+        # reports, is wrong.
+        reason = "the fit did not converge, so no threshold can be given"
+        rows = self.rows((0, 1, 3), (1, 3, 1), (-1e308, 0, 1))
+        output = self.calibrate(rows)
+        self.assert_outcome(output, "undetermined")
+        self.assertEqual(output["reasons"], [reason])
+        for key in self.FIT_KEYS + ["threshold_score"]:
+            self.assertIsNone(output[key], key)
+        self.assertEqual(output["score_range"], [-1e308, 1])
+
+    def test_undetermined_when_a_coefficient_is_beyond_a_float(self):
         # By hand, with two_score_fit: 1 of 4 is correct at the score 0 and 3
         # of 4 at 1e-320, so the slope is 2 ln 3 / 1e-320 = 2.2e320, beyond
         # the largest float, about 1.8e308. The helper has no finite number
         # to report: no fit, and no error either.
-        reason = "the fit did not converge, so no threshold can be given"
+        reason = "a fitted coefficient is beyond the largest float"
+        reason = f"{reason}, so no fit is reported"
         rows = self.rows((0, 1, 3), (1e-320, 3, 1))
         self.assertGreater(2 / Fraction("1e-320"), Fraction(2) ** 1024)
         output = self.calibrate(rows)

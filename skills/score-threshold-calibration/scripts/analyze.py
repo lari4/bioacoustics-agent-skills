@@ -1,19 +1,40 @@
 """Fit a per-species score threshold for a target probability that a detection is correct."""
 
+import decimal
 import json
 import math
 import sys
+from collections import Counter
+from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
 
-MAX_ITERATIONS, MAX_HALVINGS, TOLERANCE = 100, 30, 1e-10
-# The decimals of the fitted numbers in the output. The slope is judged as it
-# is reported, and the target is compared with a fitted probability at the
-# same number of decimals.
+MAX_ITERATIONS, MAX_HALVINGS = 100, 30
+# The fit is worked out in decimal arithmetic of 100 digits. Each result is
+# rounded correctly, exp and ln too, so it is the same on every machine and
+# in every version of Python, and it does not depend on the order of the rows.
+FIT = decimal.Context(prec=100)
+# The fit ends on a Newton step that moves neither coefficient by more than this.
+STEP = Decimal("1e-30")
+# No decision is made on a fitted number that lies this close to its limit:
+# the fit is right to far more digits than these, and not to all of them.
+CLOSE = Fraction(1, 10**20)
+# The decimals of the fitted numbers in the output, and half a unit of the last.
 DECIMALS = 9
+HALF = Fraction(1, 2 * 10**DECIMALS)
 SEPARATED = "every {} detection scores at or below every {} one"
 NO_USE = "the score does not predict correctness"
 NOT_REACHED = "not reached within the validated range"
+NO_FIT = "the fit did not converge, so no threshold can be given"
+TOO_LARGE = "a fitted coefficient is beyond the largest float, so no fit is reported"
+CLOSE_SLOPE = (
+    "the fitted slope is too close to 0.0000000005 to tell whether it is 0 "
+    "at the nine decimals reported"
+)
+CLOSE_SCORE = (
+    "the fitted probability at the validated score {:.6f} is too close to "
+    "target_probability less 0.0000000005 to tell whether that score reaches the target"
+)
 
 
 def check(ok, message):
@@ -30,7 +51,7 @@ def number(value, name):
     """Return a JSON number as a float; a boolean is not a number."""
     ok = type(value) in (float, int) and abs(value) <= sys.float_info.max
     check(ok, f"{name} must be a finite number")
-    return float(value)
+    return float(value) + 0.0  # Never -0.0, which a row order could bring first.
 
 
 def read_model(model):
@@ -66,85 +87,127 @@ def sigmoid(t):
     return 1 / (1 + math.exp(-t)) if t >= 0 else math.exp(t) / (1 + math.exp(t))
 
 
-def log_likelihood(a, b, points):
-    """Return the sum of y * t - log(1 + exp(t)), where t = a + b * x."""
-    ts = [(a + b * x, y) for x, y in points]
-    return math.fsum(y * t - max(t, 0) - math.log1p(math.exp(-abs(t))) for t, y in ts)
+def log_odds(share):
+    """Return ln(share / (1 - share)) of a fraction, as a fraction."""
+    with decimal.localcontext(FIT):
+        odds = Decimal(share.numerator) / (share.denominator - share.numerator)
+        return Fraction(odds.ln())
 
 
-def small(step, coefficients):
-    """Say whether a step changes each coefficient c by 1e-10 * (1 + |c|) at most."""
-    pairs = zip(step, coefficients)
-    return all(abs(change) <= TOLERANCE * (1 + abs(c)) for change, c in pairs)
+def evaluate(a, b, groups):
+    """Return the log-likelihood at (a, b), the Newton step and the slope error.
 
-
-def newton(points):
-    """Return intercept, slope and its standard error for (x, y) points, or None.
-
-    Every sum is math.fsum, which rounds the exact sum once, so the result
-    does not depend on the order of the detections or on how the Python
-    version adds floats. None means that the steps did not converge.
+    groups holds a score and the numbers of its correct and incorrect
+    detections. With t = a + b * x and p = 1 / (1 + exp(-t)), the
+    log-likelihood is the sum of y * t - ln(1 + exp(t)). The step is the
+    inverse of the matrix of the sums of w, w * x and w * x * x, where
+    w = p * (1 - p), times the sums of y - p and of x * (y - p). The standard
+    error of the slope is the root of the lower right entry of that inverse.
     """
-    a, b = 0.0, 0.0
-    done = False
+    value = g0 = g1 = h00 = h01 = h11 = Decimal(0)
+    for x, right, wrong in groups:
+        t = a + b * x
+        tail = (-abs(t)).exp()  # At most 1, so nothing overflows.
+        low, high = tail / (1 + tail), 1 / (1 + tail)
+        p, q = (high, low) if t >= 0 else (low, high)  # q is 1 - p.
+        value += right * t - (right + wrong) * (max(t, 0) + (1 + tail).ln())
+        residual, weight = right * q - wrong * p, (right + wrong) * p * q
+        g0, g1 = g0 + residual, g1 + x * residual
+        h00, h01, h11 = h00 + weight, h01 + weight * x, h11 + weight * x * x
+    det = h00 * h11 - h01 * h01
+    step = (h11 * g0 - h01 * g1) / det, (h00 * g1 - h01 * g0) / det
+    return value, step, (h00 / det).sqrt()
+
+
+def newton(groups):
+    """Return intercept, slope and its standard error, or None without a fit.
+
+    Newton's method from zero. A step that lowers the log-likelihood is
+    halved. The fit is the point after a full step that moves neither
+    coefficient by more than STEP.
+    """
+    a = b = Decimal(0)
+    state = evaluate(a, b, groups)
     for _ in range(MAX_ITERATIONS):
-        # Each row: x, residual y - p and weight p * (1 - p).
-        ps = [(x, y, sigmoid(a + b * x)) for x, y in points]
-        rows = [(x, y - p, p * (1 - p)) for x, y, p in ps]
-        g0 = math.fsum(r for x, r, w in rows)
-        g1 = math.fsum(x * r for x, r, w in rows)
-        h00 = math.fsum(w for x, r, w in rows)
-        h01 = math.fsum(w * x for x, r, w in rows)
-        h11 = math.fsum(w * x * x for x, r, w in rows)
-        det = h00 * h11 - h01 * h01
-        # After a step that was small enough, these sums are those of the fit.
-        if done or not det > 0:
-            break
-        full = da, db = (h11 * g0 - h01 * g1) / det, (h00 * g1 - h01 * g0) / det
-        before = log_likelihood(a, b, points)
-        for _ in range(MAX_HALVINGS):  # Halve a step that lowers the likelihood.
-            if log_likelihood(a + da, b + db, points) >= before:
+        value, (da, db), error = state
+        if max(abs(da), abs(db)) <= STEP:
+            return a + da, b + db, error
+        for _ in range(MAX_HALVINGS):
+            state = evaluate(a + da, b + db, groups)
+            if state[0] >= value:
                 break
             da, db = da / 2, db / 2
-        if small((da, db), (a, b)):
-            # Close to the maximum the log-likelihood no longer tells two steps
-            # apart, and halving leaves nothing of the step. Take it in full.
-            da, db = full
+        else:
+            return None
         a, b = a + da, b + db
-        done = small((da, db), (a, b))
-    return (a, b, math.sqrt(h00 / det)) if done and det > 0 else None
+    return None
 
 
-def fit(right, wrong):
-    """Return the sign of the slope, then intercept, slope and standard error.
+def fit(exact, right, wrong):
+    """Return the sign of the slope, the spread of the scores and the fit.
 
-    Each score is read as the decimal that was written. The sign is that of
-    the mean correct score less the mean incorrect one, which is the sign of
-    the fitted slope, and it is exact. The three numbers are fractions in the
-    unit of the scores, or None when there is no fit.
+    exact holds each score as the decimal that was written, in rising order.
+    The sign is that of the mean correct score less the mean incorrect one,
+    which is the sign of the fitted slope, and it is exact. The fit is the
+    intercept, the slope and its standard error as fractions in the unit of
+    the scores, or None where Newton's method does not arrive.
 
     The fit is made on standard scores x = (score - mean) / spread, where
     spread is the largest distance of a score from the mean, so x lies from -1
     to 1 whatever the unit and the size of the scores. The fitted slope gets
-    the exact sign: it is set to 0 where that sign is 0, and where the
-    rounding of the sums has put it on the other side of zero.
+    the exact sign: it is set to 0 where that sign is 0.
     """
-    exact = {x: Fraction(str(x)) for x in {*right, *wrong}}
     correct, incorrect = (sum(exact[x] for x in xs) for xs in (right, wrong))
     mean = (correct + incorrect) / (len(right) + len(wrong))
     spread = max(abs(value - mean) for value in exact.values())
     gap = correct * len(wrong) - incorrect * len(right)
     sign = (gap > 0) - (gap < 0)
-    x = {score: float((value - mean) / spread) for score, value in exact.items()}
+    hits, misses = Counter(right), Counter(wrong)
     try:
-        fitted = newton([(x[s], 1) for s in right] + [(x[s], 0) for s in wrong])
-    except (ArithmeticError, ValueError):  # Coefficients beyond a float.
+        with decimal.localcontext(FIT):
+            groups = []
+            for x in exact:  # In one order whatever that of the rows.
+                standard = (exact[x] - mean) / spread
+                standard = Decimal(standard.numerator) / standard.denominator
+                groups.append((standard, hits[x], misses[x]))
+            fitted = newton(groups)
+    except ArithmeticError:  # No step from here: the sums are zero or too large.
         fitted = None
-    if not fitted or not all(map(math.isfinite, fitted)):
-        return sign, None
+    if fitted is None:
+        return sign, spread, None
     a, b, error = map(Fraction, fitted)
     slope = sign * max(sign * b, 0) / spread
-    return sign, (a - slope * mean, slope, error / spread)
+    return sign, spread, (a - slope * mean, slope, error / spread)
+
+
+def threshold_for(target, line, limit, below, lowest):
+    """Return the threshold between two validated scores next to each other.
+
+    lowest is the lowest validated score that reaches the target, and below
+    is the validated score under it. The threshold is the first of three
+    numbers that lies above below and not above lowest, and at which the
+    fitted log odds are above limit by more than CLOSE: the score at which
+    the line reaches the target, rounded to nine decimals; that number plus
+    0.000000001; and lowest itself. Each is judged as the decimal that the
+    returned float prints, so the threshold in the output selects what the
+    result says.
+    """
+    intercept, slope, _ = line
+    crossing = (log_odds(target) - intercept) / slope
+    near = round(crossing, DECIMALS)
+    # A crossing halfway between two numbers of nine decimals goes to the even
+    # one. It counts as halfway when the log odds there are within CLOSE of
+    # the target, so the digits of the fit beyond those do not choose.
+    halfway = (2 * math.floor(crossing / (2 * HALF)) + 1) * HALF
+    if abs(slope * (crossing - halfway)) <= CLOSE:
+        near = round(halfway, DECIMALS)
+    for wanted in (near, near + 2 * HALF):
+        if below < wanted <= lowest:
+            shown = Fraction(str(float(wanted)))
+            reaches = intercept + slope * shown - limit > CLOSE
+            if below < shown <= lowest and reaches:
+                return float(wanted)
+    return float(lowest)
 
 
 def analyze(d):
@@ -169,40 +232,47 @@ def analyze(d):
     elif not unknown and max(right) <= min(wrong):
         findings.append(f"{SEPARATED.format('correct', 'incorrect')}: {NO_USE}")
     elif not unknown:
-        sign, line = fit(right, wrong)
-        try:  # Rounded as fractions, so a tie goes to the even digit.
-            result = tuple(float(round(v, DECIMALS)) for v in line or ())
-        except OverflowError:  # A coefficient beyond a float.
-            result = ()
-        if not result:
-            result = (None,) * 3
-            unknown.append("the fit did not converge, so no threshold can be given")
-        elif sign <= 0 or result[1] == 0:  # The slope as it is reported.
-            findings.append(f"slope {result[1]:.6f} is at or below zero: {NO_USE}")
+        exact = {x: Fraction(str(x)) for x in sorted({*right, *wrong})}
+        sign, spread, line = fit(exact, right, wrong)
+        if line is None:
+            unknown.append(NO_FIT)
         else:
-            # A validated score reaches the target when the fitted probability
-            # there is not below it at the decimals reported.
-            intercept, slope, _ = line
-            exact = {x: Fraction(str(x)) for x in sorted({*right, *wrong})}
-            fitted = {x: sigmoid(float(intercept + slope * exact[x])) for x in exact}
-            reached = [x for x in exact if round(target - fitted[x], DECIMALS) <= 0]
-            if not reached:
-                top = f"fitted probability {fitted[high]:.6f}"
-                top = f"{top} at the highest validated score {high:.6f}: {NOT_REACHED}"
-                findings.append(f"target_probability {target:.6f} is above the {top}")
-            else:
-                at_lowest = reached[0] == low
-                # The score at which the line reaches the target, rounded. It
-                # is the threshold while it lies above every validated score
-                # that does not reach the target and not above the lowest one
-                # that does, so the rounding does not change which validated
-                # detections the threshold selects. Otherwise the threshold
-                # is that lowest score, as it was written.
-                logit = Fraction(math.log(target / (1 - target)))
-                wanted = round((logit - intercept) / slope, DECIMALS)
-                under = (exact[x] for x in exact if x < reached[0])
-                inside = max(under, default=wanted) < wanted <= exact[reached[0]]
-                threshold = float(wanted) if inside else reached[0]
+            try:  # Rounded as fractions, so a tie goes to the even digit.
+                result = tuple(float(round(v, DECIMALS)) for v in line)
+            except OverflowError:
+                unknown.append(TOO_LARGE)
+    if result[1] is None:
+        pass  # No fit to judge.
+    elif sign > 0 and abs(line[1] - HALF) * spread <= CLOSE:
+        unknown.append(CLOSE_SLOPE)
+    elif sign <= 0 or result[1] == 0:  # The slope as it is reported.
+        findings.append(f"slope {result[1]:.6f} is at or below zero: {NO_USE}")
+    else:
+        intercept, slope, _ = line
+        goal = Fraction(str(target))
+        # A validated score reaches the target when the fitted probability
+        # there is target - HALF or more, which is every score when that is
+        # not above 0. The comparison is made on the log odds.
+        limit = log_odds(goal - HALF) if goal > HALF else None
+        odds = {x: intercept + slope * value for x, value in exact.items()}
+        over = {x: 1 if limit is None else odds[x] - limit for x in exact}
+        close = [x for x in exact if abs(over[x]) <= CLOSE]
+        reached = [x for x in exact if over[x] > 0]
+        if close:
+            unknown.append(CLOSE_SCORE.format(close[0]))
+        elif not reached:
+            # For the reason only. The log odds are cut where exp overflows.
+            top = sigmoid(float(max(min(odds[high], 700), -700)))
+            top = f"fitted probability {top:.6f}"
+            top = f"{top} at the highest validated score {high:.6f}: {NOT_REACHED}"
+            findings.append(f"target_probability {target:.6f} is above the {top}")
+        else:
+            at_lowest = reached[0] == low
+            threshold = reached[0]
+            if not at_lowest:
+                lowest = exact[reached[0]]
+                below = max(value for value in exact.values() if value < lowest)
+                threshold = threshold_for(goal, line, limit, below, lowest)
     intercept, slope, error = result
     return dict(
         outcome="finding" if findings else "undetermined" if unknown else "pass",
@@ -235,5 +305,6 @@ if __name__ == "__main__":
         AttributeError,
         ArithmeticError,
         IndexError,
+        RecursionError,  # JSON nested deeper than Python reads.
     ) as error:
         sys.exit(f"Input error: {error}")

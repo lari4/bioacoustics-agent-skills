@@ -189,20 +189,32 @@ class EveryInputCheckTests(unittest.TestCase):
 
     def test_command_without_a_readable_input(self):
         # The branches of the command block that analyze() is not part of: the
-        # number of arguments, a file that cannot be read and a file that is
-        # not JSON. None may print a result or end in a traceback.
+        # number of arguments, a file that cannot be read, a file that is not
+        # JSON and JSON that Python does not read. None may print a result or
+        # end in a traceback. By construction: Python reads nested arrays to
+        # a depth of about 1000 on version 3.11 and about 10000 on 3.13, and
+        # raises RecursionError beyond it; 100000 is beyond both.
         with tempfile.TemporaryDirectory() as folder:
             broken = Path(folder) / "broken.json"
             broken.write_text("{", encoding="utf-8")
             not_text = Path(folder) / "not-text.json"
             not_text.write_bytes(b"\xff\xfe\xff")
             missing = str(Path(folder) / "missing.json")
+            deep = Path(folder) / "deep.json"
+            deep.write_text("[" * 100000 + "]" * 100000, encoding="utf-8")
+            with self.assertRaises(RecursionError):
+                json.loads(read_utf8(deep))
+            # A whole number of more than 4300 digits is not read either.
+            long = Path(folder) / "long.json"
+            long.write_text("1" * 5000, encoding="utf-8")
             cases = [
                 ("no argument", [], "Usage: "),
                 ("two arguments", [str(broken), str(broken)], "Usage: "),
                 ("a missing file", [missing], "Input error: "),
                 ("a file that is not JSON", [str(broken)], "Input error: "),
                 ("a file that is not UTF-8", [str(not_text)], "Input error: "),
+                ("JSON nested too deeply", [str(deep)], "Input error: "),
+                ("a whole number too long", [str(long)], "Input error: "),
             ]
             for name in self.NAMES:
                 for label, arguments, start in cases:

@@ -11,7 +11,13 @@ from collections import Counter
 from fractions import Fraction
 from itertools import permutations
 
-from test_input_checks import InputCheckTests, example_input, example_output, run
+from test_input_checks import (
+    InputCheckTests,
+    example_input,
+    example_output,
+    load,
+    run,
+)
 
 
 def exact_alpha(labels):
@@ -594,6 +600,46 @@ class InterAnnotatorAgreementTests(InputCheckTests):
         self.assertEqual(output["alpha"], want["alpha"])
         self.assertEqual(output["observed_agreement"], want["observed_agreement"])
         self.assertEqual(output["disagreeing_pairs"], [["b", "c", 2], ["a", "b", 1]])
+
+    def test_many_labels_are_counted_without_copying_the_counts(self):
+        # By hand: 3000 clips, and on each the two raters give two labels
+        # that no other rating has. No pair of ratings within a clip agrees,
+        # so the observed agreement is 0. No two ratings of the whole table
+        # agree either, so the agreement by chance is 0, and alpha is
+        # (0 - 0) / (1 - 0) = 0, which is below the minimum of 0.5. Cohen's
+        # kappa is 0 in the same way: no label is used by both raters. Each
+        # of the 3000 pairs of labels differs once.
+        count = 3000
+        labels = {
+            "rater_a": [f"a{k:04d}" for k in range(count)],
+            "rater_b": [f"b{k:04d}" for k in range(count)],
+        }
+        output = run(self.NAME, labels=labels, minimum_alpha=0.5)
+        self.assert_outcome(output, "finding", "alpha 0.000000 is below minimum_alpha")
+        self.assertEqual(output["alpha"], 0.0)
+        self.assertEqual(output["observed_agreement"], 0.0)
+        self.assertEqual(output["cohen_kappa"], 0.0)
+        pairs = [[f"a{k:04d}", f"b{k:04d}", 1] for k in range(count)]
+        self.assertEqual(output["disagreeing_pairs"], pairs)
+        self.assertEqual((output["items_used"], output["items_dropped"]), (count, 0))
+        # Property: the label counts of the table are added up in place. A
+        # sum of counters makes a new counter of all the labels so far for
+        # each clip, which is 3000 copies of up to 6000 labels here and took
+        # 5 s for 8000 clips. The counter of the helper is replaced by one
+        # that counts those additions, and there must be none.
+        added = []
+
+        class Watched(Counter):
+            def __add__(self, other):
+                added.append(1)
+                return super().__add__(other)
+
+        analyze = load(self.NAME)
+        self.assertIs(analyze.__globals__["Counter"], Counter)
+        analyze.__globals__["Counter"] = Watched
+        again = analyze({"labels": labels, "minimum_alpha": 0.5})
+        self.assertEqual(again, output)
+        self.assertEqual(len(added), 0)
 
     def test_labels_are_compared_as_written(self):
         # A capital letter or a space makes another label. By hand: the ratings

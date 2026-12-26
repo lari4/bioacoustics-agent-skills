@@ -231,8 +231,8 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   no other), `sound_speed_m_s`, `sound_speed_uncertainty_m_s`,
   `timing_uncertainty_s`, optional `max_residual_s` and `max_position_shift_m`.
   The first sensor listed is the reference. An empty `sensors` is malformed,
-  and so is an input whose result is not a finite number, such as a sound
-  speed next to zero.
+  and so is an input for which a result, or a number in a reason, is beyond
+  the largest float, such as a sound speed next to zero.
 - Verified: with unknown emission time, the linear solution needs four sensors
   in 2-D and five in 3-D. The equation, the minimum and the pair bound were
   read in Inamdar (2025, arXiv:2501.01076v2) and in the OpenSoundscape source.
@@ -255,6 +255,14 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   after the external review, with two rows marked `no` in
   `references/sources.md`: the comparison is derived for this helper and the
   decimals are its choice.
+- The numbers that are reported are rounded from fractions in which each root
+  is right to 50 significant digits (`math.isqrt`), a tie to the even digit,
+  in the output and in a reason alike. The version before took each residual
+  as a difference of two float distances: with a source 3.3e11 m away the
+  reason read "worst residual 0.002000000 s exceeds max_residual_s
+  0.002000001" for a residual of 0.002000004 s. A value that exceeds its
+  limit is now shown at the limit or above. Changed after the second external
+  review, in the row on the decimals of `references/sources.md`.
 - Computes, in exact fractions:
   - pair feasibility with slack: an arrival-time difference is impossible when
     it exceeds separation divided by (sound speed minus its uncertainty), plus
@@ -363,6 +371,26 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   not closed is malformed. (4) A byte order mark before a quoted first header
   was removed after the csv reader had read it as part of the cell, so the
   first column was reported missing. It is removed before the text is read.
+- Changed after the second external review, each in a row of
+  `references/sources.md`. (1) Every number of a cell is now a fraction of
+  its text, and so are `duration_s` and `sample_rate_hz`; a float is made of
+  each for the output only. Before, the views of one Raven selection were
+  compared as floats, so ends of 3660.0000000000003 and 3660.0000000000004
+  agreed and the outcome depended on which row came first; a channel of
+  1.00000000000000001 was the whole number 1; and an end past the duration
+  by less than a float holds passed. The decimal context of 1000 digits is
+  gone. A cell of more than 1000 characters is malformed, and so is one that
+  is not zero and below the smallest float, such as 1e-400. One check stays
+  on the floats of the event: a start is before an end only when its float
+  is below. (2) The csv text is read by the grammar of RFC 4180 in the helper
+  and no longer by the `csv` module, which took a quote after a space for
+  plain text, so that a quoted field with a line end after such a space
+  became two detections. A quote in a field that does not start with one is
+  malformed. A csv field has no length limit any more. (3) The cells after
+  the third on an Audacity frequency line are listed in
+  `columns_not_carried`. (4) A blank `recording.name` is malformed. (5)
+  `SKILL.md` said that every table of several recordings needs the file
+  offset; that holds for Raven only, and the text now says so.
 - `finding`: collapsed Raven rows that disagree in a time, the file offset,
   a frequency or, when `label_column` is given, the label; a row of a Raven
   table or of a BirdNET csv result with a cell that is not blank after the
@@ -504,11 +532,12 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   between scales. An empty `validated` is malformed, and so is a score outside
   0 to 1 when the scale is `confidence`.
 - Computes: one-predictor logistic regression of the verified outcome on the
-  score, by Newton iterations with a cap and step halving, where a step that
-  halving has reduced to the convergence limit is taken in full; intercept,
-  slope and the slope's standard error; counts per class; the validated score
-  range; the score at which the fitted probability equals
-  `target_probability`. The four fitted numbers are rounded to nine decimals.
+  score, by Newton iterations with a cap and step halving, in decimal
+  arithmetic of 100 digits; intercept, slope and the slope's standard error;
+  counts per class; the validated score range; the score at which the fitted
+  probability equals `target_probability`. The three numbers of the fit are
+  rounded to nine decimals, and the threshold has nine decimals or is a
+  validated score.
   The model, the species, the scale and the target are echoed.
 - `finding`: a slope at or below zero, or reversed separation (both classes are
   present, the scores are not all identical, and every correct detection scores
@@ -525,10 +554,10 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   fractions from the scores as written, and a slope of that sign zero is
   reported as 0. The fit is made on standard scores (score less mean, over
   the largest distance from the mean), worked out in fractions, and every sum
-  is `math.fsum`, so the output does not depend on the order of the rows or
-  on the version of Python. Scores of any size are fitted. (2) A threshold
-  was rounded after it was held inside the range, so that with the highest
-  score at 2.9999999997 the threshold 3.0 was above every validated
+  was `math.fsum`, so that the output would not depend on the order of the
+  rows or on the version of Python. Scores of any size are fitted. (2) A
+  threshold was rounded after it was held inside the range, so that with the
+  highest score at 2.9999999997 the threshold 3.0 was above every validated
   detection. A validated score now reaches the target when the fitted
   probability there is not below the target at nine decimals; the target is
   not reached when the highest score does not reach it and met at the lowest
@@ -538,11 +567,46 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   validated score that reaches the target, as written. The first version
   compared scores at nine decimals instead, which a float remainder decided
   for scores a million apart.
+- Changed after the second external review, which found four more places
+  where a float decided: the determinant of the fit (the scores 0.25,
+  0.250000005 and 1 gave a threshold of 1), a fitted probability at the edge
+  of the rounding (a finding or a pass for the same probability, 0.75), a
+  threshold checked before it became a float (100000000 returned where only
+  100000000.00000001 reaches the target) and a threshold rounded to where
+  the fitted probability was 0.62 at a target of 0.75. Patching each would
+  have left the next, so the way a decision is made was settled once.
+  (1) The fit is worked out in decimal arithmetic of 100 digits, on the
+  standard scores in rising order: every operation is rounded correctly, so
+  the result is the same for any order of the rows, on any machine and in
+  any version of Python, and it is right to about 60 decimals. It is
+  accepted when a full Newton step moves neither coefficient by more than
+  1e-30. `math.fsum` is gone. (2) Every decision is taken in fractions, on
+  the log odds: a score reaches the target when the fitted probability there
+  is at least the target less 0.0000000005. (3) No decision is taken on a
+  number within 1e-20 of its limit, where the fit cannot tell equal from
+  unequal: the outcome is `undetermined`, with a reason that names the
+  number. (4) The threshold is the first of three numbers that is above
+  every validated score that does not reach the target, not above the
+  lowest that does, and at which the fitted probability is at least the
+  target less 0.0000000005: the score at which the line reaches the target,
+  rounded to nine decimals with a tie to the even digit; that number plus
+  0.000000001; the lowest validated score that reaches the target. Each is
+  tested as the number that the output prints. (5) A score of -0.0 is read
+  as 0.0, so the lowest score in the output does not depend on which row
+  comes first. Checked against a fit written apart from the helper, in
+  decimals of 260 digits, on 3150 tables on Python 3.13 and 2100 on 3.11:
+  no outcome, threshold or coefficient differs, where the helper before
+  this change differed on 1043 of the 3150. On 11 of the tables that fit
+  did not end; a second one, by bisection and without a Newton step, agrees
+  with the helper on each. The price is time: about a second for 2000
+  different scores.
 - `undetermined`: only one outcome class; all scores identical; separation in
   the expected direction (every incorrect detection scores at or below every
   correct one), where no finite fit exists; an iteration that does not
-  converge within its cap, or a fitted number beyond the largest float, as
-  the slope is for scores that differ by 1e-308 or so.
+  converge within its cap, as for one score of -1e308 among scores from 0 to
+  1; a fitted number beyond the largest float, as the slope is for scores
+  that differ by 1e-308 or so; a slope or the log odds at a validated score
+  within 1e-20 of the limit that decides.
 - `pass`: a finite fit with a positive slope and a threshold inside the
   validated range. When the target is already met at the lowest validated
   score, the threshold is that score and the output says so, in
@@ -1568,8 +1632,13 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
       limit had been met by compressing code and by leaving checks out, and
       its fixes take the lines they need. Every helper also gained up to
       eight lines for the command block, which now catches the seven
-      exceptions that the 28 older helpers catch, so that a file that cannot
-      be read or decoded gives `Input error` and not a traceback.
+      exceptions that the 27 older helpers catch, so that a file that cannot
+      be read or decoded gives `Input error` and not a traceback. The second
+      external review added one line to each: the block also catches the
+      `RecursionError` that Python raises for JSON nested deeper than it
+      reads (about 1000 levels on Python 3.11, about 10000 on 3.13), which
+      ended in a traceback. The older helpers do not catch it and are not
+      changed on this branch; that is left as a follow-up.
       The code-smell review then asked for names in place of positions, for
       reading split from computing and for one statement for each unrelated
       name. Those changes leave every output as it was (compared on 4201
@@ -1577,14 +1646,18 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
       a named tuple, a function with its docstring and a tuple with one item
       on a line each take more room than the packed form they replace. The
       sizes below are the sizes after it, with the lines it added and why.
-      - `recorder-clock-alignment`: 129. 6 lines more: the comment on reading
+      - `recorder-clock-alignment`: 130. 6 lines more: the comment on reading
         a time as the decimal that was written. 5 lines from the external
         review: the finding for a drift of -1000000 ppm or below.
-      - `inter-annotator-agreement`: 135, as before.
-      - `pretraining-contamination-audit`: 148. 9 lines from the external
+      - `inter-annotator-agreement`: 136, as before but for that line. The
+        second external review changed how the label counts are added up
+        (in place, where a sum of counters copied them for each item: 5 s
+        for 8000 items with labels of their own, now 0.02 s), in as many
+        lines.
+      - `pretraining-contamination-audit`: 149. 9 lines from the external
         review: archive names are normalized before they are compared, with a
         docstring that says how.
-      - `model-input-contract-check`: 194, 44 over. 15 lines from the
+      - `model-input-contract-check`: 195, 45 over. 15 lines from the
         external review: the check that the licences hold JSON values only,
         and text compared in one Unicode form, with a docstring. Before that
         179: The command block; a
@@ -1595,13 +1668,20 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
         smell review: the numeric fields have a name, a field that was not
         declared and a field the registry does not state have a branch each,
         and the messages are named as messages.
-      - `score-threshold-calibration`: 239, 89 over. 50 lines from the
-        external review: the Newton steps became a function of their own, so
-        that the fit can first turn the scores into standard scores in
-        fractions and then turn the coefficients back, with a docstring that
-        says why; the sign of the slope from the two mean scores; and the
-        rule that keeps the rounded threshold from changing which validated
-        detections it selects. Before that 189: The command block; the
+      - `score-threshold-calibration`: 310, 160 over. 70 lines from the
+        second external review: the fit in decimal arithmetic, with the
+        log-likelihood, the Newton step and the standard error in one
+        function with its docstring; the limits, the band and the five
+        reasons as named constants with their comments; the log odds of a
+        fraction; and the function that chooses the threshold among three
+        numbers and tests each as it is printed. Before that 239: 50 lines
+        from the external review: the Newton steps became a function of
+        their own, so that the fit can first turn the scores into standard
+        scores in fractions and then turn the coefficients back, with a
+        docstring that says why; the sign of the slope from the two mean
+        scores; and the rule that keeps the rounded threshold from changing
+        which validated detections it selects. Before that 189: The command
+        block; the
         test of convergence on the full Newton step, in a function of its
         own; the guard against a fit that is not finite; the threshold
         compared with the lowest and the highest validated score at nine
@@ -1609,7 +1689,7 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
         name, the names that five-fold assignments packed stand on lines of
         their own, and the output is built by key. 7 lines for the check
         that `model.settings` holds JSON values only.
-      - `acoustic-units-and-calibration`: 221, 71 over. 18 lines from the
+      - `acoustic-units-and-calibration`: 222, 72 over. 18 lines from the
         external review: the combined uncertainty and its comparison with the
         limit are worked out in fractions, in a function with its docstring.
         Before that 203: The command block, and
@@ -1620,7 +1700,11 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
         a line where it is built; a range rule is a text with its test and
         no longer a word that a misspelling would switch off; the command
         block prints inside the `try`.
-      - `tdoa-localization`: 254, 104 over. 46 lines from the external
+      - `tdoa-localization`: 282, 132 over. 27 lines from the second
+        external review: a root of a fraction to 50 digits and a number
+        printed with fixed decimals from a fraction, each a function with a
+        docstring, and the number that each limit judges kept as a fraction
+        for its reason. Before that 254: 46 lines from the external
         review: a residual and the shift are compared with their limits in
         fractions, which takes a function that compares a root with a
         fraction by squaring, a function for the residuals with its
@@ -1632,7 +1716,7 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
         `read_input`, `impossible_pairs`, `largest_shift` and `locate`, with
         the validated input as a named tuple. 6 lines for the comment on
         reading a number as the decimal that was written.
-      - `creative-commons-license-propagation`: 214, 64 over. The command
+      - `creative-commons-license-propagation`: 215, 65 over. The command
         block; the reason for records that were not checked against an
         outbound licence, with their count; plain `if` statements where a
         list was multiplied by a condition. 45 lines from the smell review:
@@ -1641,7 +1725,7 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
         and no longer read by index; versions are compared by their place in
         the list of versions and not as text; each condition is named with
         its code in one table.
-      - `detector-performance-evaluation`: 242, 92 over. 3 lines from the
+      - `detector-performance-evaluation`: 243, 93 over. 3 lines from the
         external review: the comment on the tail at which the quantile is
         taken. Before that 239: Matching compared
         every detection with every reference event of its recording and
@@ -1652,7 +1736,13 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
         review: an event is a named tuple where it was a five-item tuple
         read by index in five functions, and the results are built by key.
         9 lines for the check of the optional keys of an event.
-      - `annotation-format-conversion`: 298, 148 over. 37 lines from the
+      - `annotation-format-conversion`: 314, 164 over. 15 lines from the
+        second external review: the csv text is read by a grammar of the
+        helper, with its two patterns and their comment, in place of the
+        `csv` module; the rules for a number below the smallest float and
+        of more than 1000 characters; the floats of the events are made
+        after the checks. The context of 1000 digits and the function for
+        the end in the file are gone. Before that 298: 37 lines from the
         external review: a reader of csv records that keeps the line each
         starts on, the file-relative end from the digits of the cells, each
         a function with a docstring, and the finding for one file name with
@@ -1685,7 +1775,8 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
       `mise exec python@3.13 -- python -m unittest discover -s tests -v`
       (429 tests pass on Python 3.11.18 and on 3.13.18; 471 after the last
       review round, when the tests of each skill had moved to a module of
-      their own; 496 after the fixes for the external review)
+      their own; 496 after the fixes for the external review; 514 after
+      those for the second external review)
 
 ### Task 14: [Final] Update documentation and open the pull request
 

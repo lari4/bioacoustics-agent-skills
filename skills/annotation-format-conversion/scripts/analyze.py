@@ -1,13 +1,11 @@
 """Convert Raven, Audacity or BirdNET annotation tables to one event format and flag rows that cannot be right."""
 
-import csv
-import decimal
-import io
 import json
 import math
 import re
 import sys
 from collections import namedtuple
+from fractions import Fraction
 from pathlib import Path
 
 BEGIN, END, OFFSET = "Begin Time (s)", "End Time (s)", "File Offset (s)"
@@ -16,14 +14,18 @@ SELECTION, CHANNEL = "Selection", "Channel"
 RAVEN = (OFFSET, LOW, HIGH, SELECTION, CHANNEL, *FILES)  # Read when present.
 BIRDNET = ("Start (s)", "End (s)", "Confidence", "File", "Scientific name")
 KEYS = "recording start_s end_s low_hz high_hz label channel score source_row".split()
+NUMBERS = ("start_s", "end_s", "low_hz", "high_hz", "score")  # Floats in the output.
 FORMATS = ("raven", "audacity", "birdnet")
 READ = 3  # An Audacity label line is read by position: start, end and label.
+LONGEST = 1000  # The characters of a number. A longer cell is not read.
 # What a reader returns: why the table cannot be converted, then its events, the
 # columns that were not carried, the number of rows collapsed and the findings.
 Table = namedtuple("Table", "reasons events not_carried collapsed findings")
-# Arithmetic that fails where a result does not fit in 1000 digits. The sum of
-# any three floats does.
-EXACT = decimal.Context(prec=1000, traps=[decimal.Inexact])
+# A csv field and what ends it (RFC 4180). A field is in quotes from its first
+# character to its last, with a quote inside it written twice, or has no quote.
+FIELD = re.compile(r'(?:"((?:[^"]|"")*)"|([^",\r\n]*))(,|\r\n|\r|\n|\Z)')
+LINE_END = re.compile(r"\r\n|\r|\n")
+BAD_QUOTE = "a quote is not closed, or stands in a field that is not in quotes"
 
 
 def check(ok, message):
@@ -32,17 +34,25 @@ def check(ok, message):
 
 
 def number(text, row, name, blank=False):
-    """Return a cell as a float, or None for a blank cell where blank is allowed."""
+    """Return a cell as the fraction that it writes, or None for an allowed blank.
+
+    Every check is made on these fractions. A float is made of each for the
+    output only: two cells that differ in their last digits may share a float.
+    """
     if blank and not text.strip():
         return None
+    long = f"row {row}: {name} has more than {LONGEST} characters"
+    check(len(text.strip()) <= LONGEST, long)
     try:
         value = float(text)
     except ValueError:
         value = math.nan
     # float() also reads 1_000 as 1000, and the digits of every script.
     ok = math.isfinite(value) and "_" not in text and text.strip().isascii()
+    # A float holds a cell such as 1e-400 as zero, and the cell is not zero.
+    ok = ok and (value != 0 or not re.search("[1-9]", re.split("[eE]", text)[0]))
     check(ok, f"row {row}: {name} is not a number: {text!r}")
-    return value
+    return Fraction(text) if value else Fraction(0)
 
 
 def refused(reasons):
@@ -54,35 +64,26 @@ def csv_records(table):
     """Return the records of a csv text, each with the line that it starts on.
 
     A field in quotes may hold commas, quotes and line ends, so a record may
-    run over several lines. A blank line is no record.
+    run over several lines. A line end enters a field in no other way. A blank
+    line is no record.
     """
-    text = io.StringIO(table.removeprefix("\ufeff"), newline="")
-    reader = csv.reader(text, strict=True)
-    records, line = [], 1
-    try:
-        for cells in reader:
-            if len(cells) > 1 or "".join(cells).strip():
-                records.append((line, cells))
-            line = reader.line_num + 1
-    except csv.Error as error:
-        raise ValueError(f"row {line}: {error}") from None
-    return records
-
-
-def file_end(texts, values):
-    """Return file offset + end - begin of a Raven row, as a float.
-
-    A file offset counts from the start of the file; a begin time may not. The
-    sum is exact in the decimals that the three cells hold: in floats
-    59.7 + (3660.0 - 3659.7) is a little above 60. Cells with more digits than
-    EXACT holds are taken as the floats that they were read as.
-    """
-    for cells in (texts, map(repr, values)):
-        try:
-            offset, end, begin = (decimal.Decimal(cell.strip()) for cell in cells)
-            return float(EXACT.subtract(EXACT.add(offset, end), begin))
-        except decimal.DecimalException:
-            continue
+    text = table.removeprefix("\ufeff")
+    records, cells = [], []
+    first = line = 1  # The line that the record starts on, and the current one.
+    at = 0
+    while True:
+        match = FIELD.match(text, at)
+        check(match, f"row {first}: {BAD_QUOTE}")
+        quoted, plain, end = match.groups()
+        cells.append(plain if quoted is None else quoted.replace('""', '"'))
+        line += len(LINE_END.findall(match.group()))
+        at = match.end()
+        if end != ",":
+            if len(cells) > 1 or cells[0].strip():
+                records.append((first, cells))
+            cells, first = [], line
+            if at == len(text):
+                return records
 
 
 def event(row, recording, start, end, **more):
@@ -141,7 +142,7 @@ def read_raven(lines, files, label, name):
         low, high = (number(row.get(c, ""), n, c, True) for c in (LOW, HIGH))
         channel = number(row.get(CHANNEL, ""), n, CHANNEL, True)
         if channel is not None:
-            whole = channel == int(channel)
+            whole = channel.denominator == 1
             check(whole, f"row {n}: Channel is not a whole number: {row[CHANNEL]!r}")
             channel = int(channel)
         recording = (row[file].strip() or None) if file else name
@@ -159,10 +160,12 @@ def read_raven(lines, files, label, name):
         seen[key] = (n, values)
         start, stop = begin, end
         if offset is not None:
-            texts = (row[OFFSET], row[END], row[BEGIN])
-            start, stop = offset, file_end(texts, (offset, end, begin))
-            # Each cell is a float, and their sum may not be.
-            check(math.isfinite(stop), f"row {n}: the end is too large to report")
+            # A file offset counts from the start of the file; a begin time
+            # may not. In floats 59.7 + (3660.0 - 3659.7) is a little above 60.
+            start, stop = offset, offset + end - begin
+            # A float holds each cell, and may not hold their sum.
+            fits = abs(stop) <= sys.float_info.max
+            check(fits, f"row {n}: the end is too large to report")
         more = {"low_hz": low, "high_hz": high, "label": text, "channel": channel}
         events.append(event(n, recording, start, stop, **more))
     for recording, rows_of in paths.items():
@@ -178,7 +181,7 @@ def read_audacity(lines, files, name):
     if files > 1:
         return refused(["source_files is above 1 and labels name no file"])
     events = []
-    extra = 0  # The most cells that a label line has after those that are read.
+    extra = 0  # The most cells that a line has after the three that are read.
     after_label = False
     for n, line in lines:
         cells = line.split("\t")
@@ -193,7 +196,7 @@ def read_audacity(lines, files, name):
         else:
             start, end = (number(cell, n, "a time") for cell in cells[:2])
             events.append(event(n, name, start, end, label=cells[2].strip() or None))
-            extra = max(extra, spare)
+        extra = max(extra, spare)
         after_label = not frequencies
     # The cells that no line names, by their place in the line.
     return Table([], events, [f"column {READ + 1 + i}" for i in range(extra)], 0, [])
@@ -213,23 +216,31 @@ def read_birdnet(table):
 
 
 def row_findings(e, duration, rate):
-    """Return what cannot be right in one event, each with the row it was read from."""
+    """Return what cannot be right in one event, each with the row it was read from.
+
+    The numbers of the event and the two limits are fractions, so that each
+    comparison is exact. A reason shows the floats nearest to them.
+    """
     start, end, low, high = (e[k] for k in ("start_s", "end_s", "low_hz", "high_hz"))
     bounds = [f for f in (low, high) if f is not None]
     found = []
     if start < 0:
-        found.append(f"start {start:.9f} s is before the start of the recording")
-    if start >= end:
-        found.append(f"start {start:.9f} s is not before end {end:.9f} s")
+        found.append(f"start {float(start):.9f} s is before the start of the recording")
+    # On the floats of the output: two times that share a float leave an
+    # event without extent, and a start after the end never has the lower one.
+    if float(start) >= float(end):
+        found.append(f"start {float(start):.9f} s is not before end {float(end):.9f} s")
     if duration is not None and end > duration:
-        found.append(f"end {end:.9f} s is past the duration {duration:.9f} s")
+        past = f"end {float(end):.9f} s is past the duration"
+        found.append(f"{past} {float(duration):.9f} s")
     if bounds and min(bounds) < 0:
-        found.append(f"frequency {min(bounds):.6f} Hz is below zero")
+        found.append(f"frequency {float(min(bounds)):.6f} Hz is below zero")
     if len(bounds) == 2 and low > high:
-        found.append(f"low frequency {low:.6f} Hz is above the high one, {high:.6f} Hz")
+        above = f"low frequency {float(low):.6f} Hz is above the high one"
+        found.append(f"{above}, {float(high):.6f} Hz")
     if rate is not None and bounds and 2 * max(bounds) > rate:
-        top = f"{max(bounds):.6f} Hz is above half the sample rate"
-        found.append(f"{top} {rate:.6f} Hz")
+        top = f"{float(max(bounds)):.6f} Hz is above half the sample rate"
+        found.append(f"{top} {float(rate):.6f} Hz")
     return [f"row {e['source_row']}: {text}" for text in found]
 
 
@@ -244,10 +255,13 @@ def analyze(d):
     about = {} if d.get("recording") is None else d["recording"]
     check(isinstance(about, dict), "recording must be an object")
     name, duration, rate = map(about.get, ("name", "duration_s", "sample_rate_hz"))
-    check(name is None or isinstance(name, str), "recording.name must be a string")
+    named = name is None or isinstance(name, str) and name.strip()
+    check(named, "recording.name must be a string, not blank")
     for x in (duration, rate):
         ok = x is None or type(x) in (float, int) and 0 < x <= sys.float_info.max
         check(ok, "recording.duration_s and recording.sample_rate_hz must be positive")
+    # The two limits as the decimals that were written, like the cells.
+    duration, rate = (x if x is None else Fraction(str(x)) for x in (duration, rate))
     # Line ends only: str.splitlines() also splits at a form feed inside a label.
     split = enumerate(re.split(r"\r\n|\r|\n", table), 1)
     lines = [(n, line) for n, line in split if line.strip()]
@@ -260,6 +274,7 @@ def analyze(d):
     reasons, events, findings = read.reasons, read.events, read.findings
     for e in events or []:
         findings += row_findings(e, duration, rate)
+        e.update((k, float(e[k])) for k in NUMBERS if e[k] is not None)
     named = {e["recording"] for e in events or []} - {None}
     if len(named) > files:
         count = f"the table names {len(named)} recordings"
@@ -294,5 +309,6 @@ if __name__ == "__main__":
         AttributeError,
         ArithmeticError,
         IndexError,
+        RecursionError,  # JSON nested deeper than Python reads.
     ) as error:
         sys.exit(f"Input error: {error}")

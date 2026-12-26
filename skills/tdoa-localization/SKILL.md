@@ -39,8 +39,8 @@ malformed.
 
 An empty `sensors` is malformed, and so are sensors that mix `[x, y]` with
 `[x, y, z]` or have another number of coordinates. Numbers so extreme that a
-result is not a finite number are malformed too, such as a sound speed next
-to zero. Fewer sensors than the solution needs are well formed and give
+result, or a number in a reason, is beyond the largest floating-point number
+are malformed too, such as a sound speed next to zero. Fewer sensors than the solution needs are well formed and give
 `undetermined`. The first sensor listed is the reference: time differences are
 taken against it.
 
@@ -101,9 +101,13 @@ same float.
 
 A distance is the square root of a fraction, and the helper compares without
 taking the root: it squares both sides. A residual or a shift that equals its
-limit therefore never exceeds it. The residuals and the shift in the output
-are floats, rounded to twelve decimals of a second and to nine of a metre. The
-comparison is not made on these rounded numbers. The output holds:
+limit therefore never exceeds it. For the numbers that it reports, the helper
+takes each root to 50 significant digits, as a fraction, so a residual is not
+a difference of two floats, which would lose its digits where the source is
+far from the sensors. The residuals and the shift in the output are those
+fractions rounded to twelve decimals of a second and to nine of a metre, a
+tie going to the even digit. The comparison is not made on these rounded
+numbers. The output holds:
 
 - `reference_sensor`: the first sensor listed.
 - `impossible_pairs`: every pair of sensors whose arrival times differ by more
@@ -133,9 +137,10 @@ A number that could not be computed is `null`. The outcomes are:
 - `pass`: no pair is impossible, a position was solved, and both the worst
   residual and the largest shift are at or below their declared limits.
 
-A reason gives seconds with nine decimals and metres with six. A residual or
-a shift that exceeds its limit by less than that prints the same number
-twice, and it is still a finding.
+A reason gives seconds with nine decimals and metres with six, rounded from
+the same fractions, a tie going to the even digit. A residual or a shift that
+exceeds its limit by less than that prints the same number twice, and it is
+still a finding. A value that exceeds its limit is never printed below it.
 
 ## Interpretation and handoff
 

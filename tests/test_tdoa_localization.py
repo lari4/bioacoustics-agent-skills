@@ -6,10 +6,33 @@ tests/test_input_checks.py.
 """
 
 import math
-from decimal import Decimal, localcontext
+import random
+import re
+import sys
+from decimal import ROUND_HALF_EVEN, Decimal, localcontext
 from fractions import Fraction
 
-from test_input_checks import InputCheckTests, example_input, example_output, run
+from test_input_checks import (
+    InputCheckTests,
+    example_input,
+    example_output,
+    load,
+    run,
+)
+
+
+def decimal(value, places=None):
+    """Return a fraction as a decimal of 60 digits, or rounded to some places.
+
+    Rounding takes a tie to the even digit, which is what SKILL.md says of
+    the numbers in the output and in a reason.
+    """
+    with localcontext() as context:
+        context.prec = 60
+        value = Decimal(value.numerator) / Decimal(value.denominator)
+        if places is None:
+            return value
+        return value.quantize(Decimal(1).scaleb(-places), rounding=ROUND_HALF_EVEN)
 
 
 def determinant(matrix):
@@ -182,6 +205,32 @@ class TdoaLocalizationTests(InputCheckTests):
             name: (time - times[0]) - (far - ranges[0]) / data["sound_speed_m_s"]
             for name, time, far in list(zip(names, times, ranges))[1:]
         }
+
+    def exact_residuals(self, data):
+        """Return the residuals to 60 digits, without the helper and without floats.
+
+        solved() gives the position in fractions, each distance is a root
+        taken in decimals of 60 digits, and a residual is the arrival-time
+        difference to the first sensor less the difference of the distances
+        over the sound speed. Each is returned as a fraction.
+        """
+        names = list(data["sensors"])
+        position = self.solved(data)
+        with localcontext() as context:
+            context.prec = 60
+            ranges = [
+                sum(
+                    decimal((Fraction(str(v)) - x) ** 2)
+                    for v, x in zip(data["sensors"][name], position)
+                ).sqrt()
+                for name in names
+            ]
+            times = [Decimal(str(data["arrivals_s"][name])) for name in names]
+            speed = Decimal(str(data["sound_speed_m_s"]))
+            return {
+                name: Fraction((time - times[0]) - (far - ranges[0]) / speed)
+                for name, time, far in list(zip(names, times, ranges))[1:]
+            }
 
     def assert_nothing_solved(self, output):
         for key in (
@@ -679,25 +728,9 @@ class TdoaLocalizationTests(InputCheckTests):
         # which is below that limit.
         arrivals = {"a": 0, "b": 0.00008, "c": 0.00024, "d": 0.0009600000000004}
         data = self.on_axes(arrivals_s=arrivals, max_residual_s=0.0001200000000003)
-        with localcontext() as context:
-            context.prec = 50
-
-            def decimal(value):
-                return Decimal(value.numerator) / Decimal(value.denominator)
-
-            position = [decimal(v) for v in self.solved(data)]
-            ranges = {
-                name: sum(
-                    (decimal(Fraction(str(v))) - x) ** 2 for v, x in zip(at, position)
-                ).sqrt()
-                for name, at in data["sensors"].items()
-            }
-            worst = max(
-                abs(Decimal(str(arrivals[n])) - (ranges[n] - ranges["a"]) / 1500)
-                for n in "bcd"
-            )
-        self.assertGreater(worst, Decimal("0.0001200000000006"))
-        self.assertLess(worst, Decimal("0.0001200000000007"))
+        worst = max(map(abs, self.exact_residuals(data).values()))
+        self.assertGreater(worst, Fraction("0.0001200000000006"))
+        self.assertLess(worst, Fraction("0.0001200000000007"))
         output = run(self.NAME, **data)
         self.assert_outcome(
             output,
@@ -705,6 +738,157 @@ class TdoaLocalizationTests(InputCheckTests):
             "worst residual 0.000120000 s exceeds max_residual_s 0.000120000",
         )
         self.assertEqual(output["worst_residual_s"], 0.00012)
+
+    @staticmethod
+    def off_line():
+        """Return four sensors of which c is 0.000003 m off the line of the others.
+
+        The arrivals fit no source, and the solved position is about 3.3e11 m
+        away from the sensors, at x = 1500 m.
+        """
+        return {
+            "sensors": {
+                "a": [0, 0],
+                "b": [1000, 0],
+                "c": [2000, 0.000003],
+                "d": [3000, 0],
+            },
+            "arrivals_s": {"a": 0, "b": 0.001, "c": 0.002, "d": 0},
+            "sound_speed_m_s": 1500,
+            "sound_speed_uncertainty_m_s": 0,
+            "timing_uncertainty_s": 0,
+            "max_residual_s": 0.002000001,
+            "max_position_shift_m": 0,
+        }
+
+    def test_residual_in_a_reason_is_not_a_difference_of_floats(self):
+        # Independent calculation: exact_residuals() works in fractions and
+        # in decimals of 60 digits. The solved source of off_line() is about
+        # 3.3e11 m away. A float holds a distance of that size to about
+        # 0.00006 m, so the difference of two such floats, over 1500 m/s, is
+        # wrong from the eighth decimal of a second on. The worst residual is
+        # close to 0.002000004 s, above the limit of 0.002000001 s, and a
+        # difference of floats gives 0.002 s for it, which is below that
+        # limit.
+        data = self.off_line()
+        self.assertGreater(self.solved(data)[1], 3 * 10**11)
+        residuals = self.exact_residuals(data)
+        worst = max(map(abs, residuals.values()))
+        self.assertEqual(str(decimal(worst, 9)), "0.002000004")
+        floats = self.residuals(data, [float(v) for v in self.solved(data)])
+        self.assertLess(max(map(abs, floats.values())), 0.002000001)
+        output = run(self.NAME, **data)
+        self.assert_outcome(output, "finding")
+        reason = "worst residual 0.002000004 s exceeds max_residual_s 0.002000001"
+        self.assertEqual(output["reasons"], [reason])
+        for name, wanted in residuals.items():
+            self.assertEqual(output["residuals_s"][name], float(decimal(wanted, 12)))
+        self.assertEqual(output["worst_residual_s"], float(decimal(worst, 12)))
+
+    def test_numbers_in_the_output_match_a_calculation_in_decimals(self):
+        # Independent calculation: exact_residuals() and shift() work in
+        # fractions and in decimals of 60 digits, on 150 seeded cases: the
+        # worked example with each arrival moved by up to 0.02 s and each
+        # limit drawn at random. The output holds each residual rounded to
+        # twelve decimals and the shift to nine. A reason holds the number
+        # it judges rounded to nine decimals of a second or six of a metre.
+        # Property: a number that a reason says exceeds a limit is never
+        # printed below that limit.
+        rng = random.Random(20261226)
+        text = r"(worst residual|largest position shift) (\S+) m?s? ?exceeds \S+ (\S+)"
+        seen = set()
+        for number in range(150):
+            data = self.case(
+                max_residual_s=round(rng.uniform(0, 0.02), rng.randint(3, 12)),
+                max_position_shift_m=round(rng.uniform(0, 60), rng.randint(0, 9)),
+            )
+            for name in data["arrivals_s"]:
+                data["arrivals_s"][name] += round(rng.uniform(-0.02, 0.02), 6)
+            output = run(self.NAME, **data)
+            if output["position_m"] is None:
+                continue
+            residuals = self.exact_residuals(data)
+            worst = max(map(abs, residuals.values()))
+            with localcontext() as context:
+                context.prec = 60
+                shift = Fraction(decimal(self.shift(data, root=False)).sqrt())
+            with self.subTest(number=number):
+                for name, wanted in residuals.items():
+                    got = output["residuals_s"][name]
+                    self.assertEqual(got, float(decimal(wanted, 12)))
+                self.assertEqual(output["worst_residual_s"], float(decimal(worst, 12)))
+                if output["largest_position_shift_m"] is None:
+                    continue
+                self.assertEqual(
+                    output["largest_position_shift_m"], float(decimal(shift, 9))
+                )
+                judged = {
+                    "worst residual": (worst, data["max_residual_s"], 9),
+                    "largest position shift": (shift, data["max_position_shift_m"], 6),
+                }
+                found = {}
+                for reason in output["reasons"]:
+                    label, value, limit = re.fullmatch(text, reason).groups()
+                    found[label] = (value, limit)
+                    self.assertGreaterEqual(Decimal(value), Decimal(limit))
+                for label, (value, limit, places) in judged.items():
+                    limit = Fraction(str(limit))
+                    self.assertEqual(label in found, value > limit, label)
+                    if label in found:
+                        wanted = (decimal(value, places), decimal(limit, places))
+                        self.assertEqual(found[label], tuple(map(str, wanted)))
+                        seen.add(label)
+        self.assertEqual(seen, set(judged))
+
+    def test_reason_never_prints_a_value_below_its_limit(self):
+        # Property: the comparison with a limit is exact and the number in
+        # the reason is a root to a number of digits, so a value that is
+        # above its limit is shown at the limit or above, however coarse the
+        # root is. Here the root of the helper is replaced by one in whole
+        # metres. By hand: the solved source of off_line() is at x = 1500 m
+        # and y = 333332583333.33 m, and its distances to the four sensors
+        # are within 0.00001 m of that y, so all four are 333332583333 m in
+        # whole metres. The residuals are then the arrival-time differences
+        # themselves, 0.001, 0.002 and 0 s, and the worst is below the limit
+        # of 0.002000001 s. The residual is above the limit, as in
+        # test_residual_in_a_reason_is_not_a_difference_of_floats, and the
+        # reason shows it at the limit.
+        data = self.off_line()
+        x, y = self.solved(data)
+        self.assertEqual((x, math.floor(y)), (1500, 333332583333))
+        self.assertTrue(Fraction(1, 4) < y % 1 < Fraction(1, 2))
+        analyze = load(self.NAME)
+        self.assertIn("root", analyze.__globals__)
+        analyze.__globals__["root"] = lambda square: Fraction(math.isqrt(int(square)))
+        self.assertEqual(analyze.__globals__["root"](Fraction(31, 2)), 3)
+        output = analyze(data)
+        self.assert_outcome(output, "finding")
+        reason = "worst residual 0.002000001 s exceeds max_residual_s 0.002000001"
+        self.assertEqual(output["reasons"], [reason])
+        self.assertEqual(output["worst_residual_s"], 0.002)
+
+    def test_numbers_in_a_reason_round_a_tie_to_the_even_digit(self):
+        # By hand: the arrivals at a and b of in_line() are 1 s apart, the
+        # largest difference that sound allows. With the arrival at a later
+        # by 0.0000000015 s the difference is 1.0000000015 s, a tie between
+        # 1.000000001 and 1.000000002, and it goes to the even digit, 2. With
+        # 0.0000000065 s it is a tie between 6 and 7 and goes down, to 6. The
+        # floats nearest to these two differences are a little below the
+        # first and a little above the second, so a float prints 1 and 7.
+        self.assertEqual(f"{1.0000000015:.9f}", "1.000000001")
+        self.assertEqual(f"{1.0000000065:.9f}", "1.000000007")
+        ties = [(2.0000000015, "1.000000002"), (2.0000000065, "1.000000006")]
+        for arrival, shown in ties:
+            with self.subTest(arrival=arrival):
+                data = self.in_line()
+                data["arrivals_s"]["a"] = arrival
+                output = run(self.NAME, **data)
+                self.assert_outcome(
+                    output,
+                    "finding",
+                    f"arrivals at a and b differ by {shown} s, "
+                    "above the largest possible 1.000000000 s",
+                )
 
     def test_shift_equal_to_the_limit_does_not_exceed_it(self):
         # By construction: the sensors are 6, 9, 36 and 9 m from a source at
@@ -1080,17 +1264,37 @@ class TdoaLocalizationTests(InputCheckTests):
 
     def test_numbers_too_extreme_to_report(self):
         # By construction: the numbers are finite, so each passes the check of
-        # its own type and range, but a result is not a finite number. The
-        # smallest float above zero as the sound speed makes a residual, which
-        # is a distance divided by the speed, infinite. Coordinates of 1e200 m
-        # have squares beyond a float.
+        # its own type and range, but a result is beyond the largest float.
+        # The smallest float above zero as the sound speed makes a residual,
+        # which is a distance divided by the speed, about 1e326 s. Arrivals
+        # that are 1e308 s apart, with a timing uncertainty as large, are not
+        # an impossible pair, and the position they give is beyond a float:
+        # solved() shows that, in fractions. Arrivals 2e308 s apart are an
+        # impossible pair, and the reason cannot hold their difference.
         tiny = self.case(sound_speed_m_s=5e-324, sound_speed_uncertainty_m_s=0)
-        far = self.case()
-        far["sensors"] = {n: [v * 1e200 for v in p] for n, p in far["sensors"].items()}
-        for label, data in [("a sound speed near zero", tiny), ("far sensors", far)]:
+        apart = self.case(timing_uncertainty_s=1e308)
+        apart["arrivals_s"]["h2"] = 1e308
+        beyond = max(abs(x) for x in self.solved(apart))
+        self.assertGreater(beyond, Fraction(sys.float_info.max))
+        pair = self.case()
+        pair["arrivals_s"].update(h1=-1e308, h2=1e308)
+        for label, data in [
+            ("a sound speed near zero", tiny),
+            ("a position beyond a float", apart),
+            ("a difference of arrivals beyond a float", pair),
+        ]:
             with self.subTest(label):
                 with self.assertRaisesRegex(ValueError, "too large to report"):
                     run(self.NAME, **data)
+        # Coordinates of 1e200 m have squares beyond a float, and no result
+        # is beyond one. Independent calculation: exact_residuals(), in
+        # fractions and in decimals of 60 digits.
+        far = self.case()
+        far["sensors"] = {n: [v * 1e200 for v in p] for n, p in far["sensors"].items()}
+        output = run(self.NAME, **far)
+        self.assert_outcome(output, "finding", "worst residual", "largest position")
+        for name, wanted in self.exact_residuals(far).items():
+            self.assertEqual(output["residuals_s"][name], float(wanted))
 
     def test_missing_required_keys(self):
         self.assert_requires(
