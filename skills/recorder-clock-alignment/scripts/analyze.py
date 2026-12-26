@@ -70,7 +70,7 @@ def analyze(d):
     span = max(xs)
 
     findings, unknown = [], []
-    offset = drift = deviation = worst = None
+    offset = drift = deviation = worst = each = None
     if span == 0:
         unknown.append("no line can be fitted: the pairs span 0 s of reference time")
     else:
@@ -87,11 +87,16 @@ def analyze(d):
         if len(pairs) == 2:
             unknown.append("2 pairs fix the line and leave no residual to check")
         else:
+            each = [as_float(r) for r in residuals]
             worst_exact = max(abs(r) for r in residuals)
             worst = as_float(worst_exact)
             # The divisor is the number of pairs less the two fitted parameters.
             variance = sum(r * r for r in residuals) / (len(pairs) - 2)
-            deviation = math.sqrt(as_float(variance))
+            # A float may hold the root of a variance that it does not hold.
+            # The root is taken of the variance times a power of 4, near 1.
+            bits = variance.denominator.bit_length() - variance.numerator.bit_length()
+            scaled = Fraction(math.sqrt(variance * Fraction(4) ** (bits // 2)))
+            deviation = as_float(scaled / Fraction(2) ** (bits // 2))
     if worst is not None and limit is not None and worst_exact > limit:
         # Nine decimals: a residual of less than a microsecond is still told
         # apart from its limit.
@@ -106,6 +111,7 @@ def analyze(d):
         span_s=as_float(span),
         offset_at_first_event_s=offset,
         drift_ppm=drift,
+        residuals_s=each,
         residual_sd_s=deviation,
         worst_residual_s=worst,
     )

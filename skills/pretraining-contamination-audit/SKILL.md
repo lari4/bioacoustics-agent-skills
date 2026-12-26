@@ -51,8 +51,10 @@ One key is optional:
 Archive names are compared in lower case and without spaces and punctuation,
 so `Xeno-canto`, `xeno canto` and `XenoCanto` are one archive. An accented
 letter may be written as one character or as a letter followed by a combining
-mark: both spellings are one name. The accent itself is part of the name, so
-`São Paulo` and `Sao Paulo` are two. Nothing else is taken for the same:
+mark: both spellings are one name. The marks of a name are compared after its
+spaces and punctuation are gone, so a mark that is written after a space
+counts with the letter before that space. The accent itself is part of the
+name, so `São Paulo` and `Sao Paulo` are two. Nothing else is taken for the same:
 `xeno-canto.org` is another name, and so is the second name of an archive
 that has two.
 
@@ -204,11 +206,12 @@ items by archive and catalogue number.
 
 ## Gotchas
 
-- Four rows of `references/sources.md` are marked `no`. No source read states
+- Five rows of `references/sources.md` are marked `no`. No source read states
   the rule that an upload on or before a cutoff makes a recording
   `likely-seen`, the rule that a month stands for its last day, what a `null`
-  date or an unlisted archive leads to, or that archive names are compared
-  without spaces and punctuation. These are the helper's own.
+  date or an unlisted archive leads to, that archive names are compared
+  without spaces and punctuation, or that a mark written after a space counts
+  with the letter before it. These are the helper's own.
 - Which characters are letters, marks and digits comes from the Unicode data
   of the Python that runs the helper. A letter of a script that was added to
   Unicode after that version is dropped from the name like punctuation.

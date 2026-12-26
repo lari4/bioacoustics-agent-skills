@@ -11,6 +11,7 @@ import math
 import random
 import re
 import sys
+import tracemalloc
 
 from test_input_checks import (
     EVENT_KEYS,
@@ -207,6 +208,131 @@ class AnnotationFormatConversionTests(InputCheckTests):
                 output = self.convert("raven", text, label_column="Call type")
                 self.assert_outcome(output, "pass")
                 self.assert_events(output, expected)
+
+    def test_a_line_with_a_separator_or_a_quote_is_a_row(self):
+        # A line is blank, and no row, when it holds no separator, no quote
+        # and white space at most. By hand: the header is line 1, the first
+        # detection line 2, the line under test line 3 and the second
+        # detection line 4. A row of blank cells has no start time, which is
+        # malformed, and the error names line 3 and shows the cell, which
+        # is empty or one space.
+        second = "3.0,6.0,Parus major,Great Tit,0.5,a.wav\n"
+        expected = [
+            self.event(2, 0.0, 3.0, None, None, "Parus major", 0.5, "a.wav"),
+            self.event(4, 3.0, 6.0, None, None, "Parus major", 0.5, "a.wav"),
+        ]
+        blank_time = r"^row 3: Start \(s\) is not a number: ' ?'$"
+        bad_quote = "^row 3: a quote is not closed, or stands in a field"
+        for line, wrong in [
+            ("", None),
+            ("   ", None),
+            (" \t ", None),  # A tab is no separator in a csv result.
+            ('""', blank_time),
+            ('" "', blank_time),
+            (",", blank_time),
+            (",,,,,", blank_time),
+            (" , ", blank_time),
+            ('"",""', blank_time),
+            (' ""', bad_quote),
+            ('"" ', bad_quote),
+        ]:
+            with self.subTest(format="birdnet", line=line):
+                table = self.BIRDNET_HEADER + self.DETECTION + line + "\n" + second
+                if wrong is None:
+                    output = self.convert("birdnet", table)
+                    self.assert_outcome(output, "pass")
+                    self.assert_events(output, expected, ["Common name"])
+                else:
+                    with self.assertRaisesRegex(ValueError, wrong):
+                        self.convert("birdnet", table)
+        # The same at the end of a table that has no line end after it, and
+        # with Windows line ends.
+        for table in (
+            self.BIRDNET_HEADER + self.DETECTION + '""',
+            (self.BIRDNET_HEADER + self.DETECTION + '""\n').replace("\n", "\r\n"),
+        ):
+            with self.subTest(table=table):
+                with self.assertRaisesRegex(ValueError, blank_time):
+                    self.convert("birdnet", table)
+        # By hand: a first line of spaces is no row, so the header is line 2
+        # and the detection line 3. A first line that holds "" is the header
+        # row, and it names none of the five columns.
+        table = self.BIRDNET_HEADER + self.DETECTION
+        output = self.convert("birdnet", "  \n" + table)
+        self.assert_outcome(output, "pass")
+        self.assert_events(output, [dict(expected[0], source_row=3)], ["Common name"])
+        output = self.convert("birdnet", '""\n' + table)
+        columns = ("Start (s)", "End (s)", "Confidence", "File", "Scientific name")
+        self.assert_not_read(output, *(f"missing column {c!r}" for c in columns))
+        self.assertEqual(len(output["reasons"]), 5)
+        # A Raven table and a label file: a tab is the separator, so a line
+        # of tabs is a row of blank cells. By hand: the line under test is
+        # line 3 of each table, and the row after it line 4.
+        raven = self.tsv(self.TIMES, ("1", "2")) + "{}\n" + self.tsv(("3", "4"))
+        labels = "1\t2\tsong\n\n{}\n3\t4\tcall\n"
+        raven_events = [self.event(2, 1.0, 2.0), self.event(4, 3.0, 4.0)]
+        label_events = [
+            self.event(1, 1.0, 2.0, label="song"),
+            self.event(4, 3.0, 4.0, label="call"),
+        ]
+        for line, row in [
+            ("", False),
+            ("  ", False),
+            ("\x0c", False),  # A form feed is white space, and no line end.
+            ("\t", True),
+            ("\t\t\t", True),
+            (" \t ", True),
+        ]:
+            for fmt, table, events, wrong in [
+                ("raven", raven, raven_events, "Begin Time \\(s\\) is not a number"),
+                ("audacity", labels, label_events, "a time is not a number"),
+            ]:
+                with self.subTest(format=fmt, line=line):
+                    if row:
+                        wrong = f"^row 3: {wrong}: ' ?'$"
+                        with self.assertRaisesRegex(ValueError, wrong):
+                            self.convert(fmt, table.format(line))
+                    else:
+                        output = self.convert(fmt, table.format(line))
+                        self.assert_outcome(output, "pass")
+                        self.assert_events(output, events)
+        # By hand: a first line of tabs is the header row of a Raven table,
+        # and it names neither of the two columns that are required.
+        output = self.convert("raven", "\t\t\n" + self.tsv(self.TIMES, ("1", "2")))
+        self.assert_not_read(output, *(f"missing column {c!r}" for c in self.TIMES))
+
+    def test_a_short_row_takes_no_memory_for_the_columns_it_lacks(self):
+        # By construction: a header of 1000 columns after those that are
+        # read, and 1000 rows that stop before them. The table has about
+        # 17000 characters. Filled up to the header, the rows would hold a
+        # million cells, which takes 8 MB for the references alone. As they
+        # are, 1000 rows of two or five cells and 1000 events of nine keys
+        # take well under 4 MB: about 1 MB was measured, and the limit here
+        # leaves room for another interpreter. By hand: each event is the
+        # row it was read from, the frequency column that the short Raven
+        # row lacks gives null, and the 1000 columns are not carried over.
+        spare = [f"c{k}" for k in range(1000)]
+        raven = self.tsv((*self.TIMES, "Low Freq (Hz)", *spare), *[("1", "2")] * 1000)
+        birdnet = "Start (s),End (s),Scientific name,Confidence,File"
+        birdnet = ",".join((birdnet, *spare))
+        birdnet += "\n" + "0,3,Parus major,0.5,a.wav\n" * 1000
+        detection = self.event(2, 0.0, 3.0, None, None, "Parus major", 0.5, "a.wav")
+        for fmt, table, first in [
+            ("raven", raven, self.event(2, 1.0, 2.0)),
+            ("birdnet", birdnet, detection),
+        ]:
+            with self.subTest(format=fmt):
+                self.assertLess(len(table), 40000)
+                tracemalloc.start()
+                try:
+                    output = self.convert(fmt, table)
+                    peak = tracemalloc.get_traced_memory()[1]
+                finally:
+                    tracemalloc.stop()
+                self.assertLess(peak, 4_000_000)
+                self.assert_outcome(output, "pass")
+                expected = [dict(first, source_row=2 + k) for k in range(1000)]
+                self.assert_events(output, expected, spare)
 
     def test_byte_order_mark(self):
         # In front of a header row the mark is dropped, so the first column is
@@ -1210,6 +1336,82 @@ class AnnotationFormatConversionTests(InputCheckTests):
         names = [event["recording"] for event in output["events"]]
         self.assertEqual(names, ["/A/01.wav", "/B/01.wav", "/A/01.wav", "/A/02.wav"])
 
+    def test_begin_file_and_begin_path_stand_one_to_one(self):
+        # By hand, on two rows that share the selection number, the times and
+        # the file offset, in a table that declares two source files. The
+        # header is line 1, so the rows are lines 2 and 3. Rows are taken
+        # for two views of one selection when they share the cell of Begin
+        # File, blank or not: the second is then left out. A name that stands
+        # with two paths, and a path that stands with two names, is a
+        # finding; a blank name counts as a name, and a blank path is not
+        # compared. Each case holds the two pairs of file and path, the
+        # recordings of the events, and what the reason says.
+        one_name = "Begin File {!r} has 2 paths in Begin Path"
+        one_path = "Begin Path {!r} has 2 names in Begin File"
+        a, b = "/A/01.wav", "/B/01.wav"
+        cases = [
+            (("01.wav", a), ("01.wav", a), ["01.wav"], None),
+            (("01.wav", a), ("01.wav", b), ["01.wav"], one_name.format("01.wav")),
+            (("01.wav", a), ("02.wav", a), ["01.wav", "02.wav"], one_path.format(a)),
+            (("01.wav", a), ("02.wav", b), ["01.wav", "02.wav"], None),
+            (("01.wav", a), ("01.wav", ""), ["01.wav"], None),
+            (("01.wav", ""), ("01.wav", a), ["01.wav"], None),
+            (("01.wav", a), ("", a), ["01.wav", None], one_path.format(a)),
+            (("", a), ("01.wav", a), [None, "01.wav"], one_path.format(a)),
+            (("01.wav", a), ("", b), ["01.wav", None], None),
+            (("", a), ("", a), [None], None),
+            # Two files without a name are not one selection in two views.
+            (("", a), ("", b), [None], one_name.format("")),
+            (("", a), ("", ""), [None], None),
+            (("", ""), ("", ""), [None], None),
+            (("01.wav", ""), ("", ""), ["01.wav", None], None),
+            (("01.wav", ""), ("02.wav", ""), ["01.wav", "02.wav"], None),
+            (("01.wav", ""), ("", a), ["01.wav", None], None),
+        ]
+        header = (*self.TIMES, "File Offset (s)", "Begin File", "Begin Path")
+        for first, second, recordings, reason in cases:
+            for selection in ("1", None):
+                with self.subTest(first=first, second=second, selection=selection):
+                    rows = [("1", "2", "1", *first), ("1", "2", "1", *second)]
+                    names = list(recordings)
+                    if selection is None:
+                        # Without a selection number no row is left out.
+                        table = self.tsv(header, *rows)
+                        names = [first[0] or None, second[0] or None]
+                    else:
+                        rows = [(selection, *row) for row in rows]
+                        table = self.tsv(("Selection", *header), *rows)
+                    output = self.convert("raven", table, source_files=2)
+                    if reason is None:
+                        self.assert_outcome(output, "pass")
+                    else:
+                        wanted = f"rows 2 and 3: {reason}"
+                        self.assert_outcome(output, "finding", wanted)
+                        self.assertEqual(len(output["reasons"]), 1)
+                    expected = [
+                        self.event(2 + k, 1.0, 2.0, recording=name)
+                        for k, name in enumerate(names)
+                    ]
+                    self.assert_events(
+                        output, expected, ["Begin Path"], collapsed=2 - len(names)
+                    )
+        # By hand: one path under two names and under a blank cell has three
+        # names, and the reason names the first two rows, lines 2 and 3.
+        rows = [("1", "2", "1", name, a) for name in ("01.wav", "", "02.wav", "")]
+        output = self.convert("raven", self.tsv(header, *rows), source_files=2)
+        reason = f"rows 2 and 3: Begin Path {a!r} has 3 names in Begin File"
+        self.assert_outcome(output, "finding", reason)
+        self.assertEqual(len(output["reasons"]), 1)
+        # Without Begin File the path is the name: two rows of one selection
+        # number and two paths are two events of two recordings.
+        short = ("Selection", *header[:3], "Begin Path")
+        table = self.tsv(short, ("1", "1", "2", "1", a), ("1", "1", "2", "1", b))
+        output = self.convert("raven", table, source_files=2)
+        self.assert_outcome(output, "pass")
+        expected = [self.event(2, 1.0, 2.0, recording=a)]
+        expected.append(self.event(3, 1.0, 2.0, recording=b))
+        self.assert_events(output, expected)
+
     def test_cells_are_read_without_the_spaces_around_them(self):
         # By hand, a Raven table with spaces around its header cells and its
         # cells. Lines 2 and 3 are two views of selection 1 in a.wav: one
@@ -1685,22 +1887,41 @@ class AnnotationFormatConversionTests(InputCheckTests):
             ("a sample rate past a float", {"recording": {"sample_rate_hz": 10**400}}),
             ("a label column that is a number", {"label_column": 9}),
             ("a label column that is a list", {"label_column": ["Call type"]}),
+            ("an empty label column", {"label_column": ""}),
+            ("a label column of spaces", {"label_column": "  "}),
         ]:
             with self.subTest(label):
                 with self.assertRaises(ValueError):
                     run(self.NAME, **self.case(**changes))
         # label_column is read for a Raven table only. Present, it must be a
-        # string in every format.
-        tables = {"audacity": "1\t2\tsong\n"}
+        # string that is not blank in every format: an empty one is not the
+        # same as a key that was left out, which gives events without a label.
+        tables = {"audacity": "1\t2\tsong\n", "raven": self.table()}
         tables["birdnet"] = self.BIRDNET_HEADER + self.DETECTION
         for fmt, table in tables.items():
             with self.subTest(format=fmt):
-                wrong = "^label_column must be a string$"
-                with self.assertRaisesRegex(ValueError, wrong):
-                    self.convert(fmt, table, label_column=5)
-                for value in (None, "Call type"):
-                    output = self.convert(fmt, table, label_column=value)
-                    self.assert_outcome(output, "pass")
+                wrong = "^label_column must be a string, not blank$"
+                for value in (5, "", " ", "\t"):
+                    with self.assertRaisesRegex(ValueError, wrong):
+                        self.convert(fmt, table, label_column=value)
+                output = self.convert(fmt, table, label_column=None)
+                self.assert_outcome(output, "pass")
+        for fmt in ("audacity", "birdnet"):
+            output = self.convert(fmt, tables[fmt], label_column="Call type")
+            self.assert_outcome(output, "pass")
+        # By hand: without the key the six rows of the worked example give
+        # its three events with a label of null, and the column is not
+        # carried over.
+        output = self.convert("raven", self.table())
+        self.assert_outcome(output, "pass")
+        expected = [dict(event, label=None) for event in self.example_events()]
+        not_carried = ["View", "Delta Time (s)", "Call type"]
+        self.assert_events(output, expected, not_carried, collapsed=3)
+        # The other optional keys given as empty text are malformed as well.
+        for changes in ({"recording": ""}, {"recording": {"duration_s": ""}}):
+            with self.subTest(changes=changes):
+                with self.assertRaises(ValueError):
+                    run(self.NAME, **self.case(**changes))
 
     def test_a_csv_field_of_any_length_is_read(self):
         # By hand: the header is line 1, so the long row is line 2. Its
@@ -1711,6 +1932,25 @@ class AnnotationFormatConversionTests(InputCheckTests):
         self.assert_outcome(output, "pass")
         expected = [self.event(2, 0.0, 3.0, None, None, name, 0.5, "a.wav")]
         self.assert_events(output, expected, ["Common name"])
+        # The same field in quotes, and one of 100000 quotes written twice,
+        # which is 100000 quotes in the label. By construction: the table
+        # has 200000 characters, and the helper holds a few copies of the
+        # field. A pattern that keeps a way back for each character of the
+        # field, or each pair of quotes, took 150 bytes for each, which is
+        # 30 MB and 15 MB here; the limit is 20 bytes a character.
+        for field, label in [(name, name), ('""' * 100000, '"' * 100000)]:
+            with self.subTest(field=field[:4]):
+                table = f'{self.BIRDNET_HEADER}\n0.0,3.0,"{field}",b,0.5,a.wav\n'
+                tracemalloc.start()
+                try:
+                    output = self.convert("birdnet", table)
+                    peak = tracemalloc.get_traced_memory()[1]
+                finally:
+                    tracemalloc.stop()
+                self.assertLess(peak, 4_000_000)
+                self.assert_outcome(output, "pass")
+                expected = [self.event(2, 0.0, 3.0, None, None, label, 0.5, "a.wav")]
+                self.assert_events(output, expected, ["Common name"])
 
     def test_missing_required_keys(self):
         self.assert_requires("format", "table", "source_files")

@@ -1057,6 +1057,46 @@ class TdoaLocalizationTests(InputCheckTests):
         self.assert_outcome(output, "undetermined", "ill-conditioned")
         self.assert_nothing_solved(output)
 
+    def test_pivot_at_the_tolerance_is_ill_conditioned(self):
+        # By hand. With the first sensor at the origin, the x column of the
+        # system is (1, 0, 0, 0, 0, 0) and the y column is one millionth of
+        # (N, 999999, 1414, 24, 5, 1), where N = 999999999999 is the sum of
+        # the squares of the other five: 999998000001 + 1999396 + 576 + 25 +
+        # 1. The second pivot of the normal equations is the squared length
+        # of the y column less its part along the x column, N in units of
+        # 1e-12, and the diagonal entry it started from is N * N + N. Their
+        # ratio is 1 / (N + 1), exactly 1e-12: at the tolerance, which counts
+        # as ill-conditioned. With the last sensor at 0.000002 the ratio is
+        # (N + 3) / (N * N + N + 3), above 1e-12, and a position is solved.
+        # The two pivots do not depend on the arrival times. The ratio is
+        # also worked out here, as the squared sine of the angle between the
+        # two columns. A timing uncertainty of 1 s leaves no pair impossible.
+        def case(last):
+            ys = [999999.999999, 0.999999, 0.001414, 0.000024, 0.000005, last]
+            sensors = {"h0": [0, 0], "h1": [1, ys[0]]}
+            sensors.update((f"h{k}", [0, y]) for k, y in enumerate(ys[1:], 2))
+            arrivals = dict(zip(sensors, [0, 0.5, 0.1, 0.2, 0.3, 0.4, 0.25]))
+            data = self.case(sensors=sensors, arrivals_s=arrivals)
+            data.update(sound_speed_uncertainty_m_s=0, timing_uncertainty_s=1)
+            xs = [Fraction(1)] + [Fraction(0)] * 5
+            ys = [Fraction(str(y)) for y in ys]
+            cosine = sum(x * y for x, y in zip(xs, ys)) ** 2
+            cosine /= sum(x * x for x in xs) * sum(y * y for y in ys)
+            return data, 1 - cosine
+
+        data, ratio = case(0.000001)
+        self.assertEqual(ratio, Fraction(1, 10**12))
+        output = run(self.NAME, **data)
+        self.assert_outcome(output, "undetermined", "the position is not fixed")
+        self.assertEqual(output["impossible_pairs"], [])
+        self.assert_nothing_solved(output)
+        data, ratio = case(0.000002)
+        self.assertGreater(ratio, Fraction(1, 10**12))
+        output = run(self.NAME, **data)
+        self.assertEqual(output["impossible_pairs"], [])
+        self.assertFalse(any("not fixed" in r for r in output["reasons"]))
+        self.assertIsNotNone(output["position_m"])
+
     def test_undetermined_for_a_source_on_a_symmetry_axis(self):
         # By hand, with the sensor at (480, 1152) as the reference and distances
         # in metres: the other three sensors are (0, -2304), (-1344, 0) and

@@ -132,8 +132,8 @@ A number that could not be computed is `null`. The outcomes are:
   ill-conditioned, so the layout and the arrival times do not fix the position;
   the system becomes ill-conditioned when an input is moved by its uncertainty,
   so no shift can be given; or a limit is not declared. The system counts as
-  ill-conditioned when a pivot of its normal equations falls below 1e-12 of the
-  diagonal entry it started from.
+  ill-conditioned when a pivot of its normal equations is at or below 1e-12 of
+  the diagonal entry it started from.
 - `pass`: no pair is impossible, a position was solved, and both the worst
   residual and the largest shift are at or below their declared limits.
 

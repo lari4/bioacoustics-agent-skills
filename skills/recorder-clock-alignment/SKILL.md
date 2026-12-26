@@ -31,7 +31,8 @@ not chosen a limit. The outcome is then `undetermined`. The helper has no limit
 of its own. A negative limit is malformed.
 
 `pairs` is required and may not be `null`. An empty list is malformed, and so is
-a pair that is not two finite numbers. One pair, two pairs, and pairs that all
+a pair that is not two finite numbers. So are times so far apart that a number
+of the output is beyond the largest floating-point number. One pair, two pairs, and pairs that all
 have the same reference time are well formed and give `undetermined`, unless
 the two pairs show a clock that does not advance, which is a `finding`.
 
@@ -47,10 +48,12 @@ Follow `examples/input.json`.
 3. Choose `max_residual_s` from the timing accuracy the analysis needs, before
    you look at the residuals.
 4. Run the local check.
-5. Read the residuals before the offset and drift. One large residual points to a
-   mis-paired event or a clock that jumped. Residuals that bend from one sign to
-   the other and back point to drift that changed during the deployment. Then fit
-   shorter periods separately.
+5. Read `residuals_s` before the offset and drift. It follows the order of
+   `pairs`, so read it in the order of the reference times: sort it with the
+   pairs if they are listed in another order. One large residual points to a
+   mis-paired event or a clock that jumped. Residuals that bend from one sign
+   to the other and back point to drift that changed during the deployment.
+   Then fit shorter periods separately.
 6. Convert times only inside the span of the sync events.
 
 The formulas and their sources are in `references/sources.md`.
@@ -81,12 +84,20 @@ float. The output holds:
 - `drift_ppm`: `(rate - 1) * 1e6`, rounded to six decimals from the exact
   value, a tie to the even digit. Positive means the other clock runs fast.
   At -1000000 the other clock stands still, and below that it runs backwards.
+- `residuals_s`: the residual of each pair, in the order of `pairs`: its
+  `t_other` less the fitted line at its `t_reference`. A positive residual
+  means that the other clock gave the event a later time than the line does.
 - `residual_sd_s`: the residual standard deviation, which is the square root of
   the sum of squared residuals divided by the number of pairs less two.
 - `worst_residual_s`: the largest absolute residual. This is the number compared
   with `max_residual_s`.
 
-A number that could not be computed is `null`. The outcomes are:
+Each number is the float nearest to the fraction that was computed. The root
+in `residual_sd_s` is taken in floats, of the exact sum, so its last digit
+may be off by one.
+
+A number that could not be computed is `null`, and so is `residuals_s` with
+fewer than three pairs. The outcomes are:
 
 - `finding`: the worst residual exceeds `max_residual_s`; or `drift_ppm`, as
   it is reported, is -1000000 or below. The rate `1 + drift_ppm / 1e6` is then

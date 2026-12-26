@@ -6,6 +6,7 @@ tests/test_input_checks.py.
 """
 
 import re
+import unicodedata
 from collections import Counter
 from datetime import date, timedelta
 from itertools import permutations, product
@@ -313,6 +314,50 @@ class PretrainingContaminationAuditTests(InputCheckTests):
         item = self.item("ARQUIVO G\u0303 PAULO", self.BEFORE)
         sources = [self.source("arquivo g\u0303 paulo", self.CUTOFF)]
         self.assertEqual(self.classes([item], sources), [self.SEEN])
+
+    def test_marks_that_a_dropped_character_kept_apart(self):
+        # By the Unicode Character Database: the combining circumflex U+0302
+        # has the combining class 230 and the combining dot below U+0323 the
+        # class 220, and NFD puts the lower class first. A space between the
+        # two marks keeps them in the order written. A name is compared
+        # without its spaces and punctuation, so with the space or without it
+        # the name holds the same letter and the same two marks, and it is
+        # one archive. With sources_complete set to true a name that does not
+        # match would be not-in-declared-sources, and the outcome a pass.
+        above, below = "\u0302", "\u0323"
+        classes = (unicodedata.combining(above), unicodedata.combining(below))
+        self.assertEqual(classes, (230, 220))
+        together = "Arquivo a" + above + below
+        self.assertEqual(
+            unicodedata.normalize("NFD", together), "Arquivo a" + below + above
+        )
+        spellings = [together, "Arquivo a" + below + above]
+        spellings += ["Arquivo a" + above + gap + below for gap in " -.\u00a0"]
+        spellings.append("ARQUIVO A" + above + " " + below)
+        for declared in spellings:
+            for used in spellings:
+                with self.subTest(declared=declared, used=used):
+                    item = self.item(used, self.BEFORE)
+                    sources = [self.source(declared, self.CUTOFF)]
+                    output = self.audit([item], sources, sources_complete=True)
+                    self.assert_outcome(output, "finding", "likely-seen, 1 of 1")
+                    self.assertEqual(output["items"], [{**item, "class": self.SEEN}])
+        # Other marks are another name. So are two marks of one class in
+        # another order, which NFD keeps as written: the acute accent U+0301
+        # and the circumflex are both of the class 230.
+        acute = "\u0301"
+        self.assertEqual(unicodedata.combining(acute), 230)
+        for declared, used in [
+            (together, "Arquivo a" + above),
+            (together, "Arquivo a " + below),
+            ("Arquivo a" + acute + above, "Arquivo a" + above + acute),
+            ("Arquivo a" + acute + " " + above, "Arquivo a" + above + acute),
+        ]:
+            with self.subTest(declared=declared, used=used):
+                item = self.item(used, self.BEFORE)
+                sources = [self.source(declared, self.CUTOFF)]
+                got = self.classes([item], sources, sources_complete=True)
+                self.assertEqual(got, [self.UNDECLARED])
 
     def test_counts_per_class(self):
         # By hand: the frog archive has the cutoff 2024-06-30, the pond

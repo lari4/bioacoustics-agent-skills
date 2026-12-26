@@ -36,7 +36,7 @@ CONDITIONS = {
 # its row in the chart and its version.
 License = namedtuple("License", "name code version")
 SITE = r"(?:https?:)?//(?:www\.)?creativecommons\.org/"
-PAGE = r"(?:/(?P<version>[0-9.]+))?(?:/(?:deed|legalcode)(?:\.[a-z-]+)?)?/?"
+PAGE = r"(?:/(?P<version>[0-9.]+))?(?:/(?:deed|legalcode)(?:\.[a-z]+(?:-[a-z]+)*)?)?/?"
 URL = re.compile(SITE + r"(?:licenses/(?P<code>[a-z-]+)|publicdomain/zero)" + PAGE)
 NAME = re.compile(r"cc(?:0|[ -](?P<code>by(?:-[a-z]+)*))(?:[ -](?P<version>[0-9.]+))?")
 show = partial(json.dumps, ensure_ascii=False)  # A value as it is written in JSON.

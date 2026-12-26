@@ -39,8 +39,8 @@ class RecorderClockAlignmentTests(InputCheckTests):
 
     NAME = "recorder-clock-alignment"
     OUTPUT_KEYS = (
-        "outcome reasons span_s offset_at_first_event_s drift_ppm residual_sd_s "
-        "worst_residual_s"
+        "outcome reasons span_s offset_at_first_event_s drift_ppm residuals_s "
+        "residual_sd_s worst_residual_s"
     ).split()
     # An invented deployment start: 2026-01-01 00:00:00 UTC in epoch seconds.
     START = 1767225600
@@ -86,6 +86,7 @@ class RecorderClockAlignmentTests(InputCheckTests):
                 "span_s": 60000.0,
                 "offset_at_first_event_s": 3.0,
                 "drift_ppm": 50.0,
+                "residuals_s": [0.0, 0.0, 0.0, 0.0],
                 "residual_sd_s": 0.0,
                 "worst_residual_s": 0.0,
             },
@@ -133,6 +134,54 @@ class RecorderClockAlignmentTests(InputCheckTests):
         # and the divisor is n - 2 = 2, so the square is 0.15.
         self.assertAlmostEqual(output["residual_sd_s"], math.sqrt(0.15), places=12)
         self.assertEqual(output["span_s"], 30000.0)
+
+    def test_residual_of_each_pair(self):
+        # By hand, from the derivation in displaced(): the residuals are 0.2,
+        # -0.1, -0.4 and 0.3 s, each the time of the other clock less the
+        # fitted line. They are fifths and tenths, and the output holds the
+        # floats nearest to them. They follow the order of the pairs, not
+        # that of the reference times.
+        pairs = self.displaced()
+        output = run(self.NAME, pairs=pairs, max_residual_s=0.5)
+        self.assertEqual(output["residuals_s"], [0.2, -0.1, -0.4, 0.3])
+        order = (2, 0, 3, 1)
+        output = run(self.NAME, pairs=[pairs[k] for k in order], max_residual_s=0.5)
+        self.assertEqual(output["residuals_s"], [-0.4, 0.2, 0.3, -0.1])
+        # By hand, as in the test of three pairs below: 0.5, -1 and 0.5 s.
+        # The sign is that of the pair: the middle event was timed 1 s
+        # earlier than the line gives it.
+        output = run(self.NAME, pairs=[[0, 0], [10, 10], [20, 23]])
+        self.assertEqual(output["residuals_s"], [0.5, -1.0, 0.5])
+
+    def test_standard_deviation_of_very_small_and_very_large_times(self):
+        # By hand, with the times in units of s seconds: reference times 0, 1
+        # and 2, other times 0, 2 and 2. Mean time 1, mean of the others 4/3,
+        # sum of squares 2, sum of products (-1)(-4/3) + 0 + (1)(2/3) = 2, so
+        # the slope is 1 and the intercept 1/3. The residuals are -1/3, 2/3
+        # and -1/3, their squares sum to 6/9 = 2/3, and the divisor is 3 - 2
+        # = 1: the standard deviation is the root of 2/3 and the worst
+        # residual 2/3, each times s. The square of the standard deviation
+        # is below the smallest float for s = 1e-200 and beyond the largest
+        # for s = 1e200, and the standard deviation itself is neither.
+        for s in (1e-200, 1e-170, 1.0, 1e160, 1e200):
+            with self.subTest(s=s):
+                pairs = [[0, 0], [s, 2 * s], [2 * s, 2 * s]]
+                output = run(self.NAME, pairs=pairs)
+                self.assert_outcome(output, "undetermined", "not declared")
+                ratio = output["residual_sd_s"] / s
+                self.assertAlmostEqual(ratio, math.sqrt(2 / 3), places=12)
+                self.assertAlmostEqual(output["worst_residual_s"] / s, 2 / 3, places=12)
+                scaled = [r / s for r in output["residuals_s"]]
+                for got, wanted in zip(scaled, (-1 / 3, 2 / 3, -1 / 3), strict=True):
+                    self.assertAlmostEqual(got, wanted, places=12)
+        # Near the smallest float, 5e-324, a float holds three digits. The
+        # standard deviation is right to one unit of that size.
+        s = 1e-320
+        output = run(self.NAME, pairs=[[0, 0], [s, 2 * s], [2 * s, 2 * s]])
+        self.assertAlmostEqual(
+            output["residual_sd_s"], math.sqrt(2 / 3) * s, delta=5e-324
+        )
+        self.assertGreater(output["residual_sd_s"], 0)
 
     def test_pass_within_the_limit(self):
         # By hand, in the derivation of displaced(): the worst residual of these
@@ -263,6 +312,7 @@ class RecorderClockAlignmentTests(InputCheckTests):
         self.assertAlmostEqual(
             output["worst_residual_s"], float(max(map(abs, residuals))), places=12
         )
+        self.assertEqual(output["residuals_s"], [float(r) for r in residuals])
         # By construction: the reference times run from 0 to 5000 s after START.
         self.assertEqual(output["span_s"], 5000.0)
         # Properties of a least-squares line: the residuals, and the residuals
@@ -384,6 +434,7 @@ class RecorderClockAlignmentTests(InputCheckTests):
         self.assertEqual(output["offset_at_first_event_s"], 3.0)
         self.assertEqual(output["drift_ppm"], 50.0)
         self.assertEqual(output["span_s"], 20000.0)
+        self.assertIsNone(output["residuals_s"])
         self.assertIsNone(output["residual_sd_s"])
         self.assertIsNone(output["worst_residual_s"])
 
@@ -402,6 +453,7 @@ class RecorderClockAlignmentTests(InputCheckTests):
                 for key in (
                     "offset_at_first_event_s",
                     "drift_ppm",
+                    "residuals_s",
                     "residual_sd_s",
                     "worst_residual_s",
                 ):

@@ -51,6 +51,9 @@ def number(value, name):
     """Return a JSON number as a float; a boolean is not a number."""
     ok = type(value) in (float, int) and abs(value) <= sys.float_info.max
     check(ok, f"{name} must be a finite number")
+    # The float of a whole number beyond 2**53 could be another number.
+    held = type(value) is float or abs(value) <= 2**53
+    check(held, f"{name} is a whole number beyond 2**53, which a float may not hold")
     return float(value) + 0.0  # Never -0.0, which a row order could bring first.
 
 
@@ -123,8 +126,8 @@ def newton(groups):
     """Return intercept, slope and its standard error, or None without a fit.
 
     Newton's method from zero. A step that lowers the log-likelihood is
-    halved. The fit is the point after a full step that moves neither
-    coefficient by more than STEP.
+    halved, MAX_HALVINGS times at most. The fit is the point after a full
+    step that moves neither coefficient by more than STEP.
     """
     a = b = Decimal(0)
     state = evaluate(a, b, groups)
@@ -132,7 +135,7 @@ def newton(groups):
         value, (da, db), error = state
         if max(abs(da), abs(db)) <= STEP:
             return a + da, b + db, error
-        for _ in range(MAX_HALVINGS):
+        for _ in range(MAX_HALVINGS + 1):  # The full step, then each halving.
             state = evaluate(a + da, b + db, groups)
             if state[0] >= value:
                 break

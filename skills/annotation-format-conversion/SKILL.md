@@ -36,7 +36,8 @@ Optionally supply:
 - `label_column`: for `raven` only, the header of the annotation column that
   holds the class of each selection. Raven has no fixed column for it. Without
   this key every `label` is `null`. The other two formats do not read it. It
-  must be text in every format.
+  must be text that is not blank in every format: an empty text is malformed,
+  and is not read as a key that was left out.
 
 Leave an optional key out or give `null` if you do not know the value. The
 outcome is then `undetermined` where a check needs it.
@@ -74,8 +75,8 @@ a floating-point number. In a csv result a quote that is not closed is
 malformed, and so is text between a closing quote and the next comma, and a
 quote in a field that does not start with one, also after a space; the error
 names the line on which that row starts. A blank time, file offset or score is
-malformed, and so is a blank `recording.name`. In a Raven table a blank
-frequency or channel is `null`. A blank label is `null` in every format. In an
+malformed, and so is a blank `recording.name` or `label_column`. In a Raven
+table a blank frequency or channel is `null`. A blank label is `null` in every format. In an
 Audacity frequency line a blank frequency is malformed: write -1 for an
 undefined one.
 
@@ -83,6 +84,13 @@ A line of the table ends at a line feed, at a carriage return, or at the two
 together, and nowhere else. Spaces around a cell are not part of it. A header
 row that ends in a separator has no column after it: the header ends at its
 last cell that is not blank.
+
+A line is blank, and is not a row, when it holds no separator, no quote and
+nothing but white space. A line of tabs only in a Raven table or a label
+file, a line of commas only in a csv result, and a line of a csv result that
+holds `""` are rows of blank cells. A blank time is malformed, so such a row
+is malformed input. A row that is shorter than the header has blank cells
+from its end on.
 
 Follow `examples/input.json`.
 
@@ -156,7 +164,8 @@ is made on the floats: the start of an event is before its end only when its
 `start_s` is below its `end_s`.
 
 Raven rows that share `Selection` and `Channel` are one selection. Where the
-table names a file, they must share the file as well. The first of them
+table names a file, they must share the cell of the file column as well,
+blank or not. The first of them
 becomes the event. The others are compared with it in the two times, the file
 offset, the two frequencies and, when `label_column` is given, the label. Two
 cells that write one number, such as 1 and 1.0, agree.
@@ -171,7 +180,10 @@ The outcomes are:
     or the label;
   - a Raven table has both `Begin File` and `Begin Path`, and one name in
     `Begin File` stands with more than one path: two files of one name would
-    become one recording. The reason names the first row of two of the paths;
+    become one recording. Or one path stands with more than one name: one
+    file would become two recordings. A blank cell of `Begin File` counts as
+    a name in both, and a blank path is not compared. The reason names the
+    first row of two of the paths, or of two of the names;
   - a row of a Raven table or of a csv result has a cell that is not blank
     after the last column of the header;
   - an event starts before 0 s, or its start is not before its end. Two
@@ -229,18 +241,19 @@ whole output. Say what `columns_not_carried` held if a later step needs it.
 
 ## Gotchas
 
-- Twelve rows of `references/sources.md` are marked `no`. No source read says
-  which decimal separator Raven writes on a computer set to a decimal comma.
-  The other eleven are rules of this helper and not of a source: the findings
-  for rows of one selection that disagree, for one file name with several
-  paths, for a row with a cell after the last column of the header, for an
-  event without extent, for a start before 0 s, for a frequency below 0 Hz,
-  for a low frequency above the high one and for more recordings than
-  `source_files`, the refusal of a header that holds a column twice, the
-  refusal of a number in the digits of another script, below the smallest
-  float or of more than 1000 characters, and the reading of a header that
-  ends in a separator. The Raven rows rest on the manual for
-  version 1.4 and on an undated article.
+- Fourteen rows of `references/sources.md` are marked `no`. No source read
+  says which decimal separator Raven writes on a computer set to a decimal
+  comma. The other thirteen are rules of this helper and not of a source: the
+  findings for rows of one selection that disagree, for one file name with
+  several paths, for one path with several file names, for a row with a cell
+  after the last column of the header, for an event without extent, for a
+  start before 0 s, for a frequency below 0 Hz, for a low frequency above
+  the high one and for more recordings than `source_files`, the refusal of a
+  header that holds a column twice, the refusal of a number in the digits of
+  another script, below the smallest float or of more than 1000 characters,
+  the reading of a header that ends in a separator, and which lines count as
+  blank. The Raven rows rest on the manual for version 1.4 and on an undated
+  article.
 - Time in a Raven table over several files counts from the start of the first
   file. Only `File Offset (s)` counts from the start of the file that holds
   the selection. Used as file times, the cumulative times are wrong by the
@@ -266,7 +279,12 @@ whole output. Say what `columns_not_carried` held if a later step needs it.
   it starts in and an end past the end of that file.
 - A blank file cell gives an event whose `recording` is `null`, and no reason.
   `recording.name` does not fill it in. Such an event is not counted as a
-  recording when the file names are compared with `source_files`.
+  recording when the file names are compared with `source_files`. Where the
+  table has `Begin Path` as well, blank cells of `Begin File` that stand with
+  two paths are a finding.
+- A spreadsheet that saves a table may write rows of tabs or of commas only
+  under the last row. Each is a row of blank cells and is malformed input,
+  and the error names its line. Delete those lines.
 - A Raven table that names two files and has no `File Offset (s)` is not
   converted, also with `source_files` set to 1. Its times count from the start
   of the first file. Add the measurement File Offset in Raven and save the
@@ -290,8 +308,7 @@ whole output. Say what `columns_not_carried` held if a later step needs it.
   helper reports the row when a cell then stands after the last column of the
   header, and it still reads the event from the moved cells. Where a moved
   cell is not a number in a column of numbers, the input is malformed instead.
-  Correct the row in the source table. A row that is shorter than the header
-  has blank cells from its end on.
+  Correct the row in the source table.
 - A selection table has no fixed column for the class. Check the spelling of
   `label_column` against the header: a name that is not there gives
   `undetermined`.

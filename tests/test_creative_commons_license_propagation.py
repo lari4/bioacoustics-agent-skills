@@ -269,6 +269,9 @@ class CreativeCommonsLicensePropagationTests(InputCheckTests):
                 "https://creativecommons.org/licenses/by-nc-sa/4.0/deed.pt-br",
                 "https://creativecommons.org/licenses/by-nc-sa/4.0/legalcode",
                 "https://creativecommons.org/licenses/by-nc-sa/4.0/legalcode.en",
+                # A language of several parts, and a slash after it.
+                "https://creativecommons.org/licenses/by-nc-sa/4.0/legalcode.zh-hans",
+                "https://creativecommons.org/licenses/by-nc-sa/4.0/deed.sr-latn-rs/",
             ],
             "CC BY 2.5": [
                 "CC BY 2.5",
@@ -282,6 +285,7 @@ class CreativeCommonsLicensePropagationTests(InputCheckTests):
                 "https://creativecommons.org/publicdomain/zero/1.0/",
                 "//creativecommons.org/publicdomain/zero/1.0/deed.en",
                 "https://creativecommons.org/publicdomain/zero/1.0/legalcode.en",
+                "https://creativecommons.org/publicdomain/zero/1.0/deed.pt-br",
             ],
         }
         for name, strings in forms.items():
@@ -295,7 +299,7 @@ class CreativeCommonsLicensePropagationTests(InputCheckTests):
         self.assert_outcome(output, "pass")
         self.assertEqual(
             output["license_counts"],
-            {"CC BY 2.5": 3, "CC BY-NC-SA 4.0": 16, "CC0 1.0": 6},
+            {"CC BY 2.5": 3, "CC BY-NC-SA 4.0": 18, "CC0 1.0": 7},
         )
         # The outbound licence is read the same way: under each form of
         # CC BY-NC-SA 4.0 a modified copy of BY-NC-SA 4.0 material may be shared.
@@ -816,6 +820,20 @@ class CreativeCommonsLicensePropagationTests(InputCheckTests):
             # as the licence chooser of Creative Commons writes it.
             "creativecommons.org/licenses/by/4.0/",
             "https://creativecommons.org/licenses/by/4.0/?ref=chooser-v1",
+            # A language is letters, in parts with one hyphen between them:
+            # not hyphens alone, a hyphen at an end, two hyphens together, a
+            # dot without a language, an underscore or a digit.
+            "https://creativecommons.org/publicdomain/zero/1.0/deed.---",
+            "https://creativecommons.org/publicdomain/zero/1.0/legalcode.-",
+            "https://creativecommons.org/licenses/by/4.0/deed.",
+            "https://creativecommons.org/licenses/by/4.0/deed.en-",
+            "https://creativecommons.org/licenses/by/4.0/deed.en-/",
+            "https://creativecommons.org/licenses/by/4.0/deed.-en",
+            "https://creativecommons.org/licenses/by/4.0/deed.pt--br",
+            "https://creativecommons.org/licenses/by/4.0/deed.en_GB",
+            "https://creativecommons.org/licenses/by/4.0/legalcode.es-419",
+            # Without a version too: the address is not that of a licence.
+            "https://creativecommons.org/licenses/by-sa/deed.-",
         ]
         for string in strings:
             with self.subTest(string=string):
@@ -837,6 +855,13 @@ class CreativeCommonsLicensePropagationTests(InputCheckTests):
             ['licence not recognized: 3 of 4 records: "GPL-3.0", "unknown"'],
         )
         self.assertEqual(output["unrecognized_records"], 3)
+        # The outbound licence is read the same way: an address of CC0 with
+        # hyphens for a language is not CC0, and the use is not checked.
+        address = "https://creativecommons.org/publicdomain/zero/1.0/deed.---"
+        output = self.audit(["CC BY 4.0"], self.ADAPT, outbound_license=address)
+        reason = "outbound licence: " + json.dumps(address) + " is not recognized"
+        self.assert_outcome(output, "undetermined", reason)
+        self.assertEqual(output["conflicts"], [])
 
     def test_undetermined_for_a_string_without_a_version(self):
         # By hand: each names one of the six licences or CC0, and no version.

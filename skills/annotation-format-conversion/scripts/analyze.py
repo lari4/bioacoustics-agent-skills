@@ -4,7 +4,7 @@ import json
 import math
 import re
 import sys
-from collections import namedtuple
+from collections import defaultdict, namedtuple
 from fractions import Fraction
 from pathlib import Path
 
@@ -23,7 +23,8 @@ LONGEST = 1000  # The characters of a number. A longer cell is not read.
 Table = namedtuple("Table", "reasons events not_carried collapsed findings")
 # A csv field and what ends it (RFC 4180). A field is in quotes from its first
 # character to its last, with a quote inside it written twice, or has no quote.
-FIELD = re.compile(r'(?:"((?:[^"]|"")*)"|([^",\r\n]*))(,|\r\n|\r|\n|\Z)')
+# The *+ gives nothing back: a long field would cost 150 bytes a character.
+FIELD = re.compile(r'(?:"((?:[^"]|"")*+)"|([^",\r\n]*))(,|\r\n|\r|\n|\Z)')
 LINE_END = re.compile(r"\r\n|\r|\n")
 BAD_QUOTE = "a quote is not closed, or stands in a field that is not in quotes"
 
@@ -64,8 +65,8 @@ def csv_records(table):
     """Return the records of a csv text, each with the line that it starts on.
 
     A field in quotes may hold commas, quotes and line ends, so a record may
-    run over several lines. A line end enters a field in no other way. A blank
-    line is no record.
+    run over several lines. A line end enters a field in no other way. A line
+    is no record when it is blank: no comma, no quote, and spaces at most.
     """
     text = table.removeprefix("\ufeff")
     records, cells = [], []
@@ -79,7 +80,7 @@ def csv_records(table):
         line += len(LINE_END.findall(match.group()))
         at = match.end()
         if end != ",":
-            if len(cells) > 1 or cells[0].strip():
+            if len(cells) > 1 or quoted is not None or plain.strip():
                 records.append((first, cells))
             cells, first = [], line
             if at == len(text):
@@ -102,9 +103,9 @@ def table_rows(records, needed, optional=()):
     header = [cell.strip("\ufeff \t") for cell in records[0][1]] if records else []
     while header and not header[-1]:  # A separator at the end names no column.
         header.pop()
-    pad = [""] * len(header)
     cells = records[1:]
-    rows = [(n, dict(zip(header, row + pad))) for n, row in cells]
+    # A short row is not filled up: that takes the memory of rows times columns.
+    rows = [(n, defaultdict(str, zip(header, row))) for n, row in cells]
     # A separator inside a cell moves every cell after it one column on.
     long = [n for n, row in cells if any(c.strip() for c in row[len(header) :])]
     long = [f"row {n}: a cell stands after the last column of the header" for n in long]
@@ -134,11 +135,11 @@ def read_raven(lines, files, label, name):
     used = (BEGIN, END, OFFSET, LOW, HIGH, SELECTION, CHANNEL, label, file)
     events = []
     seen = {}  # The row and the values of the first view of each selection.
-    paths = {}  # For each name in Begin File, its paths and the row of each.
+    both = {}  # The first row of each pair of a Begin File cell and a path.
     collapsed = 0
     for n, row in rows:
         begin, end = (number(row[c], n, c) for c in (BEGIN, END))
-        offset = number(row[OFFSET], n, OFFSET) if OFFSET in row else None
+        offset = number(row[OFFSET], n, OFFSET) if OFFSET in header else None
         low, high = (number(row.get(c, ""), n, c, True) for c in (LOW, HIGH))
         channel = number(row.get(CHANNEL, ""), n, CHANNEL, True)
         if channel is not None:
@@ -148,8 +149,8 @@ def read_raven(lines, files, label, name):
         recording = (row[file].strip() or None) if file else name
         text = (row[label].strip() or None) if label else None
         path = row.get(FILES[1], "").strip() if file == FILES[0] else ""
-        if recording and path:
-            paths.setdefault(recording, {}).setdefault(path, n)
+        if path:
+            both.setdefault((row[file].strip(), path), n)
         values = (begin, end, offset, low, high, text)
         key = (row.get(SELECTION, "").strip(), channel, recording)
         if key[0] and key in seen:
@@ -168,11 +169,16 @@ def read_raven(lines, files, label, name):
             check(fits, f"row {n}: the end is too large to report")
         more = {"low_hz": low, "high_hz": high, "label": text, "channel": channel}
         events.append(event(n, recording, start, stop, **more))
-    for recording, rows_of in paths.items():
-        if len(rows_of) > 1:  # Two files of one name would become one recording.
-            first, second, *_ = rows_of.values()
-            names = f"{FILES[0]} {recording!r} has {len(rows_of)} paths in {FILES[1]}"
-            found.append(f"rows {first} and {second}: {names}")
+    # A name with two paths would make one recording of two files, and a path
+    # with two names two recordings of one file. A blank name counts as a name.
+    for a, b, many in ((0, 1, "paths"), (1, 0, "names")):
+        shared = {}  # For each cell of one column, the rows of its pairs.
+        for pair, n in both.items():
+            shared.setdefault(pair[a], []).append(n)
+        for cell, (first, *more) in shared.items():
+            if more:
+                names = f"{FILES[a]} {cell!r} has {len(more) + 1} {many} in {FILES[b]}"
+                found.append(f"rows {first} and {more[0]}: {names}")
     return Table([], events, [c for c in header if c not in used], collapsed, found)
 
 
@@ -251,12 +257,12 @@ def analyze(d):
     check(isinstance(table, str) and table.strip(), "table must be a string, not blank")
     check(type(files) is int and files > 0, "source_files must be a positive integer")
     label = d.get("label_column")
-    check(label is None or isinstance(label, str), "label_column must be a string")
     about = {} if d.get("recording") is None else d["recording"]
     check(isinstance(about, dict), "recording must be an object")
     name, duration, rate = map(about.get, ("name", "duration_s", "sample_rate_hz"))
-    named = name is None or isinstance(name, str) and name.strip()
-    check(named, "recording.name must be a string, not blank")
+    for key, text in (("label_column", label), ("recording.name", name)):
+        ok = text is None or isinstance(text, str) and text.strip()
+        check(ok, f"{key} must be a string, not blank")
     for x in (duration, rate):
         ok = x is None or type(x) in (float, int) and 0 < x <= sys.float_info.max
         check(ok, "recording.duration_s and recording.sample_rate_hz must be positive")
@@ -264,9 +270,10 @@ def analyze(d):
     duration, rate = (x if x is None else Fraction(str(x)) for x in (duration, rate))
     # Line ends only: str.splitlines() also splits at a form feed inside a label.
     split = enumerate(re.split(r"\r\n|\r|\n", table), 1)
-    lines = [(n, line) for n, line in split if line.strip()]
+    # A line of tabs only is a row of blank cells, and not a blank line.
+    lines = [(n, line) for n, line in split if "\t" in line or line.strip()]
     if fmt == "raven":
-        read = read_raven(lines, files, label or None, name)
+        read = read_raven(lines, files, label, name)
     elif fmt == "audacity":
         read = read_audacity(lines, files, name)
     else:

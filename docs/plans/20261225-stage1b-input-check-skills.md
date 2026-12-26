@@ -203,6 +203,17 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   4.4.3.1; this replaces the "RMS residual" the plan first named, because the
   source defines and names the quantity with that divisor); worst absolute
   residual. A number that cannot be computed is `null`.
+- Changed after the third external review. (1) The output holds
+  `residuals_s`, the residual of each pair in the order of `pairs`, `null`
+  with fewer than three pairs: step 5 of the procedure in `SKILL.md` asks
+  for the signs and the sequence of the residuals, and the helper returned
+  only their standard deviation and the largest one. (2) The root in
+  `residual_sd_s` was taken of the variance as a float, so times of 1e-200 s
+  gave a standard deviation of 0 where it is 8.2e-201, and times of 1e200 s
+  were refused as too far apart although the standard deviation is a float.
+  The root is now taken of the variance times a power of 4 that brings it
+  near 1, and scaled back exactly; the result is the same as before
+  wherever the variance was a float in the normal range.
 - Each time and the limit are read as the decimal fraction that was written:
   the shortest decimal that gives the same float, which is the number as
   written when it has 15 significant digits or fewer. The first version took
@@ -277,9 +288,12 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   position is returned; worst residual above `max_residual_s`; largest shift
   above `max_position_shift_m`.
 - `undetermined`: too few sensors for the requested dimension; an
-  ill-conditioned system, detected by a pivot of the normal equations below
-  1e-12 of the diagonal entry it started from (this covers collinear and
-  coplanar layouts and a source on a symmetry axis of the array); a system that
+  ill-conditioned system, detected by a pivot of the normal equations at or
+  below 1e-12 of the diagonal entry it started from (this covers collinear and
+  coplanar layouts and a source on a symmetry axis of the array; the texts
+  said "below" until the third external review, while the helper compared
+  with "at or below", which a column of zeros needs: its pivot and its
+  diagonal entry are both zero); a system that
   becomes ill-conditioned when an input is moved by its uncertainty, so that no
   shift can be given; a limit not declared.
 - `pass`: all pairs feasible, a well-conditioned solution, residual and shift
@@ -442,6 +456,30 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   is not converted is read, so a long row or a cell that is not a number shows
   only after the header is right: the outcome of such a table stays
   `undetermined` with the three keys `null`.
+- Changed after the third external review. (1) `Begin File` and `Begin Path`
+  must stand one to one. Rows of one selection number with a blank
+  `Begin File` and the paths /A/01.wav and /B/01.wav were taken for two
+  views of one selection and gave one event and a `pass`. A blank cell of
+  `Begin File` now counts as a name: a name with two paths is a finding, as
+  before, and so is a path with two names, which the helper did not look
+  for. A blank path is not compared. All sixteen pairs of two rows with a
+  blank or a given name and path are in the tests. A row of its own in
+  `references/sources.md`. (2) A short row is no longer filled up to the
+  header: a table of 17000 characters with 1000 spare columns and 1000 short
+  rows took 27 MB, and 20000 of each took 8 GB. A cell that a row lacks is
+  read as blank where it is asked for. (3) One definition of a blank line
+  for the three formats: no separator, no quote and white space at most.
+  A csv line that holds `""` was skipped as blank and is a row of one blank
+  cell, like a line of commas; a line of tabs in a Raven table or a label
+  file was skipped and is a row as well. Each is malformed for its blank
+  time. A row of its own in `references/sources.md`. (4) A blank
+  `label_column` is malformed in every format. It was read as a key that
+  was left out, and every label was `null` without a word. (5) Not asked
+  for by the review, found beside (2): the pattern of a csv field kept a
+  way back for each character of a field in quotes, 150 bytes each, so a
+  field of a million characters took 150 MB. Its repeat now gives nothing
+  back, which matches the same texts: compared on every text of up to
+  eight characters over five symbols and on 200000 longer ones.
 
 **`inter-annotator-agreement`**
 - Input: `labels` as a map of rater to a list aligned by item, `null` for a
@@ -600,6 +638,22 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   did not end; a second one, by bisection and without a Newton step, agrees
   with the helper on each. The price is time: about a second for 2000
   different scores.
+- Changed after the third external review. (1) A score written as a whole
+  number above 2**53 in size is malformed. Every score was turned into a
+  float before the fit, and the float of such a number can be another
+  number: with the scores 9007199254740991 and 9007199254740995 the helper
+  returned the threshold 9007199254740996, above every score as written. A
+  float holds every whole number up to 2**53, so those are read as they are;
+  no detector writes larger ones, and a stated limit is shorter than a
+  second number type through the fit. A row of its own in
+  `references/sources.md`, marked `no`. (2) The step of an iteration is now
+  tried in full and after each of 30 halvings, as `SKILL.md` says. The loop
+  tried the full step and 29 halvings, and gave up on the thirtieth without
+  trying it. (3) `SKILL.md` says how far a probability worked out from the
+  printed `intercept` and `slope` agrees with the fit, and a gotcha gives the
+  case where it does not: scores 6e-17 apart, where the printed coefficients
+  give 0.55 at the threshold and the fit 0.75. The helper is unchanged
+  there: its outcome and its threshold come from the fit of 100 digits.
 - `undetermined`: only one outcome class; all scores identical; separation in
   the expected direction (every incorrect detection scores at or below every
   correct one), where no finite fit exists; an iteration that does not
@@ -691,8 +745,13 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   match, NFD(casefold(NFD(name))), and letters, marks and digits are kept.
   This needs `unicodedata`, which was added to the allowed imports in
   `tools/checks.py` and `docs/skill-contract.md`: it holds character data
-  only. A name must hold a letter or a digit. The same archive may be
-  listed more than once in
+  only. Changed after the third external review: the spaces and the
+  punctuation were dropped after the last NFD, so two marks that a space had
+  kept apart stood in the order written, and `a` with a circumflex, a space
+  and a dot below was another name than the same letter with both marks
+  together, which NFD writes dot first. The key is put in NFD once more
+  after the characters are dropped. A name must hold a letter or a digit.
+  The same archive may be listed more than once in
   `training_sources`, for instance once per training set. This is not malformed.
   Every entry whose name matches is a matching source of the item, and all of them
   count, in any order.
@@ -737,7 +796,11 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
 - A licence is recognized as the abbreviation with its version (`CC BY-NC-SA
   4.0`, also with hyphens for the spaces) or as its address on
   creativecommons.org, with or without a scheme and starting at the two
-  slashes at the latest, in any letter case. The helper
+  slashes at the latest, in any letter case. An address may end in `deed` or
+  `legalcode` with a language: letters, in parts with one hyphen between
+  them. Until the third external review the language was any run of letters
+  and hyphens, so an address of CC0 that ended in `deed.---` was read as
+  CC0 and passed; it is now not recognized, which is `undetermined`. The helper
   recognizes 25 values, the ones whose deeds were read: the six licences in the
   versions 2.0, 2.5, 3.0 and 4.0, and CC0 1.0. A version 1.0 licence, a ported
   licence, the Public Domain Mark and a licence outside Creative Commons are
@@ -1646,7 +1709,10 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
       a named tuple, a function with its docstring and a tuple with one item
       on a line each take more room than the packed form they replace. The
       sizes below are the sizes after it, with the lines it added and why.
-      - `recorder-clock-alignment`: 130. 6 lines more: the comment on reading
+      - `recorder-clock-alignment`: 136. 6 lines from the third external
+        review: the residual of each pair in the output, and the root of
+        the variance taken after it is scaled by a power of 4, with its
+        comment. Before that 130: 6 lines more: the comment on reading
         a time as the decimal that was written. 5 lines from the external
         review: the finding for a drift of -1000000 ppm or below.
       - `inter-annotator-agreement`: 136, as before but for that line. The
@@ -1654,7 +1720,10 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
         (in place, where a sum of counters copied them for each item: 5 s
         for 8000 items with labels of their own, now 0.02 s), in as many
         lines.
-      - `pretraining-contamination-audit`: 149. 9 lines from the external
+      - `pretraining-contamination-audit`: 150. 1 line from the third
+        external review: the docstring says that a name is normalized once
+        more after its separators are dropped. Before that 149: 9 lines
+        from the external
         review: archive names are normalized before they are compared, with a
         docstring that says how.
       - `model-input-contract-check`: 195, 45 over. 15 lines from the
@@ -1668,7 +1737,12 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
         smell review: the numeric fields have a name, a field that was not
         declared and a field the registry does not state have a branch each,
         and the messages are named as messages.
-      - `score-threshold-calibration`: 310, 160 over. 70 lines from the
+      - `score-threshold-calibration`: 313, 163 over. 3 lines from the
+        third external review: the refusal of a whole-number score above
+        2**53, with its comment. A stated limit took those 3 lines; a fit
+        that carries whole numbers of any size beside floats would have
+        taken a second number type through `number`, `fit` and the
+        threshold. Before that 310: 70 lines from the
         second external review: the fit in decimal arithmetic, with the
         log-likelihood, the Newton step and the standard error in one
         function with its docstring; the limits, the band and the five
@@ -1700,7 +1774,9 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
         a line where it is built; a range rule is a text with its test and
         no longer a word that a misspelling would switch off; the command
         block prints inside the `try`.
-      - `tdoa-localization`: 282, 132 over. 27 lines from the second
+      - `tdoa-localization`: 282, 132 over, unchanged by the third
+        external review, which changed a comment and the texts. 27 lines
+        from the second
         external review: a root of a fraction to 50 digits and a number
         printed with fixed decimals from a fraction, each a function with a
         docstring, and the number that each limit judges kept as a fraction
@@ -1716,7 +1792,9 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
         `read_input`, `impossible_pairs`, `largest_shift` and `locate`, with
         the validated input as a named tuple. 6 lines for the comment on
         reading a number as the decimal that was written.
-      - `creative-commons-license-propagation`: 215, 65 over. The command
+      - `creative-commons-license-propagation`: 215, 65 over, unchanged
+        by the third external review: the pattern of a licence address
+        changed within its line. The command
         block; the reason for records that were not checked against an
         outbound licence, with their count; plain `if` statements where a
         list was multiplied by a condition. 45 lines from the smell review:
@@ -1736,7 +1814,14 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
         review: an event is a named tuple where it was a five-item tuple
         read by index in five functions, and the results are built by key.
         9 lines for the check of the optional keys of an event.
-      - `annotation-format-conversion`: 314, 164 over. 15 lines from the
+      - `annotation-format-conversion`: 321, 171 over. 7 lines from the
+        third external review: the comparison of `Begin File` and
+        `Begin Path` in both directions took 5 (one loop over the two
+        columns in place of a dictionary of paths by name), and the
+        comments on a line of tabs and on the pattern of a csv field 1
+        each. The rows that are no longer filled up, the csv line that
+        holds `""` and the blank `label_column` took none. Before that
+        314: 15 lines from the
         second external review: the csv text is read by a grammar of the
         helper, with its two patterns and their comment, in place of the
         `csv` module; the rules for a number below the smallest float and
@@ -1776,7 +1861,7 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
       (429 tests pass on Python 3.11.18 and on 3.13.18; 471 after the last
       review round, when the tests of each skill had moved to a module of
       their own; 496 after the fixes for the external review; 514 after
-      those for the second external review)
+      those for the second external review; 524 after those for the third)
 
 ### Task 14: [Final] Update documentation and open the pull request
 
@@ -1802,15 +1887,17 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
       `/private/tmp/claude-501/s/470998097942/scratchpad/pr-body-stage1b.md`
       for the orchestrator, from the `status` of each skill and the `no` rows
       of each `references/sources.md`: nine skills, 39 rows; 46 rows after
-      the review, 47 after its second round, 50 after the last one and 55
-      after the external review, and the file was brought up to date with
-      the review fixes each time)
+      the review, 47 after its second round, 50 after the last one, 55
+      after the external review, 56 after the second and 60 after the
+      third, and the file was brought up to date with the review fixes
+      each time)
 - [x] move this plan to `docs/plans/completed/`
       (done by the orchestrator after the review phases)
 - [x] run the full suite once more after the documentation edits
       (433 tests pass on Python 3.11.18 and on 3.13.18, and
       `python3 tools/catalog.py` leaves both generated files unchanged; 496
-      tests after the fixes for the external review)
+      tests after the fixes for the external review, 514 after those for
+      the second and 524 after those for the third)
 - [x] push `stage1b-input-check-skills` and open a pull request against `main`
       (done by the orchestrator after the review phases)
 

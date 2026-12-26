@@ -57,7 +57,9 @@ A licence is recognized in two forms, in any letter case:
   `https://creativecommons.org/publicdomain/zero/1.0/`, also with `http:`,
   with `www.`, or starting at the two slashes, as in
   `//creativecommons.org/licenses/by-nc-sa/4.0/`, and also ending in `deed` or
-  `legalcode` with a language. The two slashes must be there.
+  `legalcode`, alone or with a language after a dot, as in `deed.en` and
+  `legalcode.zh-hans`. A language is written in letters, in parts with one
+  hyphen between them. The two slashes must be there.
 
 The helper recognizes 25 values: the six licences BY, BY-SA, BY-NC, BY-NC-SA,
 BY-ND and BY-NC-ND, each in the versions 2.0, 2.5, 3.0 and 4.0, and CC0 1.0.
@@ -283,6 +285,9 @@ advice.
   are not recognized. The licence chooser of Creative Commons gives
   `https://creativecommons.org/licenses/by/4.0/?ref=chooser-v1`, and some
   manifests write `CC BY-NC-SA 4.0 International`. Remove the extra text.
+- An address is not recognized when its language holds anything but letters
+  and single hyphens between them, such as `deed.en_GB`, `deed.es-419` or
+  `deed.---`. Cut the address after the version.
 - The helper has no rule for a model trained on the recordings. The FAQ says
   only that a licence applies wherever copyright requires permission.
 - The helper compares the strings you typed. A licence copied from the wrong

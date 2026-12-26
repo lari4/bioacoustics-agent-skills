@@ -1285,6 +1285,116 @@ class ScoreThresholdCalibrationTests(InputCheckTests):
         self.assertAlmostEqual(output["slope"], slope, delta=1e148)
         self.assertAlmostEqual(output["slope_standard_error"], error, delta=1e148)
 
+    def test_whole_number_score_beyond_what_a_float_holds(self):
+        # By construction: a float has 53 bits, so it holds every whole
+        # number up to 2**53 = 9007199254740992 and only every second one
+        # above it: 9007199254740995 becomes 9007199254740996. With 1 of 4
+        # correct at the score 9007199254740991 and 3 of 4 at
+        # 9007199254740995, the float of the higher score is no score that
+        # was written, and neither is a threshold fitted to it. The input is
+        # refused, and the error names the fifth row, the first of that score.
+        self.assertEqual(2**53, 9007199254740992)
+        self.assertEqual(float(9007199254740995), 9007199254740996)
+        rows = self.rows((9007199254740991, 1, 3), (9007199254740995, 3, 1))
+        wrong = r"^validated 5: score is a whole number beyond 2\*\*53"
+        with self.assertRaisesRegex(ValueError, wrong):
+            run(self.NAME, **self.case(validated=rows))
+        self.assert_command_rejects(self.case(validated=rows), "validated 5: score")
+        # The limit is 2**53 in size, whether or not a float holds the number.
+        for score in (2**53 + 1, 2**53 + 2, -(2**53) - 1, 2**60, 10**22):
+            with self.subTest(score=score):
+                rows = self.rows((0, 1, 3), (score, 3, 1))
+                with self.assertRaisesRegex(ValueError, "^validated [15]: score is"):
+                    run(self.NAME, **self.case(validated=rows))
+        # By hand, with two_score_fit: up to 2**53 a whole number is read as
+        # it is. With 1 of 4 correct at the lower score and 3 of 4 at the
+        # higher one, 4 above it, the fit passes through 1/4 and 3/4. Only
+        # the higher score reaches the target 0.75, which the line reaches
+        # exactly there, so the threshold is the higher score.
+        for low, high in [(2**53 - 4, 2**53), (-(2**53), -(2**53) + 4)]:
+            with self.subTest(low=low):
+                output = self.calibrate(self.rows((low, 1, 3), (high, 3, 1)), 0.75)
+                self.assert_outcome(output, "pass")
+                self.assertEqual(output["score_range"], [low, high])
+                self.assertEqual(output["threshold_score"], high)
+                self.assertIs(type(output["threshold_score"]), float)
+                self.assertIs(output["target_met_at_lowest_score"], False)
+                # By hand: the slope is 2 ln 3 over the 4 between the scores.
+                self.assertAlmostEqual(output["slope"], math.log(3) / 2, delta=1e-9)
+        # A score with a decimal point or an exponent is a float when the
+        # helper gets it, and is read as the shortest decimal of that float,
+        # as SKILL.md says. By hand: the slope, 2 ln 3 / 1e22, is 0 at nine
+        # decimals.
+        output = self.calibrate(self.rows((0.0, 1, 3), (1e22, 3, 1)), 0.75)
+        self.assert_outcome(output, "finding", "slope 0.000000 is at or below zero")
+        self.assertEqual(output["score_range"], [0.0, 1e22])
+
+    def test_a_step_is_tried_after_each_of_thirty_halvings(self):
+        # By the rule in SKILL.md: a step that lowers the log-likelihood is
+        # halved, up to 30 times, and the fit is given up when 30 halvings
+        # do not raise it. The function that the iteration calls for the
+        # log-likelihood and the step is replaced here by one with a first
+        # step of (1, 1) and a log-likelihood that is not lower than at the
+        # start only within some distance of it. With a distance of 2**-30
+        # the step is taken after 30 halvings, as 2**-30, and it is the fit,
+        # since the step from there is 0. That takes 31 trials: the full
+        # step and each halving. With a distance of 2**-31 there is no fit.
+        def fit_within(distance):
+            module = load(self.NAME).__globals__
+            tried = []
+
+            def evaluate(a, b, groups):
+                if a == 0:
+                    return Decimal(0), (Decimal(1), Decimal(1)), Decimal(1)
+                tried.append(a)
+                value = Decimal(1 if a <= distance else -1)
+                return value, (Decimal(0), Decimal(0)), Decimal(1)
+
+            module["evaluate"] = evaluate
+            return module["newton"]([]), tried
+
+        fitted, tried = fit_within(Decimal(2) ** -30)
+        self.assertEqual(fitted, (Decimal(2) ** -30, Decimal(2) ** -30, Decimal(1)))
+        self.assertEqual(tried, [Decimal(2) ** -k for k in range(31)])
+        fitted, tried = fit_within(Decimal(2) ** -31)
+        self.assertIsNone(fitted)
+        self.assertEqual(len(tried), 31)
+
+    def test_printed_coefficients_of_scores_that_lie_close_together(self):
+        # SKILL.md says how far the printed intercept and slope carry the
+        # fit, and a gotcha gives this case. By hand, with two_score_fit in
+        # decimals of 60 digits: 1 of 4 is correct at the score 0.25 and 3
+        # of 4 at 0.25000000000000006, which is 6e-17 above it as written.
+        # The logits are -ln 3 and ln 3, so the slope is 2 ln 3 / 6e-17 =
+        # 3.66e16 and the intercept -ln 3 - slope * 0.25 = -9.16e15. A float
+        # of that size holds even whole numbers only, so the log odds worked
+        # out from the two printed numbers at the higher score are not ln 3.
+        low, high = "0.25", "0.25000000000000006"
+        with decimal.localcontext() as context:
+            context.prec = 60
+            slope = 2 * Decimal(3).ln() / (Decimal(high) - Decimal(low))
+            intercept = -Decimal(3).ln() - slope * Decimal(low)
+            printed = [float(round(Fraction(v), 9)) for v in (intercept, slope)]
+            rebuilt = Decimal(printed[0]) + Decimal(printed[1]) * Decimal(high)
+            probability = float(1 / (1 + (-rebuilt).exp()))
+        self.assertEqual(math.ulp(printed[0]), 2.0)
+        rows = self.rows((float(low), 1, 3), (float(high), 3, 1))
+        output = self.calibrate(rows, 0.75)
+        # The outcome and the threshold come from the fit: only the higher
+        # score reaches the target, with a fitted probability of 3/4.
+        self.assert_outcome(output, "pass")
+        self.assertEqual(output["threshold_score"], float(high))
+        self.assertEqual([output["intercept"], output["slope"]], printed)
+        # The printed numbers give 0.55 there, as the gotcha says.
+        self.assertAlmostEqual(probability, 0.55, places=2)
+        # By hand: in the worked example the printed numbers are -ln 3 and
+        # ln 3 at nine decimals and the threshold is 2, so the log odds
+        # worked out from them are ln 3, within the 0.000000002 that
+        # SKILL.md states for that example.
+        output = run(self.NAME, **self.case())
+        log_odds = output["intercept"] + output["slope"] * output["threshold_score"]
+        self.assertAlmostEqual(log_odds, math.log(3), delta=2e-9)
+
     def test_malformed_validated(self):
         good = self.rows((1, 1, 3), (3, 3, 1))
         for label, validated in [

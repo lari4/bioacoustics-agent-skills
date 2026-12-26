@@ -9,8 +9,8 @@ from itertools import combinations
 from pathlib import Path
 
 # The linear system is ill-conditioned when a pivot of its normal equations is
-# below this share of the diagonal entry it started from: the squared sine of
-# the angle between one column of the system and the columns before it.
+# at or below this share of the diagonal entry it started from: the squared sine
+# of the angle between one column of the system and the columns before it.
 PIVOT_TOLERANCE = Fraction(1, 10**12)
 ILL_CONDITIONED = "the linear system is ill-conditioned"
 SETTINGS = ("sound_speed_m_s", "sound_speed_uncertainty_m_s", "timing_uncertainty_s")

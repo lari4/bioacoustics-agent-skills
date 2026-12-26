@@ -40,14 +40,15 @@ def archive_key(value, name):
 
     Two spellings that differ in case, or in how an accented letter is written
     (one code point, or a letter and a combining mark), give one key. This is
-    the caseless match of the Unicode Standard: NFD, case folding, NFD again.
+    the caseless match of the Unicode Standard: NFD, case folding, NFD again,
+    and NFD once more for marks that only a dropped character kept apart.
     """
     nfd = partial(unicodedata.normalize, "NFD")
     folded = nfd(nfd(text(value, name)).casefold())
     # General categories: L is a letter, M a mark and N a number.
     kept = [ch for ch in folded if unicodedata.category(ch)[0] in "LMN"]
     check(any(ch.isalnum() for ch in kept), f"{name} must hold a letter or a digit")
-    return "".join(kept)
+    return nfd("".join(kept))
 
 
 def day(value, name):
