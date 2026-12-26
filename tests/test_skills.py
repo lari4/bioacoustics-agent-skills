@@ -58,10 +58,14 @@ def guide_commands(text=None):
 
     A command is the skill it runs and the input file, as the guide writes them.
     A block opens with the line ```sh and closes with the line ```. Any other
-    line in a block raises ValueError, and so does any other fence, such as one
-    of tildes or one that is indented: a line that is not read here would not
-    be run by the tests either. docs/skill-contract.md states the rule. Given
-    a text, such as one section of the guide, its blocks are read.
+    line in a block raises ValueError, and so does any other way of writing
+    code: another fence, such as one of tildes or one that is indented, a line
+    outside a block that is indented by four or more columns, which Markdown
+    shows as code without a fence, and a line outside a block that holds
+    scripts/analyze.py, as a command in running text or in HTML would. A line
+    that is not read here would not be run by the tests either.
+    docs/skill-contract.md states the rule. Given a text, such as one section
+    of the guide, its blocks are read.
     """
     guide = read_utf8(ROOT / "docs/field-guide.md") if text is None else text
     command = re.compile(r"python3 skills/([a-z0-9-]+)/scripts/analyze\.py (\S+)")
@@ -73,6 +77,10 @@ def guide_commands(text=None):
                 block = []
             elif GUIDE_FENCE.match(line):
                 raise ValueError(f"{where}: a code block opens with ```sh: {line!r}")
+            elif len(line[: len(line) - len(line.lstrip())].expandtabs(4)) >= 4:
+                raise ValueError(f"{where}: indented as a code block: {line!r}")
+            elif "scripts/analyze.py" in line:
+                raise ValueError(f"{where}: a command outside a ```sh block: {line!r}")
         elif line == "```":
             blocks.append(block)
             block = None
@@ -256,7 +264,23 @@ class SkillTests(unittest.TestCase):
             "a carriage return": f"```sh\r\n{run_it}\r\n```\r\n",
             "a block that is not closed": f"```sh\n{run_it}\n",
             "a closing fence with a space": f"```sh\n{run_it}\n``` \n",
+            # Code without a fence: Markdown shows a line that is indented by
+            # four columns or more as a code block.
+            "four spaces": f"Text.\n\n    {run_it}\n",
+            "four spaces at the start": f"    {run_it}\n",
+            "a tab": f"Text.\n\n\t{run_it}\n",
+            "two spaces and a tab": f"Text.\n\n  \t{run_it}\n",
+            "four spaces, not a command": "Text.\n\n    cd foo\n",
+            "five spaces in a list": f"- Item.\n\n     {run_it}\n",
+            # A command that is not in a block at all.
+            "a command in a line": f"Run `{run_it}` first.\n",
+            "a command alone on a line": f"{run_it}\n",
+            "a command in HTML": f"<pre>\n{run_it}\n</pre>\n",
+            "a command in one line of HTML": f"<pre><code>{run_it}</code></pre>\n",
+            "a command after three spaces": f"   {run_it}\n",
         }
+        # Up to three columns of indentation are not code.
+        self.assertEqual(guide_commands("1. Item.\n   More of it.\n  Text.\n"), [])
         for case, text in refused.items():
             with self.subTest(case=case), self.assertRaises(ValueError):
                 guide_commands(text)

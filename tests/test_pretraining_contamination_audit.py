@@ -5,19 +5,26 @@ published example, or an independent calculation. The scaffold is in
 tests/test_input_checks.py.
 """
 
+import json
 import random
 import re
+import tempfile
 import unicodedata
 from collections import Counter
 from datetime import date, timedelta
 from functools import partial
 from itertools import permutations, product
+from pathlib import Path
 
 from test_input_checks import (
     InputCheckTests,
+    command,
     example_input,
     example_output,
+    generated_texts,
+    is_name,
     load,
+    module,
     run,
 )
 
@@ -35,11 +42,12 @@ LETTERS = "aeoAEOsSkKiI\u0131\u0130\u00df\u1e9e\u01f0\u0149\ufb01\u017f"
 LETTERS += "\u03b1\u0391\u03c9\u03b9\u1fb3\u1fb4\u1f80\u1fbc\u1fc7\u2126\u212a\u212b"
 LETTERS += "\u00e3\u00c5\uac01\u1100\u1161\u11a8\u00e9\u0439\u0419\u05d0\u0928"
 LETTERS += "\uff21\uff415\u0665\u00b2\u00bd"
-# Every kind of white space, format characters such as the zero-width space
-# and the byte-order mark, and punctuation: what a name is compared without.
+# What a name is compared without: the space, punctuation and symbols.
+SEPARATORS = " -_.,;:!?()/'\"&+=<>`^~\u2013\u2014\u00b7\u0387\u037e\u00a8\u00b4"
+# What a name may not hold: every other kind of white space, and format
+# characters such as the zero-width space and the byte-order mark.
 SPACES = "".join(chr(code) for code in range(0x3001) if chr(code).isspace())
-SEPARATORS = SPACES + "\u200b\u200c\u200d\u2060\ufeff\u00ad\u200e\u061c"
-SEPARATORS += "-_.,;:!?()/'\"&+=<>`^~\u2013\u2014\u00b7\u0387\u037e\u00a8\u00b4"
+HIDDEN = SPACES.replace(" ", "") + "\u200b\u200c\u200d\u2060\ufeff\u00ad\u200e\u061c"
 
 
 def generated_names(seed, count):
@@ -63,6 +71,11 @@ def with_separators(rng, name):
     for _ in range(rng.randint(1, 4)):
         parts.insert(rng.randint(0, len(parts)), rng.choice(SEPARATORS))
     return "".join(parts)
+
+
+def as_name(text):
+    """Return a text with single spaces between its words and none at its ends."""
+    return " ".join(part for part in text.split(" ") if part)
 
 
 def letters_marks_digits(name):
@@ -163,14 +176,18 @@ class PretrainingContaminationAuditTests(InputCheckTests):
             "evaluation": evaluation,
         }
         data.update(changes)
-        output = run(self.NAME, **data)
+        output = module(self.NAME)["analyze"](data)
         self.assert_form(output)
         self.assertEqual(list(output["model"]), ["name", "version"])
         # Every item is returned, in the order given, with exactly one class.
+        # Its names are in their form, NFC, and its date is as it was given.
         self.assertEqual(len(output["items"]), len(evaluation))
         for got, given in zip(output["items"], evaluation):
             self.assertEqual(list(got), self.ITEM_KEYS)
-            self.assertEqual({key: got[key] for key in self.ITEM_KEYS[:3]}, given)
+            want = {**given, "archive": NFC(given["archive"])}
+            if isinstance(given["catalog_id"], str):
+                want["catalog_id"] = NFC(given["catalog_id"])
+            self.assertEqual({key: got[key] for key in self.ITEM_KEYS[:3]}, want)
             self.assertIn(got["class"], self.CLASSES)
         # The counts hold all four classes and add up to the items.
         self.assertEqual(list(output["counts"]), self.CLASSES)
@@ -223,7 +240,7 @@ class PretrainingContaminationAuditTests(InputCheckTests):
         want = {
             "outcome": "finding",
             "reasons": [
-                'likely-seen, 1 of 4 items: uploaded on or before a cutoff of the '
+                "likely-seen, 1 of 4 items: uploaded on or before a cutoff of the "
                 'archive: "invented-frog-archive"',
                 "unknown, 1 of 4 items: a cutoff of the archive is null and none "
                 'is on or after the upload date: "Invented Pond Library"',
@@ -304,14 +321,14 @@ class PretrainingContaminationAuditTests(InputCheckTests):
             "Invented-Frog-Archive",
             "invented_frog_archive",
             "InventedFrogArchive",
-            "  Invented  Frog\tArchive ",
+            "Invented - Frog / Archive",
             "Invented Frog Archive.",
             "(Invented) Frog Archive!",
         ):
             with self.subTest(name=name):
                 item = self.item(name, self.BEFORE)
                 output = self.audit([item], sources_complete=True)
-                # The name is echoed as it was given.
+                # The name is echoed with its case and its punctuation.
                 self.assertEqual(output["items"], [{**item, "class": self.SEEN}])
                 # It matches the other way round too.
                 sources = [self.source(name, self.CUTOFF)]
@@ -331,6 +348,32 @@ class PretrainingContaminationAuditTests(InputCheckTests):
                     [self.item(name, self.BEFORE)], sources_complete=True
                 )
                 self.assertEqual(got, [self.UNDECLARED])
+        # A name is not compared without what does not show: a space at an
+        # end, two spaces together, a tab, a no-break space or a zero-width
+        # space make the input malformed, in either list. With
+        # sources_complete set to true a name that was taken for another
+        # archive would be not-in-declared-sources, and the outcome a pass.
+        for name in (
+            "  Invented  Frog\tArchive ",
+            " Invented Frog Archive",
+            "Invented Frog Archive ",
+            "Invented  Frog Archive",
+            "Invented\tFrog Archive",
+            "Invented\u00a0Frog Archive",
+            "Invented Frog\u200b Archive",
+            "Invented Frog Archive\n",
+        ):
+            with self.subTest(name=name):
+                wrong = "evaluation 1: archive must be text of 1 to 1000 characters"
+                with self.assertRaisesRegex(ValueError, wrong):
+                    self.audit([self.item(name, self.BEFORE)], sources_complete=True)
+                wrong = "training_sources 1: archive must be text of 1 to 1000"
+                with self.assertRaisesRegex(ValueError, wrong):
+                    self.audit(
+                        [self.item(self.FROG, self.BEFORE)],
+                        [self.source(name, self.CUTOFF)],
+                        sources_complete=True,
+                    )
 
     def test_archive_names_match_in_either_unicode_form(self):
         # By the Unicode Character Database: the letter a with a tilde is the
@@ -339,17 +382,27 @@ class PretrainingContaminationAuditTests(InputCheckTests):
         # one archive, in either list and in any letter case. With
         # sources_complete set to true a name that does not match would be
         # not-in-declared-sources, and the outcome a pass.
+        # The output carries the name in NFC, with the one code point, and in
+        # the case it was given: the capital of U+00E3 is U+00C3.
         composed, decomposed = "Arquivo S\u00e3o Paulo", "Arquivo Sa\u0303o Paulo"
         self.assertNotEqual(composed, decomposed)
-        spellings = (composed, decomposed, decomposed.upper(), composed.upper())
+        capitals = "ARQUIVO S\u00c3O PAULO"
+        spellings = {
+            composed: composed,
+            decomposed: composed,
+            "ARQUIVO SA\u0303O PAULO": capitals,
+            capitals: capitals,
+        }
         for declared in spellings:
-            for used in spellings:
+            for used, written in spellings.items():
                 with self.subTest(declared=declared, used=used):
                     item = self.item(used, self.BEFORE)
                     sources = [self.source(declared, self.CUTOFF)]
                     output = self.audit([item], sources, sources_complete=True)
-                    self.assert_outcome(output, "finding", "likely-seen, 1 of 1")
-                    self.assertEqual(output["items"], [{**item, "class": self.SEEN}])
+                    want = [self.reason(self.SEEN, 1, 1, self.WHY_SEEN, written)]
+                    self.assertEqual(output["reasons"], want)
+                    want = [{**item, "archive": written, "class": self.SEEN}]
+                    self.assertEqual(output["items"], want)
         # An accent is part of the name, however it is written: the name
         # without the tilde is another archive. So is a name whose accented
         # letter has no code point of its own, such as g with a tilde, next
@@ -375,11 +428,14 @@ class PretrainingContaminationAuditTests(InputCheckTests):
         # By the Unicode Character Database: the combining circumflex U+0302
         # has the combining class 230 and the combining dot below U+0323 the
         # class 220, and NFD puts the lower class first. A space between the
-        # two marks keeps them in the order written. A name is compared
-        # without its spaces and punctuation, so with the space or without it
-        # the name holds the same letter and the same two marks, and it is
-        # one archive. With sources_complete set to true a name that does not
-        # match would be not-in-declared-sources, and the outcome a pass.
+        # two marks keeps them in the order written, in NFC too. A name is
+        # compared without its spaces and punctuation, so with the space or
+        # without it the name holds the same letter and the same two marks,
+        # and it is one archive. With sources_complete set to true a name
+        # that does not match would be not-in-declared-sources, and the
+        # outcome a pass. The output carries each name in NFC: by the code
+        # charts a with a circumflex and a dot below is U+1EAD, a with a
+        # circumflex U+00E2, and the capital U+00C2.
         above, below = "\u0302", "\u0323"
         classes = (unicodedata.combining(above), unicodedata.combining(below))
         self.assertEqual(classes, (230, 220))
@@ -387,17 +443,28 @@ class PretrainingContaminationAuditTests(InputCheckTests):
         self.assertEqual(
             unicodedata.normalize("NFD", together), "Arquivo a" + below + above
         )
-        spellings = [together, "Arquivo a" + below + above]
-        spellings += ["Arquivo a" + above + gap + below for gap in " -.\u00a0"]
-        spellings.append("ARQUIVO A" + above + " " + below)
+        spellings = {
+            together: "Arquivo \u1ead",
+            "Arquivo a" + below + above: "Arquivo \u1ead",
+            "ARQUIVO A" + above + " " + below: "ARQUIVO \u00c2 " + below,
+        }
+        for gap in " -.":
+            spellings["Arquivo a" + above + gap + below] = (
+                "Arquivo \u00e2" + gap + below
+            )
         for declared in spellings:
-            for used in spellings:
+            for used, written in spellings.items():
                 with self.subTest(declared=declared, used=used):
                     item = self.item(used, self.BEFORE)
                     sources = [self.source(declared, self.CUTOFF)]
                     output = self.audit([item], sources, sources_complete=True)
                     self.assert_outcome(output, "finding", "likely-seen, 1 of 1")
-                    self.assertEqual(output["items"], [{**item, "class": self.SEEN}])
+                    want = [{**item, "archive": written, "class": self.SEEN}]
+                    self.assertEqual(output["items"], want)
+        # A no-break space between the marks is not such a gap: it does not
+        # show, and the name is malformed.
+        with self.assertRaisesRegex(ValueError, "evaluation 1: archive must be text"):
+            self.audit([self.item("Arquivo a" + above + "\u00a0" + below, self.BEFORE)])
         # Other marks are another name. So are two marks of one class in
         # another order, which NFD keeps as written: the acute accent U+0301
         # and the circumflex are both of the class 230.
@@ -427,9 +494,13 @@ class PretrainingContaminationAuditTests(InputCheckTests):
         # Properties, on 2000 invented names: no expected value comes from
         # the helper. The pools are checked first against the Unicode data:
         # no separator holds a letter, a mark or a digit, also when it is
-        # decomposed, and the white space is all that Python knows.
+        # decomposed, every separator shows, and the white space is all that
+        # Python knows. The function is given names as they are drawn: the
+        # helper gives it the form of a name, which is the name in NFC with
+        # single spaces, and test_archive_key_of_a_form is about those.
         self.assertEqual(len(SPACES), 29)
-        for separator in SEPARATORS:
+        self.assertTrue(SEPARATORS.isprintable())
+        for separator in SEPARATORS + HIDDEN:
             self.assertEqual(letters_marks_digits(separator), "", repr(separator))
         self.assertEqual({unicodedata.category(mark)[0] for mark in MARKS}, {"M"})
         classes = {unicodedata.combining(mark) for mark in MARKS}
@@ -523,7 +594,7 @@ class PretrainingContaminationAuditTests(InputCheckTests):
             "ARQUIVO \u0386\u0399",
         ]
         self.assertEqual("\u1fb4".upper(), "\u0386\u0399")
-        spellings += ["Arquivo \u03b1" + subscript + gap + acute for gap in " -\u00a0"]
+        spellings += ["Arquivo \u03b1" + subscript + gap + acute for gap in " -."]
         for declared in spellings:
             for used in spellings:
                 with self.subTest(declared=declared, used=used):
@@ -598,7 +669,8 @@ class PretrainingContaminationAuditTests(InputCheckTests):
         # with one more letter is another archive.
         rng = random.Random(43)
         for name in generated_names(5, 300):
-            other = with_separators(rng, rng.choice((NFC, NFD))(name))
+            name = as_name(name)
+            other = as_name(with_separators(rng, rng.choice((NFC, NFD))(name)))
             other = "".join(c.swapcase() if c.isascii() else c for c in other)
             with self.subTest(declared=name, used=other):
                 sources = [self.source(name, self.CUTOFF)]
@@ -606,34 +678,268 @@ class PretrainingContaminationAuditTests(InputCheckTests):
                 got = self.classes(items, sources, sources_complete=True)
                 self.assertEqual(got, [self.SEEN, self.UNDECLARED])
 
-    def test_text_that_shows_nothing_is_blank(self):
+    def test_archive_key_of_a_form(self):
+        # Properties, on 1000 invented names: the helper makes the key from
+        # the form of a name, and no expected value comes from it. The form
+        # of a name written in NFD is the name in NFC, so both have one key.
+        # The key of a key is that key, and so is the key of the form of a
+        # key, where the key is short enough to be a name: a key is not in
+        # NFC, and case folding can make it longer than the name.
+        form_of = module(self.NAME)["form"]
+        names = [as_name(name) for name in generated_names(6, 1000)]
+        changed = 0
+        for name in names:
+            form = form_of(name, "archive")
+            key = self.archive_key(form)
+            with self.subTest(name=name):
+                self.assertEqual(form, NFC(name))
+                self.assertEqual(form_of(NFD(name), "archive"), form)
+                self.assertEqual(self.archive_key(key), key)
+                self.assertEqual(NFD(key), key)
+                self.assertEqual(self.archive_key(form_of(key, "a key")), key)
+                changed += key != form
+        # Hardly any of the names is its own key.
+        self.assertGreater(changed, 900)
+        # By the code charts: the sharp s folds to ss, so the key of 1000 of
+        # them is 2000 letters, which is a key and too long for a name.
+        key = self.archive_key("\u00df" * 1000)
+        self.assertEqual(key, "s" * 2000)
+        self.assertEqual(self.archive_key(key), key)
+        with self.assertRaises(ValueError):
+            form_of(key, "a key")
+
+    def test_text_with_a_character_that_does_not_show_is_malformed(self):
         # A no-break space, a zero-width space, a byte-order mark, a word
         # joiner, a soft hyphen, a line separator and a control character
-        # print nothing, so a text of them is blank, like a text of spaces.
+        # print nothing. A name of them is malformed, and so is a name that
+        # holds one: it would look like the name without it and be another.
         good_item = self.item(self.FROG, self.BEFORE)
         good_source = self.source(self.FROG, self.CUTOFF)
-        for blank in (
+        for hidden in (
             *("\u00a0", "\u200b", "\ufeff", "\u2060", "\u00ad", "\u2028", "\x00"),
-            *("\u3000", " \u200b\t\u00a0 ", "\u200e\u200f"),
+            *("\u3000", " \u200b\t\u00a0 ", "\u200e\u200f", "\t", "\n"),
         ):
-            self.assertFalse(any(c.isprintable() and c != " " for c in blank))
-            with self.subTest(blank=blank):
-                for model in ({"name": blank}, {"name": "Net", "version": blank}):
-                    with self.assertRaises(ValueError):
-                        self.audit([good_item], model=model)
-                with self.assertRaises(ValueError):
-                    self.audit([{**good_item, "catalog_id": blank}])
-                with self.assertRaises(ValueError):
-                    self.audit([{**good_item, "archive": blank}])
-                with self.assertRaises(ValueError):
-                    self.audit([good_item], [{**good_source, "archive": blank}])
-        # One printable character among them makes a text.
-        output = self.audit(
-            [{**good_item, "catalog_id": "\u200b7\u00a0"}],
-            model={"name": "\u200bN", "version": "\u00a01"},
+            self.assertFalse(any(c.isprintable() and c != " " for c in hidden))
+            for text in (hidden, hidden + "N7", "N7" + hidden, "N" + hidden + "7"):
+                with self.subTest(text=text):
+                    for model in ({"name": text}, {"name": "Net", "version": text}):
+                        with self.assertRaisesRegex(ValueError, "^model\\.[a-z]+ must"):
+                            self.audit([good_item], model=model)
+                    wrong = "evaluation 1: catalog_id must be text of 1 to 1000"
+                    with self.assertRaisesRegex(ValueError, wrong):
+                        self.audit([{**good_item, "catalog_id": text}])
+                    wrong = "evaluation 1: archive must be text of 1 to 1000"
+                    with self.assertRaisesRegex(ValueError, wrong):
+                        self.audit([{**good_item, "archive": text}])
+                    wrong = "training_sources 1: archive must be text of 1 to 1000"
+                    with self.assertRaisesRegex(ValueError, wrong):
+                        self.audit([good_item], [{**good_source, "archive": text}])
+
+    def test_names_have_one_form_on_generated_texts(self):
+        # docs/skill-contract.md, "Text", by property: 300 generated texts,
+        # each as it was drawn, in NFC and in NFD, as each of the five names
+        # the helper reads. is_name() of tests/test_input_checks.py says from
+        # the Unicode category of each character whether the NFC text is a
+        # name; an archive also needs a letter or a digit, which is read here
+        # from the categories L and N. The helper is not asked.
+        texts = generated_texts(300, seed=72) + ["a" * 1000, "a" * 1001]
+        texts += ["e\u0301" * 1000, "e\u0301" * 1001]  # 1000 and 1001 long in NFC.
+        # Names without a letter or a digit: punctuation, symbols and marks.
+        texts += [
+            '"',
+            "\\",
+            "- -",
+            "?!",
+            "\U0001f600",
+            "\u0301",
+            "\u0345",
+            "\u00a8\u0301",
+        ]
+        show = partial(json.dumps, ensure_ascii=False)
+        good_item = self.item(self.FROG, self.BEFORE)
+        counted = Counter()
+        for text in texts:
+            name = NFC(text)
+            spellings = (text, name, NFD(text))
+            archive = any(unicodedata.category(c)[0] in "LN" for c in name)
+            if not is_name(name):
+                counted["refused"] += 1
+                for spelling in spellings:
+                    with self.subTest(refused=spelling[:20], length=len(spelling)):
+                        for wrong, changes in (
+                            ("model.name must", {"model": {"name": spelling}}),
+                            (
+                                "model.version must",
+                                {"model": {"name": "N", "version": spelling}},
+                            ),
+                        ):
+                            with self.assertRaisesRegex(ValueError, wrong):
+                                self.audit([good_item], **changes)
+                        with self.assertRaisesRegex(ValueError, "1: catalog_id must"):
+                            self.audit([{**good_item, "catalog_id": spelling}])
+                        with self.assertRaisesRegex(
+                            ValueError, "evaluation 1: archive"
+                        ):
+                            self.audit([{**good_item, "archive": spelling}])
+                        source = self.source(spelling, self.CUTOFF)
+                        with self.assertRaisesRegex(ValueError, "sources 1: archive"):
+                            self.audit([good_item], [source])
+                continue
+            # As the name and the version of the model and as a catalogue
+            # number, the output carries the NFC text for every spelling.
+            for spelling in spellings:
+                with self.subTest(name=name[:20], length=len(name)):
+                    output = self.audit(
+                        [{**good_item, "catalog_id": spelling}],
+                        model={"name": spelling, "version": spelling},
+                    )
+                    self.assertEqual(output["model"], {"name": name, "version": name})
+                    self.assertEqual(output["items"][0]["catalog_id"], name)
+            if not archive:
+                counted["no letter"] += 1
+                for spelling in spellings:
+                    wrong = "evaluation 1: archive holds no letter or digit"
+                    with self.assertRaisesRegex(ValueError, wrong):
+                        self.audit([{**good_item, "archive": spelling}])
+                    source = self.source(spelling, self.CUTOFF)
+                    wrong = "training_sources 1: archive holds no letter or digit"
+                    with self.assertRaisesRegex(ValueError, wrong):
+                        self.audit([good_item], [source])
+                continue
+            counted["archive"] += 1
+            # As an archive, by hand: the three spellings are one archive
+            # with a cutoff after the three uploads, so all three items are
+            # likely-seen, and the reason counts 3 items and lists one name,
+            # the NFC text as JSON writes it. The items carry it too.
+            items = [self.item(spelling, self.BEFORE) for spelling in spellings]
+            with self.subTest(archive=name[:20], length=len(name)):
+                output = self.audit(items, [self.source(NFD(text), self.CUTOFF)])
+                want = f"likely-seen, 3 of 3 items: {self.WHY_SEEN}: {show(name)}"
+                self.assertEqual(output["reasons"], [want])
+                self.assertEqual(
+                    [item["archive"] for item in output["items"]], [name] * 3
+                )
+        # Every kind was drawn.
+        for kind in ("refused", "no letter", "archive"):
+            self.assertGreater(counted[kind], 15, kind)
+
+    def test_reviewer_input_and_the_order_of_archives_in_a_reason(self):
+        # The input of the fifth external review: one archive written with a
+        # tab and with a space. The helper put each name in quotes before it
+        # chose the one that sorts first, and listed the name with the space
+        # although a tab, U+0009, is before a space. A tab does not show, so
+        # the name is now malformed, and nothing is chosen.
+        review = [self.item("X\tC", None, 1), self.item("X C", None, 2)]
+        sources = [self.source("other", "2020-01-01")]
+        with self.assertRaisesRegex(ValueError, "evaluation 1: archive must be text"):
+            self.audit(review, sources, sources_complete=False)
+        data = {"model": self.MODEL, "training_sources": sources, "evaluation": review}
+        self.assert_command_rejects(data, "evaluation 1: archive must be text")
+        # The rule of the finding, with names that show. By hand: no source
+        # names any of the six archives, so with sources_complete false all
+        # 7 items are unknown for one cause, and the reason lists each
+        # archive once, in the order of the code points of its name. X"C and
+        # X-C are one archive, because a name is compared without its
+        # punctuation, and the quote, U+0022, is before the hyphen, U+002D,
+        # so X"C is listed. A"x is before ABx, and the full-width A, U+FF21,
+        # before the Deseret letter U+10400. In quotes the order would be
+        # another: a quote is written \" and stands after the hyphen and
+        # after B.
+        names = ['A"x', "ABx", 'X"C', "\uff21", "\U00010400"]
+        self.assertEqual(sorted(names), names)
+        shown = [json.dumps(name, ensure_ascii=False) for name in names]
+        self.assertNotEqual(sorted(shown), shown)
+        self.assertLess('X"C', "X-C")
+        self.assertGreater(json.dumps('X"C'), json.dumps("X-C"))
+        listed = ", ".join(shown)
+        want = [f"unknown, 7 of 7 items: {self.WHY_UNDECLARED}: {listed}"]
+        items = [
+            self.item(name, None, n) for n, name in enumerate([*names, "X-C", "x.c"])
+        ]
+        rng = random.Random(73)
+        for _ in range(30):
+            rng.shuffle(items)
+            output = self.audit(items, sources, sources_complete=False)
+            self.assertEqual(output["reasons"], want)
+
+    def test_output_grows_no_faster_than_the_input(self):
+        # docs/skill-contract.md, "Cost". An item is written once in items,
+        # and a reason lists its archive once at most, however many items
+        # the archive has, so the output holds a name twice for each item
+        # that the input holds. By hand, in the bytes of the file as UTF-8
+        # and of the output as the command prints it, with an indent of 2
+        # and every letter that is not ASCII as an escape of 6 bytes. The
+        # letter with the most output for its input is one of 2 bytes, such
+        # as U+00E9: 6 bytes in the item and 6 in the reason, 6 times its
+        # input. The rest of an item is 52 bytes of the input or more and
+        # 136 of the output or less, less than 3 times.
+        analyze = module(self.NAME)["analyze"]
+
+        def sizes(data):
+            output = analyze(data)
+            size_in = len(json.dumps(data, ensure_ascii=False).encode("utf-8"))
+            return size_in, len(json.dumps(output, indent=2))
+
+        sources = [self.source("other", "2020-01-01")]
+        grown = []
+        for count in (40, 80):
+            # Every item in an archive of its own, with the longest name.
+            items = [
+                self.item(f"{n:03d}".ljust(1000, "\u00e9"), None, n)
+                for n in range(count)
+            ]
+            data = {"model": self.MODEL, "training_sources": sources}
+            size_in, size_out = sizes({**data, "evaluation": items})
+            with self.subTest(archives=count):
+                self.assertLess(size_out, 6 * size_in)
+                self.assertGreater(size_out, 5 * size_in)  # The bound is near.
+            grown.append(size_out)
+        self.assertLessEqual(grown[1], 2 * grown[0])
+        # All items in one archive: the reason lists the name once, so the
+        # output is the items. By hand, for a name of 1000 ASCII letters: an
+        # item is 1060 bytes of the input or more, with its date, and 1133
+        # of the output or less, with a number of three digits: 6 for the
+        # line that opens it, 1021 for the archive, 25 for the number, 32
+        # for the date, 42 for the class and 7 for the line that closes it.
+        # 1133 / 1060 < 1.07, and the rest of the output is less than 1400
+        # bytes: the name once more and the fixed keys.
+        grown = []
+        for count in (40, 80):
+            items = [self.item("a" * 1000, self.BEFORE, n) for n in range(count)]
+            data = {"model": self.MODEL, "evaluation": items}
+            data["training_sources"] = [self.source("A" * 1000, self.CUTOFF)]
+            size_in, size_out = sizes(data)
+            with self.subTest(items=count):
+                self.assertLess(size_out, 1.07 * size_in + 1400)
+            grown.append(size_out)
+        self.assertLessEqual(grown[1], 2 * grown[0])
+
+    def test_command_refuses_what_json_loads_lets_by(self):
+        # docs/skill-contract.md, "Helper". A cutoff written twice in one
+        # source: json.loads keeps the last one, so the upload of 2023-11-05
+        # would be after the cutoff for one order of the two and
+        # likely-seen for the other. The command refuses both orders.
+        cutoffs = ['"cutoff": "2020-01-01"', '"cutoff": "2030-01-01"']
+        text = (
+            '{"model": {"name": "N"}, "training_sources": [{"archive": "A", %s, %s}], '
+            '"evaluation": [{"archive": "A", "catalog_id": 1, "uploaded": "2023-11-05"}'
+            "]}"
         )
-        self.assertEqual(output["model"], {"name": "\u200bN", "version": "\u00a01"})
-        self.assertEqual(output["items"][0]["catalog_id"], "\u200b7\u00a0")
+        analyze = module(self.NAME)["analyze"]
+        outcomes = set()
+        for first, second in (cutoffs, cutoffs[::-1]):
+            written = text % (first, second)
+            outcomes.add(analyze(json.loads(written))["outcome"])
+            with tempfile.TemporaryDirectory() as folder:
+                file = Path(folder) / "input.json"
+                file.write_text(written, encoding="utf-8")
+                result = command(self.NAME, str(file))
+            with self.subTest(first=first):
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, "")
+                wrong = "Input error: an object holds one key twice"
+                self.assertTrue(result.stderr.startswith(wrong), result.stderr)
+        self.assertEqual(outcomes, {"pass", "finding"})
 
     def test_range_of_a_whole_number_catalog_id(self):
         # The range that SKILL.md states: 0 to 1e15. Both ends are accepted

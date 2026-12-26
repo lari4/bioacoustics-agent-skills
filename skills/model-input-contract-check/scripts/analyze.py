@@ -3,6 +3,7 @@
 import json
 import sys
 import unicodedata
+from fractions import Fraction
 from functools import partial
 from pathlib import Path
 
@@ -12,10 +13,11 @@ RATE, COUNTS = "model_input_sample_rate_hz", ("channels", "embedding_size")
 LARGEST = {RATE: 10**9, "window_s": 10**10, COUNTS[0]: 10**15, COUNTS[1]: 10**15}
 FIELDS = (*LARGEST, "label_scheme")
 LICENSES = ("code", "weights", "training_data")
-CELL = ("value", "source", "checked", "note")  # The keys of a field that are read.
 NO_VALUE = ("not stated", "variable")  # Registry values that cannot be compared.
-HIDDEN = ("Cc", "Cf")  # The Unicode categories of control and format characters.
-VERSIONS_ERROR = "checkpoint_versions must be a non-empty list"
+LONGEST = 1000  # The characters of a name, a version, a label scheme or a source.
+# What str.isprintable() lets by and Unicode does not draw, and the blank U+2800.
+UNSEEN = {*"\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180f\u2800\u3164\uffa0"}
+UNSEEN |= {*map(chr, range(0xFE00, 0xFE10)), *map(chr, range(0xE0100, 0xE01F0))}
 RESAMPLE_NOTE = "resample before the model, and check whether a wrapper already does"
 show = partial(json.dumps, ensure_ascii=False)  # A value as it is written in JSON.
 
@@ -30,27 +32,25 @@ def obj(value, name):
     return value
 
 
-def text(value, name):
-    # Blank text holds no character that is printed, other than a space.
-    shown = isinstance(value, str) and any(c.isprintable() and c != " " for c in value)
-    check(shown, f"{name} must be non-empty text")
-    return value
+def form(value, what):
+    """Return a name in the one form that is compared, counted and written: NFC."""
+    text = unicodedata.normalize("NFC", value) if isinstance(value, str) else ""
+    ok = text.isprintable() and text == " ".join(text.split()) and not UNSEEN & {*text}
+    limits = f"1 to {LONGEST} characters that all show, with single spaces"
+    check(ok and 0 < len(text) <= LONGEST, f"{what} must be text of {limits}")
+    return text
 
 
 def fold(value):
-    """Return text as it is compared; a number as it is.
+    """Return a name as it is matched, which is without case; a number as it is.
 
-    Text is compared without case, with single spaces, without control and
-    format characters (categories Cc and Cf, such as a zero-width space) and
-    in one Unicode form: an accented letter is one code point, or a letter
-    and a combining mark. It is decomposed before anything is dropped or
-    folded, so that fold(fold(x)) is fold(x).
+    NFD, case folding and NFD again, as the Unicode Standard matches without
+    case: fold(fold(x)) is fold(x).
     """
     if not isinstance(value, str):
         return value
-    nfd, kind = partial(unicodedata.normalize, "NFD"), unicodedata.category
-    kept = (c for c in nfd(value) if c.isspace() or kind(c) not in HIDDEN)
-    return nfd(nfd(" ".join("".join(kept).split())).casefold())
+    nfd = partial(unicodedata.normalize, "NFD")
+    return nfd(nfd(value).casefold())
 
 
 def positive(value, name, most, whole=False):
@@ -61,23 +61,25 @@ def positive(value, name, most, whole=False):
     return value
 
 
-def stated_value(value, field, name):
-    """Check a value by its field: a number for one in LARGEST, text for any other."""
-    if field in LARGEST:
+def stated_value(value, field, name, words=()):
+    """Return a value by its field: a number or a name, or a word of a registry."""
+    if field in LARGEST and fold(value) not in words:
         return positive(value, name, LARGEST[field], whole=field in COUNTS)
-    return text(value, name)
+    return form(value, name)
 
 
 def cell(group, field, name):
     """Return one field of a registry entry: a value, its source, a date and a note."""
-    found = obj(group[field], f"{name}.{field}")
+    found, at = obj(group[field], f"{name}.{field}"), f"{name}.{field}"
+    # The four keys that are read, as they are echoed.
+    read = {"value": stated_value(found["value"], field, f"{at}.value", NO_VALUE)}
     for key in ("source", "checked"):
-        text(found[key], f"{name}.{field}.{key}")
-    note = found.get("note")
-    check(note is None or isinstance(note, str), f"{name}.{field}.note must be text")
-    if fold(found["value"]) not in NO_VALUE:  # A licence is text, like those words.
-        stated_value(found["value"], field, f"{name}.{field}.value")
-    return {key: found[key] for key in CELL if key in found}
+        read[key] = form(found[key], f"{at}.{key}")
+    if "note" in found:
+        ok = found["note"] is None or isinstance(found["note"], str)
+        check(ok, f"{at}.note must be text")
+        read["note"] = found["note"]
+    return read
 
 
 def read_registry(registry):
@@ -87,14 +89,14 @@ def read_registry(registry):
     entries = {}
     for n, entry in enumerate(models, 1):
         at = f"registry model {n}"
-        both = [text(obj(entry, at)[k], f"{at}: {k}") for k in ("name", "version")]
+        both = [form(obj(entry, at)[k], f"{at}: {k}") for k in ("name", "version")]
         key = tuple(map(fold, both))
         check(key not in entries, f"the registry holds {' '.join(both)} more than once")
-        parts = {}  # The fields of the contract and of the licences, as read.
+        parts = dict(zip(("name", "version"), both))  # The entry as it is read.
         for part, fields in (("contract", FIELDS), ("licenses", LICENSES)):
             group = obj(entry[part], f"{at} {part}")
             parts[part] = {f: cell(group, f, f"{at} {part}") for f in fields}
-        entries[key] = {**entry, **parts}
+        entries[key] = parts
     return entries
 
 
@@ -119,24 +121,24 @@ def look_up(entries, name, version):
 def analyze(d):
     check(isinstance(d, dict), "the input must be a JSON object")
     model, declared = obj(d["model"], "model"), obj(d["declared"], "declared")
-    name, version = text(model["name"], "model.name"), model.get("version")
+    name, version = form(model["name"], "model.name"), model.get("version")
     if version is not None:
-        text(version, "model.version")
+        version = form(version, "model.version")
     given = {f: declared[f] for f in FIELDS if declared.get(f) is not None}
     for field, value in given.items():
-        stated_value(value, field, f"declared.{field}")
+        given[field] = stated_value(value, field, f"declared.{field}")
     rate = d.get("recording_sample_rate_hz")
     if rate is not None:
         positive(rate, "recording_sample_rate_hz", LARGEST[RATE])
     versions = d.get("checkpoint_versions")
     ok = versions is None or isinstance(versions, list) and versions
-    check(ok, VERSIONS_ERROR)
-    distinct = {}  # Each checkpoint version once, as it was first written.
-    for item in versions or []:
-        distinct.setdefault(fold(text(item, "a checkpoint version")), item)
+    check(ok, "checkpoint_versions must be a non-empty list")
+    # Each checkpoint version once, in its first spelling by code point.
+    forms = [form(item, "a checkpoint version") for item in versions or []]
+    distinct = sorted({fold(v): v for v in sorted(forms, reverse=True)}.values())
     registry = d.get("registry")
     if registry is None:
-        registry = json.loads(REGISTRY.read_text(encoding="utf-8"))
+        registry = load(REGISTRY.read_text(encoding="utf-8"))
     entry, not_found = look_up(read_registry(registry), name, version)
     findings, unknown = [], []
     mismatches, skipped = [], []
@@ -164,7 +166,7 @@ def analyze(d):
                 both = f"declared {show(given[field])}, the registry has {show(stated)}"
                 findings.append(f"{field}: {both}")
     if len(distinct) > 1:
-        listed = ", ".join(map(show, distinct.values()))
+        listed = ", ".join(map(show, distinct))
         findings.append(f"checkpoint_versions lists {len(distinct)} versions: {listed}")
     if rate is not None and known is not None and rate != known:
         note = f"recording_sample_rate_hz {show(rate)} differs from the model input"
@@ -181,20 +183,32 @@ def analyze(d):
     )
 
 
+def load(text):
+    """Return the input from JSON text, with two things refused that json.loads lets by:
+    a key that one object holds twice, and a number that a float does not hold, such
+    as 1e-400, which it reads as 0, 1e400 as infinity and 0.10000000000000001 as 0.1."""
+
+    def one(pairs):
+        check(len(dict(pairs)) == len(pairs), "an object holds one key twice")
+        return dict(pairs)
+
+    def num(number):
+        x, digits = float(number), number.lower().partition("e")[0].strip("-0.")
+        ok = not digits or x * 0 == 0 != x and Fraction(number) == Fraction(str(x))
+        check(ok, f"a float does not hold the number {number[:25]}: 15 digits at most")
+        return x
+
+    return json.loads(text, object_pairs_hook=one, parse_float=num, parse_constant=num)
+
+
+# What a file, its JSON or the input can raise: each ends in one line of text.
+ERRORS = (OSError, ValueError, TypeError, LookupError, AttributeError, ArithmeticError)
+
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         sys.exit("Usage: python3 analyze.py INPUT.json")
     try:
-        payload = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-        print(json.dumps(analyze(payload), indent=2, allow_nan=False))
-    except (
-        OSError,
-        ValueError,
-        TypeError,
-        KeyError,
-        AttributeError,
-        ArithmeticError,
-        IndexError,
-        RecursionError,  # JSON nested deeper than Python reads.
-    ) as error:
+        result = analyze(load(Path(sys.argv[1]).read_text(encoding="utf-8")))
+        print(json.dumps(result, indent=2, allow_nan=False))
+    except (*ERRORS, RecursionError) as error:  # JSON nested deeper than Python reads.
         sys.exit(f"Input error: {error}")

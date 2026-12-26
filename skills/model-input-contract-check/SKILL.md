@@ -17,10 +17,10 @@ exact version.
 
 Supply two required keys. Neither may be `null`:
 
-- `model`: an object with `name`, non-empty text, and optionally `version`,
-  non-empty text. Give the full version, such as `2.4`. Leave `version` out or
-  give `null` when you know only the family name, such as `BirdNET`. The
-  outcome is then `undetermined`. Other keys of `model` are ignored.
+- `model`: an object with `name` and optionally `version`, each a name (see
+  below). Give the full version, such as `2.4`. Leave `version` out or give
+  `null` when you know only the family name, such as `BirdNET`. The outcome
+  is then `undetermined`. Other keys of `model` are ignored.
 - `declared`: an object with what your pipeline does. Each of its five keys is
   optional, and these five are the contract fields:
   - `model_input_sample_rate_hz`: the sample rate, in hertz, of the array that
@@ -33,7 +33,7 @@ Supply two required keys. Neither may be `null`:
   - `embedding_size`: the length of the embedding vector that the rest of the
     pipeline expects. An integer from 1 to 1e15.
   - `label_scheme`: the name of the scheme that the pipeline takes the class
-    labels to follow, as non-empty text.
+    labels to follow.
 
   A contract field that is left out or `null` is not compared, and the outcome
   is `undetermined`. Other keys of `declared` are ignored, so a misspelled key
@@ -45,40 +45,63 @@ them out, or giving `null`, does not make the outcome `undetermined`:
 - `recording_sample_rate_hz`: the sample rate of the recordings, a number
   above 0 and at most 1e9. It is used only for a note on resampling.
 - `checkpoint_versions`: a list of the versions of the model files that
-  produced the scores or embeddings of one analysis, each as non-empty text.
-  An empty list is malformed.
+  produced the scores or embeddings of one analysis, each a name. An empty
+  list is malformed.
 - `registry`: a registry that replaces the one shipped with this skill, in
   the format of `references/model-registry.json`.
 
 The helper reads a registry as follows. `models` is a list of entries. Each
-entry has `name` and `version` as non-empty text, `contract` with the five
+entry has `name` and `version`, each a name, `contract` with the five
 contract fields and `licenses` with `code`, `weights` and `training_data`.
 Each of these eight is an object with `value`, `source` and `checked`, and may
-have a `note`. `source` and `checked` are non-empty text, and a `note` is text
-or `null`. The helper reads these four keys and no other key of a field. A
-contract value is a number or text of the kind described above, in the same
-range, or `not stated`, or `variable` for a model that fixes no value. These
-two words are recognized in the form in which all text is compared (see Local
-check). The shipped registry uses `variable` only for the window of a model
-that takes input of any length. A licence value is any non-empty text.
+have a `note`. `source` and `checked` are names, and a `note` is text of any
+kind or `null`. The helper reads these four keys and no other key of a field.
+A contract value is a number or a name of the kind described above, in the
+same range, or `not stated`, or `variable` for a model that fixes no value.
+These two words are recognized without regard to the case of their letters,
+as names are matched (see Local check), and in no other spelling. The
+shipped registry uses `variable` only for the window of a model that takes
+input of any length. A licence value is any name.
 
 The ranges are far wider than any model has, and a number outside its range
 is malformed input. The helper only compares numbers, so no number is too
-small for it. Text is non-empty when it holds a character that is shown:
-white space of every kind, control characters and format characters, such as
-a no-break space, a zero-width space and a byte-order mark, do not make a
-text non-empty.
+small for it.
+
+A name is 1 to 1000 characters that all show, with single spaces between
+the words and none at the ends. A tab, a line end, a no-break space, a
+zero-width space, a byte-order mark and every other control or format
+character do not show.
+Neither do the characters that Unicode does not draw and that Python still
+calls printable (the grapheme joiner U+034F, the variation selectors, the
+Hangul fillers and the Khmer inherent vowels), nor the blank Braille pattern
+U+2800.
+Any other name is malformed: the helper does not trim
+or repair one, so ` 2.4` with a space before it is not read as `2.4`. A name
+is read in the Unicode form NFC, in which the 1000 characters are counted,
+and the output carries it in that form: an accented letter written as one
+character and the same letter written with a combining mark are one name.
+Which characters show is what the Python that runs the helper knows, so a
+character newer than its Unicode tables does not show.
+
+The command reads the file more strictly than JSON asks. A key that one
+object holds twice is malformed, and so is a number with a decimal point or
+an exponent that a floating-point number does not hold, such as `1e-400`,
+`1e400` or `0.10000000000000001`. The rule is under "Helper" in
+`docs/skill-contract.md` of this repository. The shipped registry is read in
+the same way.
 
 These are malformed: a `model` or `declared` that is not an object; a `model`
-without `name`; a blank name or version, or one that is not text; a declared
-value of the wrong type, such as a sample rate given as text or as `true`, or
-`channels` given as `1.0`; a number that is 0, negative, not finite or above
-its range; a registry that is not an object or has no list `models`; an entry
-of it without `name` and `version`, or with the name and version of another
-entry, or one that lacks `contract`, `licenses`, one of the eight fields or
-one of their three keys, or holds a value of the wrong type or outside its
-range, or a `note` that is not text. Every entry is checked, whichever model
-is looked up: a registry with one malformed entry is malformed.
+without `name`; a name, a version, a label scheme, a checkpoint version, a
+`source` or a `checked` that is no name, such as a blank one or one that is
+not text; a declared value of the wrong type, such as a sample rate given
+as text or as `true`, or `channels` given as `1.0`; a number that is 0,
+negative, not finite or above its range; a registry that is not an object or
+has no list `models`; an entry of it without `name` and `version`, or with
+the name and version of another entry, also in other capitals, or one that
+lacks `contract`, `licenses`, one of the eight fields or one of their three
+keys, or holds a value of the wrong type or outside its range, or a `note`
+that is not text. Every entry is checked, whichever model is looked up: a
+registry with one malformed entry is malformed.
 
 Follow `examples/input.json`.
 
@@ -126,50 +149,43 @@ The helper finds the entry whose name and version equal those of `model`. It
 compares each declared contract field with the value of the entry. Numbers
 must be equal, with no tolerance: 3 equals 3.0, and 2.9999999 does not.
 
-Text is compared in one form, and two texts are the same when their forms are
-equal. This holds for names, versions, label schemes, checkpoint versions and
-the words `not stated` and `variable`. The form is made as follows:
-
-- the text is decomposed (Unicode form NFD), so that an accented letter is
-  the same whether it is written as one character or as a letter followed by
-  a combining mark;
-- white space of every kind, a no-break space, a tab and a line end
-  included, is dropped at both ends, and each run of it inside the text
-  becomes one space;
-- other control characters and format characters are dropped, which are
-  those of the Unicode categories Cc and Cf, such as a zero-width space, a
-  byte-order mark and a soft hyphen;
-- the case is folded, so capitals and small letters are the same, and the
-  result is decomposed again.
-
-The form of a form is the form itself. Text is compared in no other way:
-`v2.4` is not `2.4`, and `BirdNET-Analyzer` is not `BirdNET Analyzer`. Which
-characters are white space, control or format characters, and how the case of
-a letter folds, comes from the Unicode data of the Python that runs the
-helper.
+Names are matched without regard to the case of their letters, and in no
+other way. This holds for model names, versions, label schemes, checkpoint
+versions and the words `not stated` and `variable`. Two names are the same
+when their second forms are equal. The second form is for matching only and
+is made from the name as it was read, in NFC: the name is decomposed
+(Unicode form NFD), its case is folded, so capitals and small letters are
+the same, and the result is decomposed again. The second form of a second
+form is itself. Nothing else is ignored: `v2.4` is not `2.4`, and
+`BirdNET-Analyzer` is not `BirdNET Analyzer`. How the case of a letter folds
+comes from the Unicode data of the Python that runs the helper.
 
 The order of the entries in a registry, of the keys in an object and of the
-versions in `checkpoint_versions` changes no outcome. A reason lists models
-and versions in the order in which they were given.
+versions in `checkpoint_versions` changes nothing in the output but the
+order in which a reason lists the models and versions of the registry, which
+is that of its entries. A reason names each checkpoint version once, in the
+first of its spellings by code point, and the versions in the order of
+their code points.
 
 The output holds:
 
-- `model`: the `name` and `version` as given; `version` is `null` when it was
-  not given.
+- `model`: the `name` and `version` as given, in NFC; `version` is `null`
+  when it was not given.
 - `mismatches`: one object for each contract field that differs, with
   `field`, the `declared` value, the `registry` value and the `source` of the
-  registry value. The values keep the units of their fields, hertz and seconds.
+  registry value. The values keep the units of their fields, hertz and
+  seconds, and a name is in NFC.
 - `skipped`: the contract fields that were not compared, in the order above.
 - `licenses`: the `code`, `weights` and `training_data` fields of the entry,
-  each with its `value`, `source` and `checked`, and its `note` where it has
-  one. No other key of a field is echoed. `null` when no entry was found. A
-  value may be `not stated`, or
+  each with its `value`, `source` and `checked` in NFC, and its `note` as it
+  was written where it has one. No other key of a field is echoed. `null`
+  when no entry was found. A value may be `not stated`, or
   `primary sources conflict` when two primary pages name different licences.
   No licence value changes the outcome.
 - `mixed_checkpoints`: `true` when `checkpoint_versions` lists more than one
-  version, `false` when it lists one, also several times or written in ways
-  that have one form, and `null` when the list was not given. The list is
-  not compared with `model.version`.
+  version, `false` when it lists one, also several times or in spellings
+  that differ in case only, and `null` when the list was not given. The
+  list is not compared with `model.version`.
 - `resampling_note`: text when `recording_sample_rate_hz` differs from the
   model input rate, otherwise `null`. The model input rate is the one the
   entry states, or the declared one when no entry states a rate. The note
@@ -232,15 +248,16 @@ that states it.
 
 ## Gotchas
 
-- Eight rows of `references/sources.md` are marked `no`. The rules of the
-  comparison are the helper's own: no tolerance for numbers, and text without
-  regard to case, spacing, and control and format characters. So are the rule
-  that a field the registry does not state, or states as `variable`, makes
-  the outcome `undetermined`, the note on resampling, the range of each
-  number, what makes a text blank, the four keys of a registry field that are
-  read, and the check of every entry of a registry. The source read says for
-  BirdNET 2.4 and BirdNET 3.0 that results of two versions must not be mixed;
-  the helper applies this to every model.
+- Ten rows of `references/sources.md` are marked `no`. The rules of the
+  comparison are the helper's own: no tolerance for numbers, and names
+  without regard to case. So are the rule that a field the registry does not
+  state, or states as `variable`, makes the outcome `undetermined`, the note
+  on resampling, the range of each number, the form of a name, what the
+  command refuses when it reads the file, the four keys of a registry field
+  that are read, the check of every entry of a registry, and the spelling
+  and the order in which checkpoint versions are named. The source read says
+  for BirdNET 2.4 and BirdNET 3.0 that results of two versions must not be
+  mixed; the helper applies this to every model.
 - A registry of your own is checked whole. One entry with a missing field or
   a sample rate written as text makes every lookup fail with an input error
   that names the entry by its place in the list, also a lookup of another

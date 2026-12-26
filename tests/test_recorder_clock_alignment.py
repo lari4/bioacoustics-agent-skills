@@ -6,11 +6,13 @@ tests/test_input_checks.py.
 """
 
 import itertools
+import json
 import math
 import random
+import re
 from fractions import Fraction
 
-from test_input_checks import InputCheckTests, example_input, run
+from test_input_checks import InputCheckTests, example_input, module, run
 
 
 def exact_line(pairs):
@@ -433,53 +435,73 @@ class RecorderClockAlignmentTests(InputCheckTests):
             shift = other - first - output["offset_at_first_event_s"]
             self.assertAlmostEqual(first + shift / rate, reference, places=6)
 
-    def test_the_conversion_with_the_reported_drift_is_off_by_its_rounding(self):
+    def test_the_numbers_that_the_conversion_takes_are_rounded(self):
         # What "Interpretation and handoff" in SKILL.md says of the formula:
-        # the reported drift is at most 0.0000005 ppm from the fitted one, so
-        # a converted time is off by at most 5e-13 s for each second between
-        # it and the first sync event, divided by the reported rate.
-        # By hand, for the pairs of the fourth external review: the other
-        # clock gains 0.0000008 s over 2000000 s, a drift of 0.0000004 ppm,
-        # reported as 0. The pairs lie on one line, so the residuals are 0.
-        # The formula then returns the time of the other clock unchanged:
-        # 0.0000008 s late for the last pair, within 5e-13 * 2000000 s.
-        # The bound is reached where the drift is a tie: 0.000001 s over
-        # 2000000 s is 0.0000005 ppm, which goes to the even digit, 0.
-        for gain, late in [("0.0000008", "0.0000008"), ("0.000001", "0.000001")]:
-            with self.subTest(gain=gain):
-                last = float(Fraction(2000000) + Fraction(gain))
-                middle = float(Fraction(1000000) + Fraction(gain) / 2)
-                pairs = [[0, 0], [1000000, middle], [2000000, last]]
-                output = run(self.NAME, pairs=pairs, max_residual_s=0)
-                self.assert_outcome(output, "pass")
-                self.assertEqual(output["drift_ppm"], 0.0)
-                self.assertEqual(output["offset_at_first_event_s"], 0.0)
-                rate = 1 + Fraction(str(output["drift_ppm"])) / 10**6
-                offset = Fraction(str(output["offset_at_first_event_s"]))
-                converted = 0 + (Fraction(str(last)) - 0 - offset) / rate
-                self.assertEqual(converted - 2000000, Fraction(late))
-                bound = Fraction(5, 10**13) * 2000000 / rate
-                self.assertLessEqual(abs(converted - 2000000), bound)
-        # Independent calculation, exact_line() in fractions: pairs on lines
-        # with other drifts and spans. The time that the formula gives for
-        # the last pair, with the numbers of the output, is within the bound.
+        # the offset of the output is the float nearest to the fitted one
+        # and the drift keeps six decimals, so a time converted with them
+        # can be off the fitted line, and the line fitted again in exact
+        # arithmetic converts without that difference.
+        # By hand, for the pairs of the fifth external review: each time of
+        # the other clock is its reference time plus 1700000000 - 0.0000001
+        # s, since 1.00001 - 1.0000101 and 2 - 2.0000001 are both -0.0000001.
+        # So the rate is 1, the residuals are 0 and the offset is
+        # 1699999999.9999999 s. Floats of that size are 2**-22 s apart,
+        # about 0.00000024 s, and 1700000000 is one of them, so it is the
+        # float nearest to the offset, 0.0000001 s above it. The formula
+        # then gives 0.0000001 + (1700000002 - 0.0000001 - 1700000000) / 1
+        # = 2 s for the last pair, 0.0000001 s before its reference time.
+        pairs = [
+            [1e-7, 1700000000],
+            [1.0000101, 1700000001.00001],
+            [2.0000001, 1700000002],
+        ]
+        output = run(self.NAME, pairs=pairs, max_residual_s=0)
+        self.assert_outcome(output, "pass")
+        self.assertEqual(output["offset_at_first_event_s"], 1700000000.0)
+        self.assertEqual(output["drift_ppm"], 0.0)
+        self.assertEqual(output["residuals_s"], [0.0, 0.0, 0.0])
+        self.assertEqual(math.ulp(1700000000.0), 2**-22)
+        first = Fraction("0.0000001")
+        rate = 1 + Fraction(str(output["drift_ppm"])) / 10**6
+        shown = Fraction(str(output["offset_at_first_event_s"]))
+        converted = first + (1700000002 - first - shown) / rate
+        self.assertEqual(converted, 2)
+        self.assertEqual(Fraction("2.0000001") - converted, Fraction(1, 10**7))
+        # Independent calculation: exact_line() fits the line again in
+        # fractions, and with its offset and rate the formula returns the
+        # reference time of each pair exactly.
+        intercept, slope, residuals = exact_line(pairs)
+        self.assertEqual(intercept, Fraction("1699999999.9999999"))
+        self.assertEqual((slope, residuals), (1, [0, 0, 0]))
+        for reference, other in pairs:
+            again = first + (Fraction(str(other)) - first - intercept) / slope
+            self.assertEqual(again, Fraction(str(reference)))
+        # On generated lines with other drifts, spans and offsets, also
+        # between a clock at 0 and one in epoch seconds: no float is nearer
+        # to the offset of exact_line() than the one in the output, and the
+        # drift of the output is within half of its last decimal, 0.0000005
+        # ppm, of the exact one.
+        analyze = module(self.NAME)["analyze"]  # Loaded once: many inputs.
         rng = random.Random(10)
         for _ in range(200):
-            span = rng.choice([10, 86400, 2 * 10**6, 10**9, 9 * 10**9])
+            span = rng.choice([10, 86400, 2 * 10**6, 10**9, 8 * 10**9])
             rate = 1 + Fraction(rng.randrange(-(10**9), 10**9), 10**15)
             offset = Fraction(rng.randrange(-5000, 5000), 1000)
+            offset += rng.choice([0, 0, self.START])
             pairs = [[x, float(offset + rate * x)] for x in (0, span // 2, span)]
-            output = run(self.NAME, pairs=pairs)
+            output = analyze({"pairs": pairs})
             intercept, slope, _ = exact_line(pairs)
-            reported = 1 + Fraction(str(output["drift_ppm"])) / 10**6
-            self.assertLessEqual(abs(reported - slope), Fraction(5, 10**13))
-            shown = Fraction(str(output["offset_at_first_event_s"]))
-            other = Fraction(str(pairs[2][1]))
-            exact = (other - intercept) / slope
-            converted = (other - shown) / reported
-            near = abs(shown - intercept) / reported  # The offset is a float.
-            bound = Fraction(5, 10**13) * abs(exact) / reported + near
-            self.assertLessEqual(abs(converted - exact), bound)
+            shown = output["offset_at_first_event_s"]
+            for other in (
+                math.nextafter(shown, -math.inf),
+                math.nextafter(shown, math.inf),
+            ):
+                self.assertLessEqual(
+                    abs(Fraction(shown) - intercept), abs(Fraction(other) - intercept)
+                )
+            drift = Fraction(str(output["drift_ppm"]))
+            self.assertEqual(drift, round(drift, 6))
+            self.assertLessEqual(abs(drift - (slope - 1) * 10**6), Fraction(5, 10**7))
 
     def test_same_result_for_the_pairs_in_every_order(self):
         # Independent calculation: exact_line() for the pairs of displaced(),
@@ -722,6 +744,53 @@ class RecorderClockAlignmentTests(InputCheckTests):
             with self.subTest(label):
                 with self.assertRaisesRegex(ValueError, "^max_residual_s must"):
                     run(self.NAME, pairs=self.displaced(), max_residual_s=limit)
+
+    def test_command_reads_the_file_strictly(self):
+        # docs/skill-contract.md, "Helper": load(), which the command calls,
+        # refuses a number that a float does not hold and a key that one
+        # object holds twice, before a check of the helper sees either.
+        # By construction: three pairs of the line of the worked example,
+        # 3 s ahead and gaining 1 s every 20000 s, so every residual is 0.
+        read, analyze = (module(self.NAME)[key] for key in ("load", "analyze"))
+        form = '{"pairs": [[%s, 3], [20000, %s], [40000, 40005]], "max_residual_s": %s}'
+        good = form % (0, 20004, 0.005)
+        self.assert_outcome(analyze(read(good)), "pass")
+        self.assertEqual(read(good), json.loads(good))
+        # The fifth external review: json.loads reads a limit of -1e-400 as
+        # a zero, which the residuals of 0 s do not exceed, so the negative
+        # limit gave a pass. By hand: 1e-400 is below the smallest float and
+        # is read as 0, 1e400 is above the largest and is read as infinity,
+        # and a float holds 17 digits at most, so the last 1 of the 20
+        # digits is lost.
+        review = form % (0, 20004, "-1e-400")
+        self.assertEqual(analyze(json.loads(review))["outcome"], "pass")
+        numbers = ("-1e-400", "1e-400", "1e400", "-1E+400", "20004.000000000000001")
+        self.assertEqual(float(numbers[-1]), 20004.0)
+        for number in numbers:
+            for place, text in [
+                ("a reference time", form % (number, 20004, 0.005)),
+                ("a time of the other clock", form % (0, number, 0.005)),
+                ("the limit", form % (0, 20004, number)),
+            ]:
+                with self.subTest(place=place, number=number):
+                    message = f"^a float does not hold the number {re.escape(number)}:"
+                    with self.assertRaisesRegex(ValueError, message):
+                        read(text)
+        # A number of 15 digits, epoch seconds with five decimals, is read
+        # as it is written, at each place.
+        kept = form % ("1767225600.12345", "1767225600.12345", "0.00500000000001")
+        self.assertEqual(read(kept), json.loads(kept))
+        self.assertEqual(
+            Fraction(str(read(kept)["pairs"][0][0])), Fraction(176722560012345, 10**5)
+        )
+        # A key twice, in either order: json.loads keeps the last one.
+        for limits in ('"max_residual_s": -1, ', '"max_residual_s": 0.005, '):
+            twice = "{" + limits + good[1:]
+            self.assertIn("max_residual_s", json.loads(twice))
+            with self.assertRaisesRegex(ValueError, "^an object holds one key twice$"):
+                read(twice)
+        with self.assertRaisesRegex(ValueError, "^an object holds one key twice$"):
+            read(good[:-1] + ', "pairs": []}')
 
     def test_command_reports_malformed_input(self):
         self.assert_command_rejects({"pairs": []})

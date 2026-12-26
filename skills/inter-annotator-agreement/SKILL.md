@@ -21,12 +21,24 @@ position 1 of every list is the same item, position 2 the next, and so on. An
 item is whatever was labelled, such as one call, one clip or one segment, and it
 was fixed before the raters saw it.
 
-A rating is the label as text, or `null` where that rater gave the item no
-label. Two labels are the same when they are the same text once both are in
-the Unicode form NFC: an accented letter written as one character and the
-same letter written with a combining mark are one label, and the output gives
-every label in NFC. Nothing else is brought into line, so `song`, `Song` and
-`song` followed by a space are three labels, and a letter of full width is
+A rating is the label, or `null` where that rater gave the item no label. A
+label and the name of a rater are names: 1 to 1000 characters that all show,
+with single spaces between the words and none at the ends. A tab, a line end,
+a no-break space, a zero-width space, a byte-order mark and every other
+control or format character do not show.
+Neither do the characters that Unicode does not draw and that Python still
+calls printable (the grapheme joiner U+034F, the variation selectors, the
+Hangul fillers and the Khmer inherent vowels), nor the blank Braille pattern
+U+2800.
+Any other name is malformed: the
+helper does not trim or repair one.
+
+A name is read in the Unicode form NFC, in which the 1000 characters are
+counted: an accented letter written as one character and the same letter
+written with a combining mark are one label, and the output gives every label
+in NFC. Two raters whose names are one name in NFC are malformed: they would
+be one annotator compared with their own ratings. Nothing else is brought
+into line, so `song` and `Song` are two labels, and a letter of full width is
 another label than the plain letter. Bring the spelling into line first.
 
 One item carries at most 50 different labels. `disagreeing_pairs` has a row
@@ -39,13 +51,17 @@ most 1. Leave it out or give `null` if you have not chosen one. The outcome is
 then `undetermined`. The helper has no limit of its own.
 
 `labels` is required and may not be `null`. These are malformed: fewer than two
-raters; lists of unequal length; lists with no item; a rating that is neither
-text nor `null`; a label that is empty or blank; an item with more than 50
+raters; two raters with one name; lists of unequal length; lists with no item;
+a rating that is neither a name nor `null`; an item with more than 50
 different labels; a `minimum_alpha` that is not a number, is 0 or less, or is
 above 1. Alpha cannot exceed 1, so a higher limit could never be met. Chance
-gives 0, so a limit of 0 or less would ask for nothing. A label is blank when
-it holds no printable character other than a space: a no-break space, a tab,
-a zero-width space or a byte-order mark alone is no label.
+gives 0, so a limit of 0 or less would ask for nothing.
+
+The command reads the file more strictly than JSON asks. A key that one
+object holds twice is malformed, and so is a number with a decimal point or
+an exponent that a floating-point number does not hold, such as `1e-400`,
+`1e400` or `0.10000000000000001`. The rule is under "Helper" in
+`docs/skill-contract.md` of this repository.
 
 A rater with no rating at all is well formed, and so is an item that nobody
 rated.
@@ -97,7 +113,8 @@ The output holds:
 - `disagreeing_pairs`: a list of `[label, label, count]`. The count is the
   number of rating pairs within an item that carry these two labels. An item
   rated `song`, `song`, `call` adds 2 to the pair of `call` and `song`. The most
-  frequent pair comes first, and equal counts are in the order of the labels.
+  frequent pair comes first, and equal counts are in the order of the labels,
+  which is that of their code points: a capital stands before a small letter.
 - `items_used`: the items with two or more ratings.
 - `items_dropped`: the items with one rating or none. They enter no number
   above.
@@ -149,14 +166,20 @@ cannot show that the raters tell the labels apart.
 
 ## Gotchas
 
-- Eight rows of `references/sources.md` are marked `no`. Cohen (1960), the
+- Nine rows of `references/sources.md` are marked `no`. Cohen (1960), the
   paper that defines kappa, could not be opened, so the kappa formula rests on
   a peer-reviewed survey that presents it. That alpha and kappa have no value
   when only one label occurs follows from the formulas and was not read in a
   source. The plain count in `disagreeing_pairs` is this helper's own, and so
   are the rule that alpha is compared with its minimum as the number in the
-  result, the rule that two labels are the same in NFC and in nothing else,
-  the limit of 50 different labels on one item, and which label is blank.
+  result, what a name is and that it is read in NFC and brought into line in
+  nothing else, the rule that two raters with one name are malformed, the
+  limit of 50 different labels on one item, and what the command refuses when
+  it reads the file.
+- Two names that look the same can still be two names. A Latin `a` and a
+  Cyrillic `а` are two letters, and a character that a font draws as a
+  blank is a character. The helper refuses what Unicode says is not drawn;
+  it does not judge what a name looks like.
 - Kappa and alpha can be low while the raters agree on nearly every item. This
   happens when one label dominates: chance alone then makes them agree on most
   items, and what is left measures agreement on the rare label. Two raters who

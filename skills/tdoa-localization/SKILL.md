@@ -47,19 +47,33 @@ malformed, and so are more than 100 sensors, and sensors that mix `[x, y]`
 with `[x, y, z]` or have another number of coordinates. Fewer sensors than the
 solution needs are well formed and give `undetermined`.
 
-A sensor name is compared in Unicode normal form C, so a name written with a
-combining accent in one object and as one letter in the other is one sensor.
-Case and spaces count: `H1` is not `h1`. Two names in one object that are one
-text are malformed, and so is a blank name, which is one without a printable
-character other than a space. The output spells each name as `sensors` does.
+A sensor name is 1 to 1000 characters that all show, with single spaces
+between its words and none at its ends. Any other name is malformed: one with
+a tab, a line end, a no-break space, a zero-width space or another control or
+format character, one with two spaces in a row, and an empty one. So is one
+with a character that Unicode does not draw and that Python still calls
+printable (the grapheme joiner U+034F, a variation selector, a Hangul filler,
+a Khmer inherent vowel) or with the blank Braille pattern U+2800. The helper
+does not trim or repair a name. It reads a name in Unicode normal form C, so
+a name written with a combining accent in one object and as one letter in the
+other is one sensor. The 1000 characters are counted in that form, and the
+output carries it. Case counts: `H1` is not `h1`. Two names in one object
+that are one text in that form are malformed. Which characters show is what
+the Python that runs the helper knows.
 
-The reference sensor, against which the time differences are taken, is the one
-with the earliest arrival. Of several with that arrival it is the one with the
-smallest coordinates, compared in their order, and of several at one place the
-one whose name sorts first. So the order of the sensors, and of the keys of
-`arrivals_s`, changes neither the outcome nor a number. It sets only the order
-of `residuals_s` and of `impossible_pairs`, which follow `sensors` with the
-reference moved to the front.
+The helper puts the sensors in the order of their arrivals. Of several with
+one arrival the one with the smaller coordinates, compared in their order,
+goes first, and of several at one place the one whose name sorts first by its
+code points. The first sensor is the reference, against which the time
+differences are taken. `residuals_s`, `impossible_pairs` and the reasons
+follow that order, and a pair names its earlier sensor first. So the order of
+the sensors, and of the keys of `arrivals_s`, changes nothing in the output.
+
+The command reads the file more strictly than JSON asks. A key that one
+object holds twice is malformed, and so is a number with a decimal point or
+an exponent that a floating-point number does not hold, such as `1e-400`,
+`1e400` or `0.10000000000000001`. The rule is under "Helper" in
+`docs/skill-contract.md` of this repository.
 
 Follow `examples/input.json`.
 
@@ -114,10 +128,11 @@ malformed.
 
 The helper reads every number as the decimal that was written and makes the
 pair check, the solution and the comparison with both limits in exact
-fractions, so arrivals written as 0.6 and 0.8 s differ by exactly 0.2 s. This
-holds for a number of up to 15 significant digits, which is epoch seconds with
-five decimals. A longer number is read as the shortest decimal that gives the
-same float.
+fractions, so arrivals written as 0.6 and 0.8 s differ by exactly 0.2 s. A
+number of up to 15 significant digits, which is epoch seconds with five
+decimals, is always read so. The command refuses a longer number unless it
+equals the shortest decimal that gives the same float. `analyze` called in
+process takes a float for that shortest decimal.
 
 A distance is the square root of a fraction, and the helper compares without
 taking the root: it squares both sides. A residual or a shift that equals its
@@ -126,13 +141,17 @@ takes each root to 40 decimals of a metre, as a fraction, whatever its size,
 so a residual is not a difference of two floats, which would lose its digits
 where the source is far from the sensors. The residuals and the shift in the
 output are those fractions rounded to twelve decimals of a second and to nine
-of a metre, a tie going to the even digit. The comparison is not made on these rounded
-numbers. The output holds:
+of a metre, a tie going to the even digit. The comparison is not made on
+these rounded numbers. The output holds:
 
 - `reference_sensor`: the sensor with the earliest arrival, chosen as
   `## Input contract` says.
 - `impossible_pairs`: every pair of sensors whose arrival times differ by more
   than the largest possible difference. A difference equal to it is not listed.
+  `reasons` names the first 20 of these pairs and then says in one line how
+  many more there are. This list holds them all. Its size grows with the
+  square of the number of sensors, which is one more reason for the limit of
+  100: they have at most 4950 pairs, so a name is written at most 99 times.
 - `position_m`: the source position, in the frame of the sensors.
 - `residuals_s`: for each sensor other than the reference, the observed arrival
   time difference to the reference less the difference that the position
@@ -201,15 +220,17 @@ hydrophones in a plane cannot be checked this way.
 
 ## Gotchas
 
-- Nine rows of `references/sources.md` are marked `no`: the slack in the pair
-  check, the one-at-a-time position shift, the tolerance for an
+- Twelve rows of `references/sources.md` are marked `no`: the slack in the
+  pair check, the one-at-a-time position shift, the tolerance for an
   ill-conditioned system, the comparison of a root with a limit by squaring,
   the decimals of the output, the ranges of the numbers, the largest number of
-  sensors, the choice of the reference sensor, and the shift when a variant
-  has no position. Wahlberg, Møhl and Madsen (2001) could be read only as an
-  abstract, and Spiesberger and Fristrup (1990) could not be opened. So the
-  first three are this helper's own simple checks, not a published error
-  analysis. The other six are arithmetic and rules of this helper.
+  sensors, the order of the sensors and the reference sensor, the shift when
+  a variant has no position, the form of a sensor name, the 20 pairs that the
+  reasons name, and what the command refuses when it reads the file.
+  Wahlberg, Møhl and Madsen (2001) could be read only as an abstract, and
+  Spiesberger and Fristrup (1990) could not be opened. So the first three are
+  this helper's own simple checks, not a published error analysis. The other
+  nine are arithmetic and rules of this helper.
 - The shift leaves out sensor position error. In the one array study whose
   abstract could be read, that error had the largest impact on the position.
 - Sound speed is not one number. In sea water it is about 1500 m/s and rises by
@@ -241,9 +262,8 @@ hydrophones in a plane cannot be checked this way.
 - A difference equal to the largest possible one is not flagged. With both
   uncertainties at 0 the comparison is exact in the decimals that were written.
   An arrival time that was computed and carries a rounding error in its last
-  digit can then flag a source that lies in line with two sensors, and so can
-  epoch seconds with more than five decimals, which a float does not hold.
-  Declare the real timing uncertainty.
+  digit can then flag a source that lies in line with two sensors. Declare
+  the real timing uncertainty.
 - The residuals do not say which sensor is wrong. The solution treats the
   distance from the source to the reference as one more unknown and spreads one
   wrong arrival over every sensor. In the layout of the worked example an

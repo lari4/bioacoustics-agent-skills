@@ -4,6 +4,7 @@ import decimal
 import json
 import math
 import sys
+import unicodedata
 from collections import Counter
 from decimal import Decimal
 from fractions import Fraction
@@ -12,6 +13,10 @@ from pathlib import Path
 MAX_ITERATIONS, MAX_HALVINGS = 100, 30
 LARGEST = 10**12  # The size of a score. A float holds every whole number below it.
 DEPTH = 8  # The levels of objects and lists in model.settings, itself the first.
+LONGEST = 1000  # The characters of the name of a model, a version or a species.
+# What str.isprintable() lets by and Unicode does not draw, and the blank U+2800.
+UNSEEN = {*"\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180f\u2800\u3164\uffa0"}
+UNSEEN |= {*map(chr, range(0xFE00, 0xFE10)), *map(chr, range(0xE0100, 0xE01F0))}
 # The fit is worked out in decimal arithmetic of 100 digits. Each result is
 # rounded correctly, exp and ln too, so it is the same on every machine and
 # in every version of Python, and it does not depend on the order of the rows.
@@ -20,14 +25,19 @@ FIT = decimal.Context(prec=100)
 STEP = Decimal("1e-30")
 # No decision is made on a fitted number that lies this close to its limit:
 # the fit is right to far more digits than these, and not to all of them.
+# So a slope in standard scores that is not 0 and smaller than this is not
+# told from 0. In the unit of the scores it could be any number: no fit.
 CLOSE = Fraction(1, 10**20)
 # The decimals of the fitted numbers in the output, and half a unit of the last.
 DECIMALS = 9
 HALF = Fraction(1, 2 * 10**DECIMALS)
 SEPARATED = "every {} detection scores at or below every {} one"
 NO_USE = "the score does not predict correctness"
-NOT_REACHED = "not reached within the validated range"
 NO_FIT = "the fit did not converge, so no threshold can be given"
+UNRESOLVED = (
+    "the fitted log odds change by less than 1e-20 over the spread of the "
+    "validated scores, which is below what the fit resolves: no fit is reported"
+)
 TOO_LARGE = "a fitted coefficient is beyond the largest float, so no fit is reported"
 CLOSE_SLOPE = (
     "the fitted slope is too close to 0.0000000005 to tell whether it is 0 "
@@ -44,11 +54,13 @@ def check(ok, message):
         raise ValueError(message)
 
 
-def text(value, name):
-    # Blank text holds no character that is printed, other than a space.
-    shown = isinstance(value, str) and any(c.isprintable() and c != " " for c in value)
-    check(shown, f"{name} must be non-empty text")
-    return value
+def form(value, what):
+    """Return a name in the one form that is compared, counted and written: NFC."""
+    text = unicodedata.normalize("NFC", value) if isinstance(value, str) else ""
+    ok = text.isprintable() and text == " ".join(text.split()) and not UNSEEN & {*text}
+    limits = f"1 to {LONGEST} characters that all show, with single spaces"
+    check(ok and 0 < len(text) <= LONGEST, f"{what} must be text of {limits}")
+    return text
 
 
 def number(value, name):
@@ -60,7 +72,7 @@ def number(value, name):
 
 def read_model(model):
     check(isinstance(model, dict), "model must be an object")
-    name, version = (text(model[key], f"model.{key}") for key in ("name", "version"))
+    name, version = (form(model[key], f"model.{key}") for key in ("name", "version"))
     settings = model["settings"]
     check(isinstance(settings, dict), "model.settings must be an object")
     # The settings are echoed, and each level is printed with a wider margin,
@@ -70,9 +82,7 @@ def read_model(model):
         inner = (x.values() if isinstance(x, dict) else x for x in layer)
         layer = [v for vs in inner for v in vs if isinstance(v, (dict, list, tuple))]
     check(not layer, f"model.settings is nested deeper than {DEPTH} levels")
-    # They also have to be values that JSON can hold: json.loads accepts NaN
-    # and Infinity, which are not.
-    try:
+    try:  # In process they may hold what JSON does not, such as NaN.
         json.dumps(settings, allow_nan=False)
     except (TypeError, ValueError):
         raise ValueError("model.settings must hold JSON values only") from None
@@ -154,14 +164,13 @@ def fit(exact, right, wrong):
 
     exact holds each score as the decimal that was written, in rising order.
     The sign is that of the mean correct score less the mean incorrect one,
-    which is the sign of the fitted slope, and it is exact. The fit is the
-    intercept, the slope and its standard error as fractions in the unit of
-    the scores, or None where Newton's method does not arrive.
+    which is the sign of the fitted slope, and it is exact: where it is 0 the
+    slope is 0. The fit is the intercept, the slope and its standard error as
+    fractions in the unit of the scores, or the reason why there is none.
 
     The fit is made on standard scores x = (score - mean) / spread, where
     spread is the largest distance of a score from the mean, so x lies from -1
-    to 1 whatever the unit and the size of the scores. The fitted slope gets
-    the exact sign: it is set to 0 where that sign is 0.
+    to 1 whatever the unit and the size of the scores.
     """
     correct, incorrect = (sum(exact[x] for x in xs) for xs in (right, wrong))
     mean = (correct + incorrect) / (len(right) + len(wrong))
@@ -180,9 +189,11 @@ def fit(exact, right, wrong):
     except ArithmeticError:  # No step from here: the sums are zero or too large.
         fitted = None
     if fitted is None:
-        return sign, spread, None
+        return sign, spread, NO_FIT
     a, b, error = map(Fraction, fitted)
-    slope = sign * max(sign * b, 0) / spread
+    if sign and sign * b < CLOSE:  # Too small to tell, or not of the exact sign.
+        return sign, spread, UNRESOLVED
+    slope = b / spread if sign else Fraction(0)
     return sign, spread, (a - slope * mean, slope, error / spread)
 
 
@@ -218,7 +229,7 @@ def threshold_for(target, line, limit, below, lowest):
 
 def analyze(d):
     check(isinstance(d, dict), "the input must be a JSON object")
-    model, species = read_model(d["model"]), text(d["species"], "species")
+    model, species = read_model(d["model"]), form(d["species"], "species")
     check(d["scale"] in ("logit", "confidence"), "scale must be logit or confidence")
     target = d["target_probability"]
     inside = type(target) is float and 0 < target < 1  # No whole number is.
@@ -241,20 +252,19 @@ def analyze(d):
     elif not unknown:
         exact = {x: Fraction(str(x)) for x in sorted({*right, *wrong})}
         sign, spread, line = fit(exact, right, wrong)
-        if line is None:
-            unknown.append(NO_FIT)
+        if isinstance(line, str):
+            unknown.append(line)
         else:
             try:  # Rounded as fractions, so a tie goes to the even digit.
                 result = tuple(float(round(v, DECIMALS)) for v in line)
             except OverflowError:
                 unknown.append(TOO_LARGE)
-    if result[1] is None:
-        pass  # No fit to judge.
-    elif sign > 0 and abs(line[1] - HALF) * spread <= CLOSE:
+    shown = result[1]  # The slope as it is reported: None without a fit.
+    if shown is not None and sign > 0 and abs(line[1] - HALF) * spread <= CLOSE:
         unknown.append(CLOSE_SLOPE)
-    elif sign <= 0 or result[1] == 0:  # The slope as it is reported.
-        findings.append(f"slope {result[1]} is at or below zero: {NO_USE}")
-    else:
+    elif shown is not None and (sign <= 0 or shown == 0):
+        findings.append(f"slope {shown} is at or below zero: {NO_USE}")
+    elif shown is not None:
         intercept, slope, _ = line
         goal = Fraction(str(target))
         # A validated score reaches the target when the fitted probability
@@ -273,9 +283,8 @@ def analyze(d):
             with decimal.localcontext(FIT):
                 top = 1 / (1 + (-Decimal(cut.numerator) / cut.denominator).exp())
             top = f"fitted probability {top:.9f} at the highest validated score {high}"
-            findings.append(
-                f"target_probability {target} is above the {top}: {NOT_REACHED}"
-            )
+            why = f"target_probability {target} is above the {top}"
+            findings.append(f"{why}: not reached within the validated range")
         else:
             at_lowest = reached[0] == low
             threshold = reached[0]
@@ -301,20 +310,32 @@ def analyze(d):
     )
 
 
+def load(text):
+    """Return the input from JSON text, with two things refused that json.loads lets by:
+    a key that one object holds twice, and a number that a float does not hold, such
+    as 1e-400, which it reads as 0, 1e400 as infinity and 0.10000000000000001 as 0.1."""
+
+    def one(pairs):
+        check(len(dict(pairs)) == len(pairs), "an object holds one key twice")
+        return dict(pairs)
+
+    def num(number):
+        x, digits = float(number), number.lower().partition("e")[0].strip("-0.")
+        ok = not digits or x * 0 == 0 != x and Fraction(number) == Fraction(str(x))
+        check(ok, f"a float does not hold the number {number[:25]}: 15 digits at most")
+        return x
+
+    return json.loads(text, object_pairs_hook=one, parse_float=num, parse_constant=num)
+
+
+# What a file, its JSON or the input can raise: each ends in one line of text.
+ERRORS = (OSError, ValueError, TypeError, LookupError, AttributeError, ArithmeticError)
+
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         sys.exit("Usage: python3 analyze.py INPUT.json")
     try:
-        payload = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-        print(json.dumps(analyze(payload), indent=2, allow_nan=False))
-    except (
-        OSError,
-        ValueError,
-        TypeError,
-        KeyError,
-        AttributeError,
-        ArithmeticError,
-        IndexError,
-        RecursionError,  # JSON nested deeper than Python reads.
-    ) as error:
+        result = analyze(load(Path(sys.argv[1]).read_text(encoding="utf-8")))
+        print(json.dumps(result, indent=2, allow_nan=False))
+    except (*ERRORS, RecursionError) as error:  # JSON nested deeper than Python reads.
         sys.exit(f"Input error: {error}")

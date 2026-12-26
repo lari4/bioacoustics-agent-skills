@@ -10,8 +10,9 @@ from itertools import groupby
 from pathlib import Path
 from statistics import NormalDist
 
-# An event as the helper reads it. The recording and the label are in NFC, the
-# times and the score are fractions, and a reference event has no score.
+# An event as the helper reads it. The recording and the label are names in
+# their one form, the times and the score are fractions, and a reference event
+# has no score.
 Event = namedtuple("Event", "recording label start end score")
 # A range for a number: what the error says, and the test. The helper only
 # compares times, scores and frequencies, so a range has no smallest size.
@@ -25,6 +26,10 @@ WHOLE = 10**15  # The largest channel and the largest source row.
 # The most pairs of a detection and a reference event within reach of each
 # other: each is compared, so events piled on the same seconds cost their product.
 MOST = 10**6
+LONGEST = 1000  # The characters of the name of a recording or of a label.
+# What str.isprintable() lets by and Unicode does not draw, and the blank U+2800.
+UNSEEN = {*"\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180f\u2800\u3164\uffa0"}
+UNSEEN |= {*map(chr, range(0xFE00, 0xFE10)), *map(chr, range(0xE0100, 0xE01F0))}
 
 
 def check(ok, message):
@@ -38,37 +43,36 @@ def number(value, name, rule, ok):
     return Fraction(str(value))
 
 
-def same(value, name):
-    """Return a recording or a label as it is compared and reported: in NFC.
+def form(value, what):
+    """Return a name in the one form that is compared, counted and written: NFC."""
+    text = unicodedata.normalize("NFC", value) if isinstance(value, str) else ""
+    ok = text.isprintable() and text == " ".join(text.split()) and not UNSEEN & {*text}
+    limits = f"1 to {LONGEST} characters that all show, with single spaces"
+    check(ok and 0 < len(text) <= LONGEST, f"{what} must be text of {limits}")
+    return text
 
-    Case and spaces are kept, so they tell two names apart.
-    """
-    seen = isinstance(value, str) and any(c.isprintable() and c != " " for c in value)
-    check(seen, f"{name} must be non-empty text")
-    return unicodedata.normalize("NFC", value)
 
-
-def read_events(events, name, scored):
+def read_events(events, kind, scored):
     """Yield an Event for each event of a list."""
-    check(isinstance(events, list), f"{name} must be a list of events")
+    check(isinstance(events, list), f"{kind} must be a list of events")
     for n, item in enumerate(events, 1):
-        check(isinstance(item, dict), f"{name} {n} must be an object")
-        names = [same(item[k], f"{name} {n}: {k}") for k in ("recording", "label")]
+        check(isinstance(item, dict), f"{kind} {n} must be an object")
+        names = [form(item[k], f"{kind} {n}: {k}") for k in ("recording", "label")]
         start, end = (
-            number(item[key], f"{name} {n}: {key}", *SECONDS)
+            number(item[key], f"{kind} {n}: {key}", *SECONDS)
             for key in ("start_s", "end_s")
         )
-        check(start < end, f"{name} {n}: start_s must be below end_s")
-        score = number(item["score"], f"{name} {n}: score", *SCORE) if scored else None
+        check(start < end, f"{kind} {n}: start_s must be below end_s")
+        score = number(item["score"], f"{kind} {n}: score", *SCORE) if scored else None
         # The other keys of the shared event format take no part in the
         # matching. One that is present and not null is checked all the same.
         for key, rule in (("low_hz", HERTZ), ("high_hz", HERTZ), ("score", SCORE)):
             if item.get(key) is not None:
-                number(item[key], f"{name} {n}: {key}", *rule)
+                number(item[key], f"{kind} {n}: {key}", *rule)
         for key in ("channel", "source_row"):
             whole = type(item.get(key)) is int and 0 <= item[key] <= WHOLE
             ok = item.get(key) is None or whole
-            check(ok, f"{name} {n}: {key} must be a whole number from 0 to 1e15")
+            check(ok, f"{kind} {n}: {key} must be a whole number from 0 to 1e15")
         yield Event(*names, start, end, score)
 
 
@@ -142,13 +146,13 @@ def match_events(reference, detections, overlap, onset):
     groups = {}  # Only an event of the same recording and label can be taken.
     for j, r in enumerate(reference):
         groups.setdefault(r[:2], []).append((at(r.start), reach(r), j))
-    for name, group in groups.items():
+    for key, group in groups.items():
         group.sort()
         size = 1 << len(group).bit_length()
         top = [-math.inf] * size + [far for _, far, _ in group] + [-math.inf] * size
         for k in range(size - 1, 0, -1):
             top[k] = max(top[2 * k], top[2 * k + 1])
-        groups[name] = (group, top[: 2 * size])
+        groups[key] = (group, top[: 2 * size])
     taken, hits, pairs = set(), [False] * len(detections), 0
     # Highest score first; of equal scores the earlier start, then the earlier end.
     turns = sorted(enumerate(detections), key=lambda x: (-x[1].score, x[1][2:4]))
@@ -206,8 +210,7 @@ def average_precision(scored, total):
 def metrics(scored, total, threshold, z):
     """Return the results for (score, hit) pairs and a number of reference events."""
     found = counts(scored, total, threshold)
-    tp, fp = found["true_positives"], found["false_positives"]
-    fn = found["false_negatives"]
+    tp, fp, fn = found.values()
     precision = tp / (tp + fp) if tp + fp else None
     recall, average = None, None
     if total:
@@ -283,20 +286,32 @@ def analyze(d):
     )
 
 
+def load(text):
+    """Return the input from JSON text, with two things refused that json.loads lets by:
+    a key that one object holds twice, and a number that a float does not hold, such
+    as 1e-400, which it reads as 0, 1e400 as infinity and 0.10000000000000001 as 0.1."""
+
+    def one(pairs):
+        check(len(dict(pairs)) == len(pairs), "an object holds one key twice")
+        return dict(pairs)
+
+    def num(number):
+        x, digits = float(number), number.lower().partition("e")[0].strip("-0.")
+        ok = not digits or x * 0 == 0 != x and Fraction(number) == Fraction(str(x))
+        check(ok, f"a float does not hold the number {number[:25]}: 15 digits at most")
+        return x
+
+    return json.loads(text, object_pairs_hook=one, parse_float=num, parse_constant=num)
+
+
+# What a file, its JSON or the input can raise: each ends in one line of text.
+ERRORS = (OSError, ValueError, TypeError, LookupError, AttributeError, ArithmeticError)
+
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         sys.exit("Usage: python3 analyze.py INPUT.json")
     try:
-        payload = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-        print(json.dumps(analyze(payload), indent=2, allow_nan=False))
-    except (
-        OSError,
-        ValueError,
-        TypeError,
-        KeyError,
-        AttributeError,
-        ArithmeticError,
-        IndexError,
-        RecursionError,  # JSON nested deeper than Python reads.
-    ) as error:
+        result = analyze(load(Path(sys.argv[1]).read_text(encoding="utf-8")))
+        print(json.dumps(result, indent=2, allow_nan=False))
+    except (*ERRORS, RecursionError) as error:  # JSON nested deeper than Python reads.
         sys.exit(f"Input error: {error}")

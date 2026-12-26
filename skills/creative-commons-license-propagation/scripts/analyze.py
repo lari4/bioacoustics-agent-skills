@@ -5,10 +5,12 @@ import re
 import sys
 import unicodedata
 from collections import Counter, namedtuple
+from fractions import Fraction
 from functools import partial
 from pathlib import Path
 
-VERSIONS = ("2.0", "2.5", "3.0", "4.0")  # Of the six licences; CC0 has 1.0 only.
+# The versions of the six licences: a later one is the greater text. CC0 has 1.0.
+VERSIONS = ("2.0", "2.5", "3.0", "4.0")
 # The adapter's licence chart. A row is the licence of a record and a column the
 # outbound licence of a modified copy: g allowed, y permitted and not recommended,
 # x not allowed. A share-alike row holds for the same or a later version only.
@@ -36,10 +38,7 @@ CONDITIONS = {
 # A recognized licence: its name as reported, such as CC BY-NC 4.0, the code of
 # its row in the chart and its version.
 License = namedtuple("License", "name code version")
-# The parts of a licence code or of a language after the first. The *+ gives
-# nothing back: a long text that is no licence would cost up to 100 bytes a
-# character while the group is tried again with one part less each time.
-PARTS = r"(?:-[a-z]+)*+"
+PARTS = r"(?:-[a-z]+)*"  # Of a licence code or of a language, after the first.
 SITE = r"(?:https?:)?//(?:www\.)?creativecommons\.org/"
 PAGE = rf"(?:/(?P<version>[0-9.]+))?(?:/(?:deed|legalcode)(?:\.[a-z]+{PARTS})?)?/?"
 URL = re.compile(SITE + r"(?:licenses/(?P<code>[a-z-]+)|publicdomain/zero)" + PAGE)
@@ -56,7 +55,11 @@ WHY = {  # What a conflict says; {} is the share of the records it holds for.
     "licence fit no single outbound licence",
     "missing-recordist": "attribution: {} have no recordist to credit",
 }
-ID_ERROR = "id must be non-empty text or a whole number from 0 to 1e15"
+ID_RANGE = "id as a whole number must be from 0 to 1e15"  # Exact in a float.
+LONGEST = 1000  # The characters of a name: an id, a recordist, a licence.
+# What str.isprintable() lets by and Unicode does not draw, and the blank U+2800.
+UNSEEN = {*"\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180f\u2800\u3164\uffa0"}
+UNSEEN |= {*map(chr, range(0xFE00, 0xFE10)), *map(chr, range(0xE0100, 0xE01F0))}
 UNCHECKED = (
     "outbound licence: not declared, so {} of {} records were not checked against one"
 )
@@ -67,24 +70,25 @@ def check(ok, message):
         raise ValueError(message)
 
 
-def visible(value):
-    """Say whether a value is text with a printable character other than a space."""
-    return isinstance(value, str) and any(c.isprintable() and c != " " for c in value)
+def form(value, what):
+    """Return a name in the one form that is compared, counted and written: NFC."""
+    text = unicodedata.normalize("NFC", value) if isinstance(value, str) else ""
+    ok = text.isprintable() and text == " ".join(text.split()) and not UNSEEN & {*text}
+    limits = f"1 to {LONGEST} characters that all show, with single spaces"
+    check(ok and 0 < len(text) <= LONGEST, f"{what} must be text of {limits}")
+    return text
 
 
-def optional_text(value, name):
-    check(value is None or visible(value), f"{name} must be non-empty text, or null")
-    return value
+def optional(value, what):
+    return None if value is None else form(value, what)
 
 
 def read(value):
     """Return a License and None, or None and what is wrong with the value."""
     if value is None:
         return None, "missing"
-    # Each run of white space is one space. The letters of a licence are
-    # ASCII: a long s or a Kelvin sign that lower case turns into s or k is not.
-    spaced = " ".join(value.split())
-    folded = spaced.lower() if spaced.isascii() else ""
+    # ASCII only: lower case turns a long s into s and a Kelvin sign into k.
+    folded = value.lower() if value.isascii() else ""
     found = URL.fullmatch(folded) or NAME.fullmatch(folded)
     code, version = (found["code"] or "cc0", found["version"]) if found else ("", "")
     if code in ADAPTER and version in (("1.0",) if code == "cc0" else VERSIONS):
@@ -95,18 +99,13 @@ def read(value):
     return None, "not recognized"
 
 
-def later(version, than):
-    """Say whether a version of the six licences is the other one or a later one."""
-    return VERSIONS.index(version) >= VERSIONS.index(than)
-
-
 def read_use(use):
     """Return the three flags of the intended use and its outbound licence."""
     check(isinstance(use, dict), "intended_use must be an object")
     flags = [use[key] for key in ("commercial", "modify", "redistribute")]
     ok = all(type(flag) is bool for flag in flags)
     check(ok, "commercial, modify and redistribute must each be true or false")
-    return (*flags, optional_text(use.get("outbound_license"), "outbound_license"))
+    return (*flags, optional(use.get("outbound_license"), "outbound_license"))
 
 
 def read_records(records):
@@ -114,7 +113,7 @@ def read_records(records):
 
     The first two are by licence: the records that hold it, and those of them
     that need a name to credit and have no recordist. The third is by what is
-    wrong with a licence, and then by the licence as it was written.
+    wrong with a licence, and then by that licence, null when there is none.
     """
     check(isinstance(records, list) and records, "records must be a non-empty list")
     seen = set()
@@ -122,17 +121,17 @@ def read_records(records):
     for number, row in enumerate(records, 1):
         where = f"records {number}"
         check(isinstance(row, dict), f"{where} must be an object")
-        ident, licence, recordist = row["id"], row["license"], row["recordist"]
-        whole = type(ident) is int and 0 <= ident <= 10**15  # Exact in a float.
-        check(whole or visible(ident), f"{where}: {ID_ERROR}")
-        # Two spellings that Unicode defines as the same text are one id.
-        same = ident if whole else unicodedata.normalize("NFC", ident)
-        check(same not in seen, f"{where}: id {show(ident)} is listed twice")
-        seen.add(same)
-        optional_text(recordist, f"{where}: recordist")
-        found, problem = read(optional_text(licence, f"{where}: license"))
+        ident, recordist = row["id"], optional(row["recordist"], f"{where}: recordist")
+        if type(ident) is int:
+            check(0 <= ident <= 10**15, f"{where}: {ID_RANGE}")
+        else:
+            ident = form(ident, f"{where}: id")
+        check(ident not in seen, f"{where}: id {show(ident)} is listed twice")
+        seen.add(ident)
+        licence = optional(row["license"], f"{where}: license")
+        found, problem = read(licence)
         if problem:
-            odd.setdefault(problem, Counter())[show(licence)] += 1
+            odd.setdefault(problem, Counter())[licence] += 1
             continue
         held[found] += 1
         if recordist is None and found.code != "cc0":
@@ -156,12 +155,12 @@ def conflicts(held, nameless, commercial, modify, share, out):
         count = held[licence]
         if commercial and "nc" in parts:
             rows.append(("commercial-use", name, count))
-        if modify and "nd" in parts and (share or not later(version, "4.0")):
+        if modify and "nd" in parts and (share or version < "4.0"):
             rows.append(("modified-sharing" if share else "modification", name, count))
         elif modify and share and out:
             cell = ADAPTER[code][COLUMNS.index(out.code)]
             if "sa" in parts and out.code == code:
-                cell = "g" if later(out.version, version) else "x"
+                cell = "g" if out.version >= version else "x"
             if cell != "g":
                 rows.append((CELLS[cell], name, count))
         elif modify and share and "sa" in parts and len(alike) == 2:
@@ -190,10 +189,11 @@ def analyze(d):
         WHY[rule].format(f"{n} of {total} records under {name}", out=out and out.name)
         for rule, name, n in rows
     ]
-    for kind in ("missing", "not recognized", "without a version"):
-        if strings := odd.get(kind):
-            share_of = f"{sum(strings.values())} of {total} records"
-            reasons.append(f"licence {kind}: {share_of}: {', '.join(sorted(strings))}")
+    # What is wrong, then each licence, by code points before it is put in quotes.
+    for kind, strings in sorted(odd.items()):
+        share_of = f"{sum(strings.values())} of {total} records"
+        written = ", ".join(map(show, sorted(strings, key=str)))
+        reasons.append(f"licence {kind}: {share_of}: {written}")
     if declared is None and unchecked:
         reasons.append(UNCHECKED.format(unchecked, total))
     elif share and declared is not None and out_problem:
@@ -211,20 +211,32 @@ def analyze(d):
     )
 
 
+def load(text):
+    """Return the input from JSON text, with two things refused that json.loads lets by:
+    a key that one object holds twice, and a number that a float does not hold, such
+    as 1e-400, which it reads as 0, 1e400 as infinity and 0.10000000000000001 as 0.1."""
+
+    def one(pairs):
+        check(len(dict(pairs)) == len(pairs), "an object holds one key twice")
+        return dict(pairs)
+
+    def num(number):
+        x, digits = float(number), number.lower().partition("e")[0].strip("-0.")
+        ok = not digits or x * 0 == 0 != x and Fraction(number) == Fraction(str(x))
+        check(ok, f"a float does not hold the number {number[:25]}: 15 digits at most")
+        return x
+
+    return json.loads(text, object_pairs_hook=one, parse_float=num, parse_constant=num)
+
+
+# What a file, its JSON or the input can raise: each ends in one line of text.
+ERRORS = (OSError, ValueError, TypeError, LookupError, AttributeError, ArithmeticError)
+
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         sys.exit("Usage: python3 analyze.py INPUT.json")
     try:
-        payload = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-        print(json.dumps(analyze(payload), indent=2, allow_nan=False))
-    except (
-        OSError,
-        ValueError,
-        TypeError,
-        KeyError,
-        AttributeError,
-        ArithmeticError,
-        IndexError,
-        RecursionError,  # JSON nested deeper than Python reads.
-    ) as error:
+        result = analyze(load(Path(sys.argv[1]).read_text(encoding="utf-8")))
+        print(json.dumps(result, indent=2, allow_nan=False))
+    except (*ERRORS, RecursionError) as error:  # JSON nested deeper than Python reads.
         sys.exit(f"Input error: {error}")

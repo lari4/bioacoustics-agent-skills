@@ -48,16 +48,40 @@ the other one is missed. The helper has no limit of its own.
 Either list may be empty. If both are, there is no label to evaluate and the
 outcome is `undetermined`.
 
-Events match only within one recording and one label. Two spellings that
-Unicode defines as the same text, such as `é` as one character and as `e`
-with a combining accent, are one name: the helper compares names in Unicode
-normal form C (NFC) and reports them in that form. Nothing else is changed, so
-case and spaces tell names apart: `song`, `Song` and `song ` are three labels.
-Times count from the start of the recording.
+Events match only within one recording and one label. Times count from the
+start of the recording.
+
+A `recording` and a `label` are names, and a name has one form: 1 to 1000
+characters that all show, with single spaces between its words and none at its
+ends. A character shows when Python's `str.isprintable()` says so. Letters,
+marks, numbers, punctuation and symbols show, and of all spaces only the plain
+one, U+0020. A tab, a line end, a no-break space, a zero-width space, a
+character for private use and every control or format character do not show.
+Neither do the characters that Unicode does not draw and that Python still
+calls printable (the grapheme joiner U+034F, the variation selectors, the
+Hangul fillers and the Khmer inherent vowels), nor the blank Braille pattern
+U+2800.
+A name in any other form is malformed, and the helper does not trim or repair
+it: `song ` with a space at its end is not read as `song`. Which characters
+show is what the Python that runs the helper knows, so a character newer than
+its Unicode tables does not show.
+
+The helper makes one change to a name. It reads it in Unicode normal form C
+(NFC), so that two spellings that Unicode defines as the same text, such as
+`é` as one character and as `e` with a combining accent, are one name. The
+1000 characters are counted in that form, and `labels`, `recordings` and
+`reasons` carry it. Case and the letters themselves tell names apart: `song`,
+`Song` and `so ng` are three labels.
 
 A number is read as the decimal that is written, so 0.1 is one tenth. The
 ranges have no smallest size: the helper only compares times and scores, and
 two that differ in the last digit of a float are different.
+
+The command reads the file more strictly than JSON asks. A key that one
+object holds twice is malformed, and so is a number with a decimal point or
+an exponent that a floating-point number does not hold, such as `1e-400`,
+`1e400` or `0.10000000000000001`. The rule is under "Helper" in
+`docs/skill-contract.md` of this repository.
 
 The other keys of the shared event format are optional in an event and may be
 `null`: `low_hz`, `high_hz`, `channel`, `source_row`, and `score` on a
@@ -68,17 +92,18 @@ of at most 1e9 in size, a score is a number of at most 1e12 in size, and a
 channel or a source row is a whole number from 0 to 1e15.
 
 These are malformed: `reference` or `detections` that is not a list; an event
-that is not an object; a `recording` or `label` that is not text or is blank,
-which means that it holds no printable character other than a space; a time
-that is not a number or is outside its range; `start_s` not below `end_s`; a
-detection whose `score` is missing, not a number or outside its range; an
-optional key of an event that is neither `null` nor as given above; a `match`
-that is not an object, has an unknown `method` or lacks a key of its method; a
-threshold, tolerance, level or minimum outside the range given above. A
-number outside its range is malformed wherever the event stands in its list.
+that is not an object; a `recording` or `label` that is not text or is not in
+the form of a name given above; a time that is not a number or is outside its
+range; `start_s` not below `end_s`; a detection whose `score` is missing, not
+a number or outside its range; an optional key of an event that is neither
+`null` nor as given above; a `match` that is not an object, has an unknown
+`method` or lacks a key of its method; a threshold, tolerance, level or
+minimum outside the range given above. A number outside its range is malformed
+wherever the event stands in its list.
 
-An event without a label is malformed here. A converted Raven table has
-`null` labels when no label column was named. Give those events a label first.
+An event without a label is malformed here. `annotation-format-conversion`
+writes a `null` label for a blank label cell, and for every event of a Raven
+table when no label column was named. Give those events a label first.
 
 Follow `examples/input.json`.
 
@@ -146,6 +171,9 @@ an input with more is malformed input, with the message "more than 1000000
 pairs of events are within reach". Split such an input by recording or by
 label and evaluate each part.
 
+The output grows in proportion to the input as well. A label is written once
+in `labels` and in at most two reasons, and a recording once in `recordings`.
+
 The output holds:
 
 - `labels`: an object with one entry per label that occurs in either list, in
@@ -184,7 +212,10 @@ The outcome is decided label by label. The pooled values do not enter it. The
 outcomes are:
 
 - `finding`: for at least one label, a precision or a recall that has a value
-  is below its declared minimum. Each such label is named in `reasons`. The
+  is below its declared minimum. Each such label is named in `reasons`, as
+  Python writes text: in single quotes, or in double quotes when the label
+  holds a single quote and no double one, with a backslash before a
+  backslash, and before a single quote of a label that holds both kinds. The
   value compared is the number in the result, which is the float nearest to
   the ratio of the two counts. A minimum copied from a result, such as
   0.7142857142857143 for 5 of 7, is therefore met by that result. `reasons`
@@ -243,7 +274,7 @@ reference lacks has no recall.
 
 ## Gotchas
 
-- Twelve rows of `references/sources.md` are marked `no`. No source read
+- Thirteen rows of `references/sources.md` are marked `no`. No source read
   states how to match by score under the `onset_offset` rule, which detection
   goes first and which reference event wins in a tie, that F1 has no value
   when precision or recall has none, the two edge cases of average precision,
@@ -251,9 +282,10 @@ reference lacks has no recall.
   The pooled average precision carries a definition from classification over
   to events. That events within a recording make the intervals too narrow was
   not read in a source either. Which type and range an optional key of an
-  event has, the ranges of the other numbers, the comparison of names in NFC,
-  the 256 binary places of average precision and the largest number of pairs
-  of events within reach are this helper's own rules.
+  event has, the ranges of the other numbers, the form of a name, the 256
+  binary places of average precision, the largest number of pairs of events
+  within reach and what the command refuses when it reads the file are this
+  helper's own rules.
 - Precision on a curated test set does not transfer to the field. In one
   published illustration the same classifier, with the same sensitivity and
   specificity, has a precision of 0.6 where half the cases are positive and
@@ -281,8 +313,9 @@ reference lacks has no recall.
   give other counts. Detectors that give few distinct scores make such ties
   common. The COCO code takes equal scores in the order of its input, so its
   counts can differ from these and can change when the rows are sorted.
-- Names are not cleaned. `Song`, `song` and `song ` with a space at the end
-  are three labels, and `a.wav` and `A.WAV` are two recordings. Only the two
+- Names are not cleaned. `Song` and `song` are two labels, and `a.wav` and
+  `A.WAV` are two recordings. A name with a space at an end, with two spaces
+  in a row or with a tab is malformed input and is not repaired. Only the two
   Unicode spellings of one accented letter are read as the same. Bring the
   names of both lists to one spelling before the check.
 - The offset tolerance is fixed. sed_eval allows the larger of a collar and

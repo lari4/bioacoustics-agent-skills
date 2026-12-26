@@ -42,6 +42,12 @@ a pair that is not two numbers. One pair, two pairs, and pairs that all have
 the same reference time are well formed and give `undetermined`, unless the
 two pairs show a clock that does not advance, which is a `finding`.
 
+The command reads the file more strictly than JSON asks. A key that one
+object holds twice is malformed, and so is a number with a decimal point or
+an exponent that a floating-point number does not hold, such as `1e-400`,
+`1e400` or `0.10000000000000001`. The rule is under "Helper" in
+`docs/skill-contract.md` of this repository.
+
 Follow `examples/input.json`.
 
 ## Procedure
@@ -79,10 +85,11 @@ every 20000 s, which is 50 parts per million.
 The helper fits the least-squares line `t_other = a + rate * t_reference`. It
 reads each time and the limit as the decimal number that was written and
 computes in exact fractions. Whole seconds of epoch time then lose nothing, and
-a worst residual of 0.2 s does not exceed a limit written as 0.2. This holds for
-a number of up to 15 significant digits, which is epoch seconds with five
-decimals. A longer number is read as the shortest decimal that gives the same
-float. The output holds:
+a worst residual of 0.2 s does not exceed a limit written as 0.2. A number of
+up to 15 significant digits, which is epoch seconds with five decimals, is
+always read so. The command refuses a longer number unless it equals the
+shortest decimal that gives the same float. `analyze` called in process takes
+a float for that shortest decimal. The output holds:
 
 - `span_s`: the reference time from the first sync event to the last.
 - `offset_at_first_event_s`: fitted `t_other` minus `t_reference` at the earliest
@@ -146,20 +153,25 @@ t_reference = t_first
     + (t_other - t_first - offset_at_first_event_s) / (1 + drift_ppm / 1e6)
 ```
 
-The divisor is the fitted rate. Apply the formula only when `drift_ppm` is a
-number and the outcome is not a `finding`. The rate is then above zero, so the
-division is defined, and a later time of the other clock gives a later
-reference time. Where the pairs span 0 s of reference time, as one pair does,
-`drift_ppm` and `offset_at_first_event_s` are `null`: no line was fitted, and
-there is nothing to convert with.
+The divisor is the rate that `drift_ppm` gives. Apply the formula only when
+`drift_ppm` is a number and the outcome is not a `finding`. The rate is then
+above zero, so the division is defined, and a later time of the other clock
+gives a later reference time. Where the pairs span 0 s of reference time, as
+one pair does, `drift_ppm` and `offset_at_first_event_s` are `null`: no line
+was fitted, and there is nothing to convert with.
 
-The formula takes the numbers of the output, and `drift_ppm` is rounded to six
-decimals, so its rate is within 5e-13 of the fitted one. A converted time is
-then off by up to 5e-13 s for each second between it and the first sync
-event, divided by the rate: half a microsecond after a million seconds, which
-is 11.6 days, and 43 microseconds after a thousand days. The residuals do not
-have this error: the helper computes them from the fitted rate itself. Where
-it matters, fit shorter periods.
+The formula takes two numbers of the output, and both are rounded:
+`offset_at_first_event_s` is the float nearest to the fitted offset, and
+`drift_ppm` keeps six decimals. A time converted with them can therefore be
+off the fitted line, and this skill states no bound for the difference. The
+first rounding is coarser for a larger offset, such as the one between a
+clock that counts from 0 and a clock in epoch seconds. The second adds up
+with the time since the first sync event. The residuals have neither: the
+helper computes them from the fitted line itself.
+
+Where the difference could matter, do not convert with the output. Fit the
+line again from the pairs in exact arithmetic, with the formulas in
+`references/sources.md`, and convert with its offset and rate.
 
 Return the pairs and where they came from, any travel-time correction, the limit
 and why you chose it, and the whole output. An `undetermined` outcome is a result
@@ -176,9 +188,8 @@ checked.
 ## Gotchas
 
 - Two rows of `references/sources.md` are marked `no`: the range of the times
-  and of the limit, and how far a time converted with the reported drift can
-  be off. No source states either. The first is a rule of this helper and the
-  second is arithmetic on its rounding, both checked by its tests.
+  and of the limit, and what the command refuses when it reads the file. No
+  source states either. Both are rules of this helper, checked by its tests.
 - An acoustic sync event includes travel time: about two thirds of a second per
   kilometre in sea water. Uncorrected, it enters the offset in full.
 - Least squares pulls the line towards a wrong pair, so its residual is smaller

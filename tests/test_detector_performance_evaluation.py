@@ -6,16 +6,20 @@ tests/test_input_checks.py.
 """
 
 import itertools
+import json
 import math
 import random
+import tempfile
 import unicodedata
 from collections import Counter
 from fractions import Fraction
+from pathlib import Path
 
 from test_input_checks import (
     EVENT_KEYS,
     REQUIRED_EVENT_KEYS,
     InputCheckTests,
+    command,
     example_input,
     example_output,
     load,
@@ -72,6 +76,23 @@ def wilson_limits(hits, n, level):
     return [round((-b - root) / (2 * a), 6), round((-b + root) / (2 * a), 6)]
 
 
+def is_name(text):
+    """Say whether text is a name, by a second writing of the rule of SKILL.md.
+
+    The helper asks str.isprintable and compares the text with its words
+    joined by single spaces. Here the text is cut at every space (U+0020). No
+    part may be empty, which a space at an end or two in a row would make it,
+    and every character of a part is a letter, a mark, a number, a
+    punctuation mark or a symbol by its Unicode category (L, M, N, P, S). The
+    1000 characters are counted in normal form C, the form the helper reads.
+    """
+    text = unicodedata.normalize("NFC", text)
+    return 0 < len(text) <= 1000 and all(
+        part and all(unicodedata.category(c)[0] in "LMNPS" for c in part)
+        for part in text.split(" ")
+    )
+
+
 class DetectorPerformanceEvaluationTests(InputCheckTests):
     """Event-level precision and recall of a detector against reference events."""
 
@@ -82,6 +103,9 @@ class DetectorPerformanceEvaluationTests(InputCheckTests):
         "precision recall f1 precision_interval recall_interval average_precision"
     ).split()
     IOU = {"method": "iou", "threshold": 0.5}
+    NOT_A_NAME = (
+        "must be text of 1 to 1000 characters that all show, with single spaces"
+    )
 
     @staticmethod
     def event(start, end, label="song", score=None, recording="a.wav"):
@@ -593,9 +617,10 @@ class DetectorPerformanceEvaluationTests(InputCheckTests):
         self.assertEqual(self.counts(output["recordings"]["a.wav"]), [0, 0, 1])
         self.assertEqual(self.counts(output["recordings"]["b.wav"]), [0, 1, 0])
         # By hand: the same second under another label is one missed song and
-        # one false detection of the other label, also where only the case or
-        # a space differs: labels are compared as written.
-        for other in ("call", "Song", "song "):
+        # one false detection of the other label, also where only the case, a
+        # space between two words or a letter that looks the same differs
+        # (the long s, U+017F): labels are compared as written.
+        for other in ("call", "Song", "so ng", "\u017fong"):
             with self.subTest(other=other):
                 output = self.evaluate(
                     [event(1, 2, "song")], [event(1, 2, other, score=0.9)]
@@ -1049,23 +1074,22 @@ class DetectorPerformanceEvaluationTests(InputCheckTests):
         )
         # Property, on generated names: an event named in NFD and a detection
         # named in NFC are in one recording and have one label, so the
-        # detection is true, and both names are reported once, in NFC. The
-        # names mix letters with and without a composed form, letters whose
-        # case folding is longer than the letter, combining marks in any
-        # order, and spaces of several kinds.
+        # detection is true, and both names are written once, in NFC. A name
+        # is one to three words with single spaces between them. The words
+        # mix letters with and without a composed form, letters whose case
+        # folding is longer than the letter, Hangul jamo that NFC joins, a
+        # letter above U+FFFF, both quotes, a backslash and combining marks
+        # in any order.
         letters = "aeoAO\u00e9\u00c5\u01c6\u1e9b\u212b\u2126\u00df\u0149\ufb01\u0390"
+        letters += "\u1100\u1161\U0001f426'\"\\"
         marks = "\u0301\u0308\u0323\u0345\u0327\u031b"
-        spaces = " \u00a0\u2003\u3000\t\u200b"
         rng = random.Random(15)
         differing = 0
         for number in range(300):
-            kinds = [letters, letters, marks, marks, spaces]
-            name = "x" + "".join(
-                rng.choice(rng.choice(kinds)) for _ in range(rng.randint(1, 8))
-            )
+            words = [rng.choices(letters + marks, k=rng.randint(0, 5)) for _ in "123"]
+            name = " ".join("x" + "".join(word) for word in words[rng.randint(0, 2) :])
+            self.assertTrue(is_name(name), name)
             differing += nfc(name) != nfd(name)
-            # The form is a fixed point.
-            self.assertEqual(nfc(nfc(name)), nfc(name))
             data = self.case(
                 reference=[event(1, 2, nfd(name), recording=nfd(name))],
                 detections=[event(1, 2, nfc(name), 0.9, nfc(name))],
@@ -1076,47 +1100,201 @@ class DetectorPerformanceEvaluationTests(InputCheckTests):
                 self.assertEqual(list(output["labels"]), [nfc(name)])
                 self.assertEqual(list(output["recordings"]), [nfc(name)])
                 # The name as it was generated, in neither form, is the same
-                # name again.
-                data["detections"][0].update(label=name, recording=name)
-                self.assertEqual(analyze(data), output)
+                # name again, and so is the name that the helper wrote: the
+                # form of a form is that form.
+                for again in (name, *output["labels"]):
+                    data["detections"][0].update(label=again, recording=again)
+                    self.assertEqual(analyze(data), output)
         # The loop must not pass because the two forms were the same.
         self.assertGreater(differing, 100)
-        # Case and spaces are kept, and so is a letter that only looks the
-        # same. By construction: nine labels on one second, and a detection
-        # of the first one alone: nine labels, 1 true and 8 missed.
-        names = ["song", "Song", "SONG", "song ", " song", "so ng"]
-        names += ["so\u00a0ng", "\u017fong", "\uff53ong"]
+        # Case is kept, and so are a space between two words and a letter
+        # that only looks the same: the long s, a fullwidth s and a Cyrillic
+        # o. By construction: eight labels on one second, and a detection of
+        # the first one alone: eight labels, 1 true and 7 missed.
+        names = ["song", "Song", "SONG", "so ng", "s ong"]
+        names += ["\u017fong", "\uff53ong", "s\u043eng"]
         output = self.evaluate(
             [event(1, 2, name) for name in names], [event(1, 2, "song", 0.9)]
         )
         self.assertEqual(sorted(output["labels"]), sorted(names))
-        self.assertEqual(self.counts(output["pooled"]), [1, 0, 8])
+        self.assertEqual(self.counts(output["pooled"]), [1, 0, 7])
         self.assertEqual(self.counts(output["labels"]["song"]), [1, 0, 0])
 
-    def test_a_name_without_a_printable_character_is_blank(self):
+    def test_a_name_in_any_other_form_is_malformed(self):
         analyze = load(self.NAME)
         good = self.event(1, 2, score=0.9)
-        # Spaces of every kind, control and format characters, a character
-        # for private use and half of a surrogate pair: none is printable.
-        unseen = " \t\n\r\u00a0\u2003\u3000\u2028\u200b\ufeff\u00ad"
-        unseen += "\x00\x1f\x7f\ue000\ud800"
-        for ch in unseen:
-            self.assertTrue(ch == " " or not ch.isprintable(), repr(ch))
+        # By hand, one case for each part of the rule of SKILL.md: a name is
+        # 1 to 1000 characters that all show, with single spaces between its
+        # words and none at its ends. U+0958 is a letter that normal form C
+        # writes as two code points, and U+FFFF is no character.
+        self.assertEqual(unicodedata.normalize("NFC", "\u0958"), "\u0915\u093c")
+        cases = [
+            (False, "no character", ""),
+            (False, "a space alone", " "),
+            (False, "a space at the start", " song"),
+            (False, "a space at the end", "song "),
+            (False, "two spaces in a row", "so  ng"),
+            (False, "a tab", "so\tng"),
+            (False, "a line feed", "song\n"),
+            (False, "a carriage return", "song\r"),
+            (False, "a no-break space", "so\u00a0ng"),
+            (False, "an em space", "so\u2003ng"),
+            (False, "an ideographic space", "so\u3000ng"),
+            (False, "a line separator", "so\u2028ng"),
+            (False, "a zero-width space", "so\u200bng"),
+            (False, "a zero-width joiner", "so\u200dng"),
+            (False, "a byte-order mark", "\ufeffsong"),
+            (False, "a soft hyphen", "so\u00adng"),
+            (False, "a right-to-left override", "\u202esong"),
+            (False, "a null character", "so\x00ng"),
+            (False, "an escape character", "so\x1bng"),
+            (False, "a delete character", "song\x7f"),
+            (False, "a character for private use", "so\ue000ng"),
+            (False, "half of a surrogate pair", "so\ud800ng"),
+            (False, "a code point that is no character", "so\uffffng"),
+            (False, "1001 characters", "x" * 1001),
+            (False, "1001 accented letters in 2002 code points", "e\u0301" * 1001),
+            (False, "501 letters that NFC writes as 1002", "\u0958" * 501),
+            (True, "one character", "x"),
+            (True, "a space between two words", "so ng"),
+            (True, "1000 characters", "x" * 1000),
+            (True, "1000 accented letters in 2000 code points", "e\u0301" * 1000),
+            (True, "500 letters that NFC writes as 1000", "\u0958" * 500),
+            (True, "a letter above U+FFFF", "\U0001f426"),
+            (True, "both quotes and a backslash", "it's \"so\\ng\""),
+        ]
+        # Property, on generated text: the helper takes a text as a name when
+        # the second writing of the rule, is_name above, does, and for no
+        # other. The texts mix what shows with what does not.
+        shown = "abX e\u0301\u0345\u00e9\u212b\u00df\u1100\u1161\U0001f426'\"\\"
+        unseen = "  \t\n\r\u00a0\u2003\u3000\u2028\u200b\ufeff\u00ad"
+        unseen += "\x00\x7f\ue000\ud800"
         rng = random.Random(16)
-        for number in range(100):
-            blank = "".join(rng.choice(unseen) for _ in range(rng.randint(0, 6)))
-            place = rng.randint(0, len(blank))
+        for number in range(400):
+            letters = shown if number % 2 else shown + unseen
+            text = "".join(rng.choice(letters) for _ in range(rng.randint(0, 6)))
+            cases.append((is_name(text), f"generated text {number}", text))
+        names = sum(ok for ok, _, _ in cases)
+        self.assertGreater(names, 100)
+        self.assertGreater(len(cases) - names, 100)
+        for ok, label, text in cases:
+            self.assertEqual(is_name(text), ok, label)
             for key in ("recording", "label"):
                 for rows in ("reference", "detections"):
-                    with self.subTest(number, blank=blank, key=key, rows=rows):
-                        data = self.case(**{rows: [good, dict(good, **{key: blank})]})
-                        text = f"^{rows} 2: {key} must be non-empty text$"
-                        with self.assertRaisesRegex(ValueError, text):
-                            analyze(data)
-                        # One printable character anywhere makes it a name.
-                        name = blank[:place] + "x" + blank[place:]
-                        data[rows][1][key] = name
-                        self.assert_form(analyze(data))
+                    data = self.case(**{rows: [good, dict(good, **{key: text})]})
+                    with self.subTest(label, key=key, rows=rows):
+                        if not ok:
+                            message = f"^{rows} 2: {key} {self.NOT_A_NAME}$"
+                            with self.assertRaisesRegex(ValueError, message):
+                                analyze(data)
+                            continue
+                        # The name comes out as it was read, in NFC.
+                        names = analyze(data)[f"{key}s"]
+                        self.assertIn(unicodedata.normalize("NFC", text), names)
+
+    def test_names_are_written_in_the_order_of_their_code_points(self):
+        event = self.event
+        # By hand, from the code points: Z is U+005A, a is U+0061, e with an
+        # accent is U+00E9 in normal form C, the fullwidth yen sign is U+FFE5
+        # and the bird is U+1F426. The input gives the accented letter as e
+        # and a combining accent, which starts with U+0065. JSON writes the
+        # bird as two halves, \ud83d\udc26, which sort before \uffe5 as text.
+        written = ["\U0001f426", "e\u0301", "a", "\uffe5", "Z"]
+        ordered = ["Z", "a", "\u00e9", "\uffe5", "\U0001f426"]
+        reference = [event(1, 2, name, recording=name) for name in written]
+        output = self.evaluate(reference, [], minimum_recall=0.5)
+        self.assertEqual(list(output["labels"]), ordered)
+        self.assertEqual(list(output["recordings"]), ordered)
+        # By hand: each label has one reference event and no detection, so
+        # its recall is 0 of 1, below 0.5. The reasons follow the labels.
+        self.assert_outcome(output, "finding")
+        self.assertEqual(
+            output["reasons"][:5],
+            [
+                f"label '{name}': recall 0.000000 is below minimum_recall 0.500000"
+                for name in ordered
+            ],
+        )
+        # The command prints the names in the same order, with what is not
+        # ASCII escaped after the order was made.
+        data = self.case(reference=reference, detections=[])
+        result = self.command_on(json.dumps(data, ensure_ascii=False))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(list(json.loads(result.stdout)["labels"]), ordered)
+        yen, bird = '"\\uffe5": {', '"\\ud83d\\udc26": {'
+        self.assertLess(result.stdout.index(yen), result.stdout.index(bird))
+
+    def test_a_reason_names_a_label_as_python_writes_text(self):
+        # By hand, from the rule that SKILL.md gives: single quotes around
+        # the label; double quotes when it holds a single quote and no double
+        # one; a backslash before a backslash, and before a single quote of a
+        # label that holds both kinds.
+        for label, written in [
+            ("song", "'song'"),
+            ("it's", "\"it's\""),
+            ('a "b"', "'a \"b\"'"),
+            ("a\\b", "'a\\\\b'"),
+            ("'\"", "'\\'\"'"),
+            ("\u00e9\U0001f426", "'\u00e9\U0001f426'"),
+        ]:
+            with self.subTest(label=label):
+                # One reference event and no detection: a recall of 0 of 1.
+                reference = [self.event(1, 2, label)]
+                output = self.evaluate(reference, [], minimum_recall=1)
+                reason = f"label {written}: recall 0.000000 is below minimum_recall"
+                self.assertEqual(output["reasons"][0], f"{reason} 1.000000")
+
+    def test_the_output_grows_no_faster_than_the_input(self):
+        analyze = load(self.NAME)
+        event = self.event
+
+        def long(sign, i):  # A name of 1000 characters, its own for each i.
+            return sign * 996 + f"{i:04d}"
+
+        # The bytes that the command prints against the bytes of the input,
+        # for n events and for 2 n, as docs/skill-contract.md, "Cost", asks.
+        # Each kind is the worst inside the bounds: every event has a label
+        # of its own, which the output writes three times, once in `labels`
+        # and once in each of two reasons. By construction a label has one
+        # reference event that no detection finds, so its recall is 0 of 1,
+        # below 0.6, and its precision is 0 of 1 or has no value. The ratio
+        # for 2 n is that for n to a hundredth: the match rule and the
+        # settings are a smaller part of the longer input. An output that
+        # grew with the product of two sizes would double it.
+        kinds = {
+            "names of 1000 characters": lambda i: (
+                [event(1, 2, long("x", i), recording=long("r", i))],
+                [],
+            ),
+            "labels of 1000 accented letters": lambda i: (
+                [event(1, 2, long("\u00e9", i))],
+                [],
+            ),
+            "labels of 1000 backslashes": lambda i: (
+                [event(1, 2, long("\\", i))],
+                [event(5, 6, long("\\", i), 0.9)],
+            ),
+            "short labels below both minimums": lambda i: (
+                [event(1, 2, f"l{i}")],
+                [event(5, 6, f"l{i}", 0.9)],
+            ),
+        }
+        for label, rows in kinds.items():
+            ratios = []
+            for n in (20, 40):
+                pairs = [rows(i) for i in range(n)]
+                data = self.case(
+                    reference=[e for r, _ in pairs for e in r],
+                    detections=[e for _, d in pairs for e in d],
+                )
+                given = json.dumps(data, ensure_ascii=False).encode("utf-8")
+                output = analyze(data)
+                printed = json.dumps(output, indent=2).encode("utf-8")
+                self.assertEqual(len(output["labels"]), n, label)
+                self.assertEqual(len(output["reasons"]), 2 * n, label)
+                ratios.append(len(printed) / len(given))
+            with self.subTest(label, ratios=ratios):
+                self.assertLessEqual(ratios[1], 1.01 * ratios[0])
 
     def test_the_work_does_not_grow_with_one_long_event(self):
         # The comparisons of a detection with a reference event are counted,
@@ -1172,7 +1350,7 @@ class DetectorPerformanceEvaluationTests(InputCheckTests):
         # is read. Every pair has an IoU of 1, so each detection takes a
         # reference event of its own: 1000 hits, and nothing is left over.
         # One more reference event makes 1001000 pairs, which is malformed
-        # input, wherever the event stands and whichever list comes reversed.
+        # input.
         analyze = load(self.NAME)
         event = self.event
         reference = [event(0, 1) for _ in range(1000)]
@@ -1181,7 +1359,19 @@ class DetectorPerformanceEvaluationTests(InputCheckTests):
         pooled = analyze(data)["pooled"]
         counts = [pooled[key] for key in self.COUNT_KEYS]
         self.assertEqual(counts, [1000, 0, 0])
-        message = "more than 1000000 pairs of events are within reach"
+        message = "^more than 1000000 pairs of events are within reach$"
+        data = self.case(reference=reference + [event(0.5, 2)], detections=detections)
+        with self.assertRaisesRegex(ValueError, message):
+            analyze(data)
+        # The rest is checked with the number set to 10000, on 100 times as
+        # few pairs: 100 * 100 pairs are read and 100 * 101 are not, wherever
+        # the event that is too many stands and whichever list is reversed.
+        self.assertEqual(analyze.__globals__["MOST"], 1000000)
+        analyze.__globals__["MOST"] = 10000
+        message = "^more than 10000 pairs of events are within reach$"
+        reference, detections = reference[:100], detections[:100]
+        data = self.case(reference=reference, detections=detections)
+        self.assertEqual(analyze(data)["pooled"]["true_positives"], 100)
         for label, more, found in [
             ("one more event at the end", reference + [event(0.5, 2)], detections),
             ("one more at the start", [event(0.5, 2)] + reference, detections[::-1]),
@@ -1190,12 +1380,22 @@ class DetectorPerformanceEvaluationTests(InputCheckTests):
                 data = self.case(reference=more, detections=found)
                 with self.assertRaisesRegex(ValueError, message):
                     analyze(data)
-        # Reach is by recording and by label: the same events, half of them
-        # under another label, are 2 * 500 * 500 = 500000 pairs.
-        halves = [dict(e, label="call") for e in reference[:500]] + reference[500:]
-        found = [dict(e, label="call") for e in detections[:500]] + detections[500:]
-        pooled = analyze(self.case(reference=halves, detections=found))["pooled"]
-        self.assertEqual([pooled[key] for key in self.COUNT_KEYS], [1000, 0, 0])
+        # Reach is by recording and by label. 140 events and 140 detections
+        # on one second are 140 * 140 = 19600 pairs, too many. With half of
+        # them under another label, or in another recording, they are
+        # 2 * 70 * 70 = 9800 pairs, and every detection takes an event.
+        reference = [event(0, 1) for _ in range(140)]
+        detections = [event(0, 1, score=0.5 + n / 280) for n in range(140)]
+        with self.assertRaisesRegex(ValueError, message):
+            analyze(self.case(reference=reference, detections=detections))
+        for change in ({"label": "call"}, {"recording": "b.wav"}):
+            with self.subTest(change=change):
+                halves, found = (
+                    [dict(e, **change) for e in rows[:70]] + rows[70:]
+                    for rows in (reference, detections)
+                )
+                output = analyze(self.case(reference=halves, detections=found))
+                self.assertEqual(self.counts(output["pooled"]), [140, 0, 0])
 
     def test_average_precision_of_a_long_ranking_is_the_exact_sum(self):
         # Independent calculation in fractions, from the definition: 300
@@ -1715,6 +1915,80 @@ class DetectorPerformanceEvaluationTests(InputCheckTests):
     def test_missing_required_keys(self):
         required = "reference detections match score_threshold confidence_level"
         self.assert_requires(*required.split())
+
+    def command_on(self, text):
+        """Run the command on a file that holds the text and return the result."""
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / "input.json"
+            file.write_text(text, encoding="utf-8")
+            return command(self.NAME, str(file))
+
+    def test_numbers_and_keys_are_read_as_they_were_written(self):
+        analyze = load(self.NAME)
+        read = analyze.__globals__["load"]  # The helper's own reader of JSON text.
+        tolerances = {"onset_tolerance_s": 0.2, "offset_tolerance_s": 0.2}
+        data = self.case(match=dict(tolerances, method="onset_offset", threshold=0.5))
+        data["reference"][0].update(low_hz=100, high_hz=200, score=0.5)
+        keys = "start_s end_s low_hz high_hz score".split()
+        places = [("reference", 0, key) for key in keys]
+        places += [("detections", 0, key) for key in ("start_s", "end_s", "score")]
+        places += [("match", key) for key in (*tolerances, "threshold")]
+        places += [(key,) for key in "score_threshold confidence_level".split()]
+        places += [(key,) for key in ("minimum_precision", "minimum_recall")]
+        # By hand: a float reads 1e400 as infinity and 1e-400 as 0, and the
+        # float nearest to the 20 digits is 0.12345678901234568. None of the
+        # three is the number that was written, so each is malformed input
+        # at every numeric key, before any range is asked. 0.25 is read.
+        refused = ["1e400", "-1e400", "1e-400", "-1e-400", "0.12345678901234567891"]
+        for place in places:
+            holder = changed = json.loads(json.dumps(data))
+            for key in place[:-1]:
+                holder = holder[key]
+            holder[place[-1]] = 987654321
+            text = json.dumps(changed)
+            self.assertEqual(text.count("987654321"), 1)
+            for number in refused:
+                with self.subTest(place=place, number=number):
+                    message = f"^a float does not hold the number {number}"
+                    with self.assertRaisesRegex(ValueError, message):
+                        read(text.replace("987654321", number))
+            holder[place[-1]] = 0.25
+            self.assertEqual(read(text.replace("987654321", "0.25")), changed)
+        # A key that one object holds twice, in an event, in the match rule
+        # and in the input itself. json.loads alone keeps the second value.
+        text = json.dumps(self.case())
+        for label, once, twice in [
+            ("an event", '"label": "song"', '"label": "call", "label": "song"'),
+            ("the match rule", '"method": "iou"', '"method": "iou", "method": "iou"'),
+            ("the input", '"minimum_recall"', '"minimum_recall": 1, "minimum_recall"'),
+        ]:
+            with self.subTest(label):
+                self.assertIn(once, text)
+                repeated = text.replace(once, twice, 1)
+                self.assertEqual(json.loads(repeated), self.case())
+                message = "^an object holds one key twice$"
+                with self.assertRaisesRegex(ValueError, message):
+                    read(repeated)
+        # The command reads its file that way, and says so in one line.
+        for label, changed, message in [
+            ("a repeated key", repeated, "an object holds one key twice"),
+            (
+                "a number that a float reads as 0",
+                text.replace('"start_s": 1.0', '"start_s": -1e-400', 1),
+                "a float does not hold the number -1e-400: 15 digits at most",
+            ),
+            (
+                "a label of half a surrogate pair",
+                text.replace('"label": "song"', '"label": "\\ud800"', 1),
+                f"reference 1: label {self.NOT_A_NAME}",
+            ),
+        ]:
+            with self.subTest(label):
+                self.assertNotEqual(changed, text)
+                result = self.command_on(changed)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, "")
+                self.assertEqual(result.stderr, f"Input error: {message}\n")
 
     def test_command_reports_malformed_input(self):
         # By construction: the first and only detection ends before it starts.

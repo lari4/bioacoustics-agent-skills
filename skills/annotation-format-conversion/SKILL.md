@@ -29,16 +29,17 @@ Supply three keys. Each is required and may not be `null`:
 Optionally supply:
 
 - `recording`: an object with any of `name`, `duration_s` and `sample_rate_hz`.
-  `name` is the recording of every row that names no file, and is text that
-  is not blank. The other two are the limits the events are checked against:
-  `duration_s` is above 0 and at most 1e10, and `sample_rate_hz` is above 0
-  and at most 1e9. For a table that covers several recordings, give the
-  longest duration and the highest sample rate among them.
+  `name` is the recording of every row of a table that has no file column. It
+  is a name, as "How text is read" below says, and a table that names its
+  files does not read it. The other two are the limits the events are checked
+  against: `duration_s` is above 0 and at most 1e10, and `sample_rate_hz` is
+  above 0 and at most 1e9. For a table that covers several recordings, give
+  the longest duration and the highest sample rate among them.
 - `label_column`: for `raven` only, the header of the annotation column that
   holds the class of each selection. Raven has no fixed column for it. Without
   this key every `label` is `null`. The other two formats do not read it. It
-  must be text that is not blank in every format: a blank text is malformed,
-  and is not read as a key that was left out.
+  must be a name in every format: a text that is blank or is no name is
+  malformed, and is not read as a key that was left out.
 
 Leave an optional key out or give `null` if you do not know the value. The
 outcome is then `undetermined` where a check needs it.
@@ -47,9 +48,8 @@ What is read from each format:
 
 - `raven`: tab-separated, with the columns found by their header in any order.
   `Begin Time (s)` and `End Time (s)` are required. `Selection`, `Channel`,
-  `Low Freq (Hz)`, `High Freq (Hz)`, `File Offset (s)`, the file in
-  `Begin File` or else `Begin Path`, and the column named by `label_column`
-  are read when present.
+  `Low Freq (Hz)`, `High Freq (Hz)`, `File Offset (s)`, `Begin File`,
+  `Begin Path` and the column named by `label_column` are read when present.
 - `audacity`: tab-separated without a header, read by position: start, end and
   the label text if there is one. A line that starts with a backslash holds
   the low and the high frequency of the label on the line above it. A
@@ -60,7 +60,8 @@ What is read from each format:
   quotes may hold commas, line ends and quotes written twice, so one row may
   run over several lines of the table. A field is in quotes from its first
   character to its last, or it holds no quote. A line end is part of a field
-  only inside such quotes.
+  only inside such quotes, and only a column that is not read can hold one:
+  it is no part of a number or of a name.
 
 An unknown `format` is malformed, and so is a `table` that is blank. A time,
 frequency, channel, file offset or score that is not a number written with a
@@ -103,67 +104,81 @@ the largest is a file offset plus an end time less a begin time, 3e10 s in
 size.
 
 A line of the table ends at a line feed, at a carriage return, or at the two
-together, and nowhere else. A cell is read from its first character that
-shows to its last: white space and other characters that do not show are
-not part of it at its ends, and are part of it between them. A header row
-that ends in a separator has no column after it: the header ends at its last
-cell that is not blank.
+together, and nowhere else. A cell is read without the white space at its
+ends. A header row that ends in a separator has no column after it: the
+header ends at its last cell that is not blank.
 
 A line is blank, and is not a row, when it holds no separator, no quote and
-no character that shows. A line of tabs only in a Raven table or a label
-file, a line of commas only in a csv result, and a line of a csv result that
-holds `""` are rows of blank cells. A blank time is malformed, so such a row
-is malformed input. A row that is shorter than the header has blank cells
-from its end on.
+white space at most. A line of tabs only in a Raven table or a label file, a
+line of commas only in a csv result, and a line of a csv result that holds
+`""` are rows of blank cells. Such a row has a blank time, which is
+malformed input. In a table with a file column it has a blank file cell as
+well, and the table is then not converted, before its times are read. A row
+that is shorter than the header has blank cells from its end on.
 
-How text is compared:
+How text is read:
 
-- A text is blank when no character of it shows. White space of every kind,
-  control characters and format characters do not show: a no-break space, a
-  zero-width space and a byte order mark are examples. That holds for a
-  cell, a line, `table`, `label_column` and `recording.name`. White space is
-  what Unicode counts as such, not the space and the tab alone.
+- White space is what Unicode counts as such, the characters that
+  `str.strip()` of Python removes: a space, a tab and a no-break space are
+  white space, and a zero-width space and a byte order mark are not. A text
+  is blank when it is empty or holds white space only. That holds for a
+  cell, a line, `table`, `label_column` and `recording.name`.
 - A byte order mark at the start of `table` is dropped, in each format.
-- A header cell is compared with the column names above and with
-  `label_column` in one form: characters that do not show are left out, a
-  run of white space is one space, the ends have none, and the text is in
-  the Unicode form NFC. `label_column` is put in the same form. Case counts:
-  `begin time (s)` is not `Begin Time (s)`.
+  Anywhere else it is a character like any other, and one that does not
+  show.
+- A name is a text of 1 to 1000 characters that all show, with single spaces
+  between its words and none at its ends. These are names: a header cell, a
+  cell of `Begin File`, `Begin Path`, `File` or `Selection`, a label,
+  `label_column` and `recording.name`. A character shows when
+  `str.isprintable()` says so in the Python that runs the helper. A tab, a
+  line end, a no-break space, a zero-width space, a byte order mark and every
+  other control or format character do not show, and neither does a
+  character that Unicode added after that Python was made.
+  Neither do the characters that Unicode does not draw and that Python still
+  calls printable (the grapheme joiner U+034F, the variation selectors, the
+  Hangul fillers and the Khmer inherent vowels), nor the blank Braille pattern
+  U+2800.
+- A text that is not blank and is no name, where a name is read, is
+  malformed input. The helper does not repair it: with a zero-width space
+  taken out of a file name in one table and left in by another program, one
+  recording would be two.
+- A name is read in the Unicode form NFC, and its 1000 characters are
+  counted in that form. That form is what is compared, counted and written:
+  `recording`, `label` and `columns_not_carried` hold it. Nothing else is
+  folded. Case counts: `begin time (s)` is not `Begin Time (s)`, and `A.wav`
+  is not `a.wav`.
+- A cell becomes a name without the white space at its ends. `label_column`
+  and `recording.name` are not cells: with white space at an end they are
+  malformed.
 - A column that is not read, and whose name has the letters and digits of a
   column that is read, in another case, with other spaces or with other
   punctuation, is not left out in silence: the table is not converted, and
   the reason names both. Letters are compared there without case and
   without width, after the Unicode form NFKC and case folding.
-- A name is compared from its first character that shows to its last, like
-  every cell, and in NFC. A name is a cell of `Begin File`, `Begin Path` or
-  `File`, a cell of `Selection`, `recording.name`, and a label where two
-  rows of one selection are compared. Nothing else is folded: case counts,
-  and so does a character that does not show between the two ends of a
-  name. An event holds the cell as it is written between those two ends,
-  and `recording.name` as you gave it.
 
-The recording of a row is found by one rule. The count of recordings, the
-rows that are taken for one selection, the need for `File Offset (s)` and the
-`recording` of each event all follow from it. It is the first of these that
-the row has:
+The recording of a row is found by one rule, and the helper does not guess
+it. A file column is `Begin File` or `Begin Path` in a Raven table and `File`
+in a csv result.
 
-1. the cell of `Begin File` in a Raven table, or of `File` in a csv result;
-2. in a Raven table, the `Begin File` cell of a row that has the same
-   `Begin Path` and a `Begin File` cell that is not blank. Where such rows
-   give the path two names, which is a finding, it is the name that sorts
-   first, and not the one of the row that stands first;
-3. the cell of `Begin Path`;
-4. `recording.name`, or `null` when you did not give it. The rows that reach
-   this step name no file, and are of one recording.
+- A table without a file column is of one recording: `recording.name`, or
+  `null` when you did not give it. Every Audacity label file is such a table.
+- A table with a file column names a file in every row, in each file column
+  that it has. Where a Raven table has both `Begin File` and `Begin Path`,
+  each name stands with one path and each path with one name. The recording
+  of a row is then its `Begin File` cell, or its `Begin Path` cell where the
+  table has no `Begin File`, or its `File` cell.
+- Any other table is not converted: one with a blank file cell, with one
+  name beside two paths, or with one path beside two names. The helper takes
+  no name from another row, from a path or from `recording.name`.
 
-A column that the table does not have is a column of blank cells, so every
-line of an Audacity label file is of the recording of step 4. The number of
-recordings is the number of different recordings among the rows, the one of
-step 4 included.
+The count of recordings, the rows that are taken for one selection, the need
+for `File Offset (s)` and the `recording` of each event all follow from that
+rule. The number of recordings is the number of different recordings among
+the rows.
 
 The outcome does not depend on the order of the rows, and neither does the
-number of events or of rows collapsed. Every number of a row is read before
-the row is compared with another one, so a cell that is not a number is
+number of events or of rows collapsed. Every cell of a row is read before
+the row is compared with another one, so a cell that is malformed is
 malformed wherever its row stands. In an Audacity label file a frequency
 line belongs to the label line above it, and the two move together. The
 events stand in the order of the table, and where rows of one selection
@@ -214,12 +229,12 @@ The output holds:
   from 1 with the header and blank lines included. For a row of a csv result
   that runs over several lines it is the first of them.
 - `columns_not_carried`: the columns that no key of an event comes from, in
-  the order of the table, each in the form in which a header cell is
-  compared. For `audacity` these are positions, such as `column 4`, counted
+  the order of the table, each by its name as it is read. A column without a
+  name, under a blank header cell that is not the last, is listed as an
+  empty text. For `audacity` these are positions, such as `column 4`, counted
   on label lines and on frequency lines alike: both are read up to their
   third cell. `Begin Path` is one of them where the table has `Begin File`
-  as well, although a row with a blank `Begin File` cell may take its
-  recording from it.
+  as well: it is compared with the names and not carried.
 - `rows_collapsed`: how many Raven rows were left out because an earlier row
   shows the same selection in another view.
 
@@ -227,21 +242,23 @@ The two times count from the start of the recording. Where a Raven table has
 `File Offset (s)`, `start_s` is that offset and `end_s` is the offset plus
 `End Time (s)` less `Begin Time (s)`. That sum is made exactly, on the digits
 that the three cells hold, and then turned into a float. `recording` is the
-recording of the row by the rule in the input contract, and `null` only for a
-row that names no file when you gave no `recording.name`. `channel` is the
-whole number Raven wrote. `score` is the BirdNET confidence.
+recording of the row by the rule in the input contract, and `null` only
+where the table has no file column and you gave no `recording.name`.
+`channel` is the whole number Raven wrote. `score` is the BirdNET confidence.
 
 Every number of a cell is read as the decimal that it writes, with all of
-its digits. `duration_s` and `sample_rate_hz` are read as the
-decimals you wrote. That holds for up to 15 significant digits, and a longer
-one is read as the shortest decimal that gives the same float. Every check
-below and every comparison of two rows is made on those decimals, so two
-cells that differ only in digits that a float does not hold are still two
-numbers, and an end that equals `duration_s` is not past it. The events hold
-the floats nearest to the cells, and a reason shows those floats rounded,
-seconds to nine decimals and hertz to six. One check is made on the floats:
-the start of an event is before its end only when its `start_s` is below its
-`end_s`.
+its digits. `duration_s` and `sample_rate_hz` are read as the decimals you
+wrote: the command refuses a number of the input that a float does not give
+back as it is written, and a file in which one object holds a key twice
+(docs/skill-contract.md, "Helper"). A number of at most 15 significant
+digits that is 1e-307 or more in size is never refused for that. Called from Python with a
+float, `analyze` reads the shortest decimal that gives that float. Every
+check below and every comparison of two rows is made on those decimals, so
+two cells that differ only in digits that a float does not hold are still
+two numbers, and an end that equals `duration_s` is not past it. The events hold the floats nearest to the cells, and a reason
+shows those floats rounded, seconds to nine decimals and hertz to six. One
+check is made on the floats: the start of an event is before its end only
+when its `start_s` is below its `end_s`.
 
 Raven rows that share `Selection`, `Channel` and the recording are one
 selection. `Selection` is compared as a name, so 1 and 1.0 are two
@@ -251,23 +268,19 @@ compared with it in the two times, the file offset, the two frequencies and,
 when `label_column` is given, the label. Two cells that write one number,
 such as 1 and 1.0, agree, and so do two labels that are one name.
 
-The three keys are `null` when the table could not be converted. No row of
-such a table is read, in whatever order its rows stand: a cell that is not a
-number, a number outside its range, a cell after the last column and every
-finding of a row show only when the table is converted again. The outcomes
-are:
+The three keys are `null` when the table could not be converted. Of such a
+table the helper reads the header, and the cells of the file columns where
+the header is in order, and nothing else, in whatever order its rows stand.
+A header cell or a file cell that is no name is malformed input there too.
+A cell that is not a number, a number outside its range, a label that is no
+name, a cell after the last column and every finding of a row show only when
+the table is converted again. The outcomes are:
 
 - `finding`, with the events still returned, for one of these:
-  - rows of one selection disagree in a time, the file offset, a frequency
-    or the label;
-  - a Raven table has both `Begin File` and `Begin Path`, and one name in
-    `Begin File` stands with more than one path: two files of one name would
-    become one recording. Or one path stands with more than one name: one
-    file would become two recordings. Only rows that hold both cells are
-    compared: a blank cell is neither a name nor a path. The reason names
-    the first row of two of the paths, or of two of the names;
   - a row of a Raven table or of a csv result has a cell that is not blank
     after the last column of the header;
+  - rows of one selection disagree in a time, the file offset, a frequency
+    or the label;
   - an event starts before 0 s, or its start is not before its end. Two
     times that are read as one float count as equal here;
   - an event ends after `duration_s`;
@@ -286,6 +299,14 @@ are:
     Audacity label file, which names no file. The table is not converted. A
     csv result needs no file offset: its times count from the start of the
     file named in each row;
+  - a table with a file column has a row with a blank cell in it. The table
+    is not converted. The reason names the column and the first such row,
+    and says in how many more rows the cell is blank;
+  - a Raven table has both `Begin File` and `Begin Path`, and one name
+    stands with more than one path: two files of one name would become one
+    recording. Or one path stands with more than one name: one file would
+    become two recordings. The table is not converted. The reason names the
+    first two rows that show it, once for each of the two columns;
   - the rows of a Raven table are of more than one recording and it has no
     `File Offset (s)`, whatever `source_files` says. The table is not
     converted;
@@ -295,11 +316,22 @@ are:
 - `pass`: at least one event, and every check ran and found nothing. The
   frequency check counts only when an event has a frequency.
 
+`reasons` lists the first 20 findings of rows, which are all the findings
+above but the last one, and then one line that says how many more there are.
+The 20 are the first in this order: the rows with a cell after the last
+column, the selections that disagree, then the findings of each event in
+the order of the table. The columns that are named like one that is read
+are listed in the same way, 20 and then a count. The outcome and the events
+cover every row.
+
 A reason gives seconds with nine decimals and hertz with six, so a time or
-a duration below half of 1e-9 s shows as 0.000000000 there, and a frequency
-or a sample rate below half of 1e-6 Hz as 0.000000. The event holds its
-float. An error for a cell shows the cell from its first character that
-shows to its last.
+a duration below half of 1e-9 s in size shows as 0.000000000 there, with
+its sign, and a frequency or a sample rate below half of 1e-6 Hz in size as
+0.000000. The event holds its float. An error for a number shows the cell without the white space at its
+ends, which has 1000 characters at most. An error for a text that is no
+name shows its first 40 characters. A character that does not show is
+written there as Python writes it, such as `\u200b`. An error for `format`
+does not show the value.
 
 ## Interpretation and handoff
 
@@ -310,7 +342,8 @@ helper can only count the recordings that the rows name.
 
 An event is ready for a helper that reads events only when its `recording` and
 its `label` are not `null`. Give `recording.name` or `label_column`, or fill
-them in by `source_row`.
+them in by `source_row`. Both are names in the form of "How text is read", so
+two events of one recording hold the same text.
 
 With a `finding`, do not pass the events on. The reason names the lines.
 
@@ -334,19 +367,20 @@ whole output. Say what `columns_not_carried` held if a later step needs it.
 
 - Nineteen rows of `references/sources.md` are marked `no`. No source read
   says which decimal separator Raven writes on a computer set to a decimal
-  comma. The other eighteen are rules of this helper and not of a source: the
-  findings for rows of one selection that disagree, for one file name with
-  several paths, for one path with several file names, for a row with a cell
-  after the last column of the header, for an event without extent, for a
-  start before 0 s, for a frequency below 0 Hz, for a low frequency above
+  comma. The other eighteen are rules of this helper and not of a source:
+  the findings for rows of one selection that disagree, for a row with a
+  cell after the last column of the header, for an event without extent, for
+  a start before 0 s, for a frequency below 0 Hz, for a low frequency above
   the high one and for more recordings than `source_files`, the refusal of a
   header that holds a column twice, the refusal of a number in the digits of
   another script or of more than 1000 characters, the reading of a header
   that ends in a separator, which lines count as blank, the range of each
-  number, the rule for the recording of a row, which text is blank and the
-  form in which a header cell is compared, the refusal of a column that is
-  named like one that is read, and the form in which names are compared. The
-  Raven rows rest on the manual for version 1.4 and on an undated article.
+  number, the rule for the recording of a row, which text is blank and what
+  white space is, what a name is and the form it is read in, the refusal of
+  a column that is named like one that is read, the 20 reasons of one kind
+  that are listed, and what the command refuses when it reads the file. The
+  Raven rows rest on the manual for version 1.4
+  and on an undated article.
 - Time in a Raven table over several files counts from the start of the first
   file. Only `File Offset (s)` counts from the start of the file that holds
   the selection. Used as file times, the cumulative times are wrong by the
@@ -370,33 +404,39 @@ whole output. Say what `columns_not_carried` held if a later step needs it.
   may still end after its own, shorter recording.
 - A selection that runs from one file into the next gets the name of the file
   it starts in and an end past the end of that file.
-- A row with a blank file cell is of the recording that `recording.name`
-  names, or of one recording without a name. Beside rows that name a file
-  that is one recording more, unless `recording.name` is that file: a Raven
-  table without `File Offset (s)` is then not converted, and where the
-  recordings are more than `source_files` that is a finding. Fill in the
-  cells, or give the name of the file as `recording.name` when every row
-  that names none is of it.
+- A table with a file column and one blank cell in it is not converted,
+  whatever `recording.name` says: the helper cannot know which file that row
+  is of. Fill in the cell in the source table. `recording.name` is read only
+  for a table without a file column, and is not compared with the names in
+  one that has them.
 - A number outside its range is malformed. A time in milliseconds since
   1970 is above 1e10: convert it to seconds first. A sample rate above
   1e9 Hz is refused as well, and so is a cell such as 1e-400, which a float
   holds as 0.
 - A spreadsheet that saves a table may write rows of tabs or of commas only
-  under the last row. Each is a row of blank cells and is malformed input,
-  and the error names its line. Delete those lines.
+  under the last row. Each is a row of blank cells. It is malformed input,
+  and the error names its line, or in a table with a file column the table
+  is not converted, and the reason names the line. Delete those lines.
 - A Raven table whose rows are of two recordings and that has no
   `File Offset (s)` is not converted, also with `source_files` set to 1. Its
   times count from the start of the first file. Add the measurement File
   Offset in Raven and save the table again.
-- `recording` is the cell of `Begin File` where a row of a Raven table has
-  one, and that cell is a name without its folder. Recordings in two
+- `recording` is the cell of `Begin File` where a Raven table has that
+  column, and that cell is a name without its folder. Recordings in two
   folders may share a name. The helper sees that only where the table has
-  `Begin Path` as well. Without it, check the names yourself before you match
-  events by `recording`.
+  `Begin Path` as well, and then does not convert the table. Without it,
+  check the names yourself before you match events by `recording`.
+- A table with `Begin Path` and no `Begin File` gives the path as
+  `recording`, and a csv result gives what its `File` column holds. The
+  helper does not look inside a name, so the events of one recording from
+  two tables may hold a name in one and a path in the other. Make them alike
+  before you match events by `recording`.
 - A line end inside a quoted field of a csv result is part of that field, so
   one quote that is not closed takes in every line up to the next quote. The
-  helper then reports the row as malformed or reads a long cell. Look at the
-  line that the error names and at the quotes before it.
+  helper then reports the row as malformed, or reads a long cell in a column
+  that is not read and fewer rows than the file has. Look at the line that
+  the error names and at the quotes before it, and compare the number of
+  events with the number of detections.
 - A csv result with a quote inside a field that is not in quotes is malformed,
   such as a file named `a "x".wav` that was written as it is. The helper
   cannot tell such a field from one whose opening quote follows a space, and
@@ -415,10 +455,17 @@ whole output. Say what `columns_not_carried` held if a later step needs it.
   it. A table from another program or a hand-made one may write
   `begin time (s)` or `Low Freq(Hz)`: the table is then not converted, and
   the reason names the column and the name that is read. Rename the column.
-- A character that does not show counts inside a name and inside a number,
-  and not at their ends. A zero-width space between the letters of `a.wav`
-  in one row makes it another recording than `a.wav`, and one between the
-  digits of a time makes the time malformed.
+- A character that does not show is no part of a name or of a number,
+  wherever it stands. A zero-width space in a file name, a no-break space
+  or two spaces in a row inside a label, and a byte order mark that is not
+  the first character of the table each make the input malformed, and the
+  error names the line and the column. Remove the character in the source
+  table. White space at the ends of a cell is not part of the cell.
+- A label or a file name of more than 1000 characters is malformed, and so
+  is a header cell of that length.
+- Which characters show depends on the Python that runs the helper. A
+  letter or a sign that Unicode added after that version of Python was made
+  does not show there, and a name that holds it is malformed.
 - Two file names that differ in case are two recordings, as on a file system
   that tells them apart.
 - An Audacity label file lists a position in `columns_not_carried` for every

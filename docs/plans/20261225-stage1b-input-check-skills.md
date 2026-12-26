@@ -235,6 +235,23 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   now says. (4) `references/sources.md` has four more rows. Two are marked
   `no`, the range and the bound on the conversion, which no source states,
   so the skill is `sources-pending` and no longer `checked`.
+- Changed after the fifth external review. (1) The command reads its file
+  with `load`, which refuses a key that one object holds twice and a number
+  with a decimal point or an exponent that a float does not hold. A limit
+  written as `-1e-400` was read as a zero before the check that a limit is
+  not negative, and three pairs on one line gave `pass`; it is now
+  malformed input, like `1e400` and `20004.000000000000001` at any time
+  or at the limit. `analyze` is unchanged: no saved output changed (13058
+  inputs). (2) The bound on a converted time is removed from `SKILL.md`
+  with its row in `references/sources.md` and its test. It counted the
+  rounding of the drift and not that of the offset: for pairs of a clock
+  near 0 s with one at 1700000000 s the offset 1699999999.9999999 s is
+  reported as the float 1700000000.0, and a time converted with it is off
+  by 0.0000001 s, outside the bound. `SKILL.md` now says that both numbers
+  are rounded, states no bound, and tells the reader to fit the line again
+  from the pairs in exact arithmetic where the difference could matter. A
+  test shows the 0.0000001 s by hand and the exact conversion. (3) The row
+  on what the command refuses is marked `no`, so two rows are, as before.
 - Each time and the limit are read as the decimal fraction that was written:
   the shortest decimal that gives the same float, which is the number as
   written when it has 15 significant digits or fewer. The first version took
@@ -353,6 +370,35 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   check and the shift grow with the square of their number (0.26 s for 50
   sensors and 1.0 s for 100 in 3-D; 1000 sensors in 2-D took 30 s). Five
   more rows in `references/sources.md`, four of them marked `no`.
+- Changed after the fifth external review. (1) The command reads its file
+  with `load`, which refuses a key that one object holds twice and a number
+  with a decimal point or an exponent that a float does not hold. The
+  worked example with a second arrival of 1000 s for `h1` gave `pass` with
+  that arrival first and `finding` with it last, because the reader kept
+  the last of the two; both are now malformed input. (2) A sensor name has
+  one form, as `docs/skill-contract.md`, "Text", now asks: 1 to 1000
+  characters that all show, with single spaces between its words and none
+  at its ends, read in Unicode normal form C. Any other name is malformed
+  input, and the helper no longer takes a key that is not text for its
+  text. The output carries the NFC form, where it wrote a name as `sensors`
+  spelled it. (3) The sensors are put in the order of their arrivals, then
+  of their coordinates, then of their names, and the first is the
+  reference, as before. `residuals_s`, `impossible_pairs` and the reasons
+  follow that order, where they followed `sensors` after the reference, so
+  the output is the same text for every order of the input. (4) The
+  reasons name the first 20 impossible pairs and one line counts the rest;
+  `impossible_pairs` still holds every pair, at most 4950 for 100 sensors.
+  With the order of (3), the order of the input does not choose which 20
+  are named. (5) `sensors` and `arrivals_s` are checked together, each an
+  object of 1 to 100 sensors, before a name is read. Three more rows in
+  `references/sources.md`, all marked `no`: the form of a name, the 20
+  pairs in the reasons and what the command refuses. On 11319 saved inputs
+  no outcome and no number changed for a name in the accepted form: 5412
+  outputs differ only in the order of sensors and pairs, in the NFC
+  spelling of a name or in the reasons beyond 20 pairs; 454 inputs with a
+  name in another form were answered and are malformed; 497 malformed
+  inputs have another message, and 3 more, with a key that is not text,
+  raised `TypeError` in process before.
 
 **`acoustic-units-and-calibration`**
 - Required keys: `medium` (`air` or `water`),
@@ -412,8 +458,15 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   either way. The 3862 generated inputs of that round gave the same levels
   both ways.
 - The medium, the convention and the unit are fixed words that are matched
-  exactly, in case and in spaces. The unit `dB re 1 V/µPa` is accepted with
-  either the micro sign or the Greek letter mu, which `SKILL.md` now says.
+  exactly, in case and in spaces, and a word in any other spelling is
+  malformed input: the helper guesses none. The unit `dB re 1 V/µPa` is
+  accepted with either the micro sign or the Greek letter mu, which
+  `SKILL.md` now says, and a reason writes the micro sign.
+- The command reads its file with `load`, as every helper of this kind does
+  since the fifth external review: a key that one object holds twice, and a
+  number that a float does not hold, are malformed input. Before, a limit
+  written as -1e-400 dB was read as 0 dB and printed as -0.000000. A number
+  given as -0.0 is now written as 0.0, in the band and in a reason.
 
 **`annotation-format-conversion`**
 - Input: `format` (`raven`, `audacity` or `birdnet`), `table` (the file content
@@ -435,7 +488,7 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
 - Raven rows that share `Selection` and `Channel` across `View` are collapsed
   to the first row and counted. This is normal export behaviour and is not a
   finding. The rows must be of one recording too, by the one rule for the
-  recording of a row that the fourth external review brought (below).
+  recording of a row, as the fifth external review left it (below).
 - Where a Raven table has `File Offset (s)`, the start of an event is that
   offset and its end the offset plus end less begin, computed exactly from
   the digits of the three cells with `decimal`, so that an event that ends
@@ -629,6 +682,63 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   two formats read: a quoted field of a million line ends took 50 MB and
   takes 2 MB. A `format` that is not text is refused before it is put in a
   message.
+- Changed after the fifth external review, each with a row in
+  `references/sources.md`. The instruction of that round was to refuse and
+  not to infer, so three rules of the fourth round are gone and nothing
+  fills in what a table does not say.
+  (1) Recordings, in place of entry (1) of the fourth review. Rows of the
+  name a.wav with the path /A/a.wav and of no name with the path a.wav,
+  under one selection number, were merged and passed: a path was read
+  where a name was expected. A table without a file column is of one
+  recording, `recording.name` or `null`. A table with a file column names
+  a file in every row, in each file column that it has; with both
+  `Begin File` and `Begin Path` each name stands with one path and each
+  path with one name; the recording of a row is its `Begin File` cell, or
+  its `Begin Path` cell where the table has no `Begin File`, or its `File`
+  cell. A blank file cell, a name beside two paths and a path beside two
+  names each make the table `undetermined` and not converted. The last two
+  were findings with events, and a blank cell took a name from another
+  row, from its path or from `recording.name`, which is now read only for
+  a table without a file column. Tests: seventeen pairs of rows by hand,
+  and 5184 tables against the rule written out a second time for two rows
+  that are compared with each other.
+  (2) Text, in place of the forms of entry (2) of the fourth review. The
+  `recording.name` ` a.wav ` and the cell `a.wav` were one recording in
+  the helper and two strings in its events. A name is 1 to 1000 characters
+  that all show, with single spaces and none at the ends, read in NFC, and
+  `recording`, `label` and `columns_not_carried` hold that form. A header
+  cell, a cell of `Begin File`, `Begin Path`, `File` or `Selection`, a
+  label, `label_column` and `recording.name` are names, and a text there
+  that is not blank and is no name is malformed. A cell is read without
+  the white space at its ends, the set of `str.strip`, and nothing else is
+  dropped: a zero-width space or a byte order mark at an end of a cell,
+  which the fourth round trimmed, is malformed in a number and in a name,
+  and so is a header cell with a no-break space inside, which was matched.
+  `label_column` and `recording.name` with white space at an end are
+  malformed. A line end in a quoted csv field can stand only in a column
+  that is not read. One function, `form`, in place of `shown`, `same` and
+  `column`.
+  (3) Output. A header of 2000 columns named like a `label_column` of 2000
+  characters gave 4 MB of reasons for 8 kB of input, and a `recording.name`
+  of 2000 characters in 2000 events 4.4 MB for 14 kB. A name has 1000
+  characters at most. `reasons` lists the first 20 findings of rows and
+  the first 20 columns that are named like one that is read, and one line
+  counts the rest. An error shows at most 1000 characters of a number, 40
+  of a text that is no name and none of `format`. Measured at 2000 and
+  4000 rows on eleven shapes of input: the bytes of the output against
+  those of the input do not grow, and where a name of the caller stands in
+  every event the output is bounded for each event.
+  (4) JSON. The command reads its file with `load`, as every helper of
+  this kind does (`docs/skill-contract.md`, "Helper"): a key that an
+  object holds twice and a number that a float does not hold are
+  malformed, so `duration_s` and `sample_rate_hz` are the decimals that
+  were written.
+  (5) Decided by the fixer: a table that is not converted is not read past
+  its header and its file cells, as `SKILL.md` already said of a table
+  with a header at fault. A row of blank cells in a table with a file
+  column therefore makes the table `undetermined`, for its blank file
+  cell, where it was malformed for its blank time, and a finding of a row
+  shows only when the table is converted again.
 
 **`inter-annotator-agreement`**
 - Input: `labels` as a map of rater to a list aligned by item, `null` for a
@@ -637,8 +747,19 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   the same when they are the same text in NFC, and the output gives labels
   in NFC; case, spaces and compatibility forms still make another label.
   Until then labels were compared as written, so one label in NFC and in NFD
-  counted as a disagreement. A label is blank when it holds no printable
-  character other than a space, where `str.strip` decided it before. One
+  counted as a disagreement. Settled again after the fifth external review,
+  which refuses where the fourth repaired: a rating and the name of a rater
+  are names as `docs/skill-contract.md` has them under "Text", 1 to 1000
+  characters that all show, with single spaces and none at the ends, read
+  in NFC; any other is malformed and nothing is trimmed. Raters are counted
+  in that form, and two raters with one name are malformed: until then
+  `Ann` and the same name with a combining mark written the other way were
+  two raters, and one annotator listed twice gave an alpha of 1 and a
+  `pass`. The pairs of labels are in the order of the code points of the
+  labels, and the command refuses a key written twice and a number that a
+  float does not hold. Output against input, measured at n and 2n: 137 and
+  138 times for labels of 5 characters at the limit of 50 labels an item,
+  50 times for labels of 1000 characters. One
   item carries at most 50 different labels, and one more is malformed:
   `disagreeing_pairs` has a row for each two labels that meet on an item,
   and one item with 2000 ratings that all differ, 38 kB of input, gave
@@ -686,11 +807,26 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   has a smallest size, because the helper only compares times and scores:
   5.5e-17 s is read as it is written. Before that any finite number was
   taken, also a whole number of 400 digits.
-- A recording and a label are compared and reported in Unicode normal form C,
-  in one function, so that an NFD and an NFC spelling are one name. Case and
-  spaces are kept. A name is blank, and malformed, when it holds no printable
-  character other than a space. Before the fourth external review the names
-  were compared as written and a name of a no-break space was accepted.
+- A recording and a label are names with one form, since the fifth external
+  review: 1 to 1000 characters that all show, with single spaces between the
+  words and none at the ends, counted in Unicode normal form C. A name in any
+  other form is malformed input, and the helper does not trim or repair it.
+  One function, `form`, reads a name in normal form C, so that an NFD and an
+  NFC spelling are one name, and `labels`, `recordings` and `reasons` carry
+  that form, with the names in the order of their code points. Case is kept.
+  Before that round a name was only refused when it held no printable
+  character other than a space, so ` a.wav ` and `a.wav` were two recordings
+  here and one for `annotation-format-conversion`, and a label had no
+  largest length.
+- A reason names a label as Python writes text (`repr`), which `SKILL.md`
+  now says. A label is written once in `labels` and in at most two reasons,
+  and a recording once, so the output grows in proportion to the input and
+  the reasons need no cap: measured at n, 2 n and 4 n events, the bytes
+  printed stay at 2.2 to 9 times the bytes read for labels of 1000
+  characters.
+- The command reads its file with `load`, as every helper of this kind does
+  since the fifth external review: a key that one object holds twice, and a
+  number that a float does not hold, are malformed input.
 - Matching, done once: within each recording and label, detections are taken in
   descending score order; of equal scores the earlier start goes first, then
   the earlier end. Each takes the unmatched reference event with the largest
@@ -756,10 +892,12 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   only: `NaN` or `Infinity` at any depth is malformed. The first version
   echoed them, and `analyze` then returned a result that is not JSON, which
   only the command refused. Changed after the review, with a row in
-  `references/sources.md`. A score is a number from -1e12 to 1e12, the
-  objects and lists in `settings` stand at most eight levels deep, and text
-  is blank when it holds no character that is shown (see the fourth external
-  review below).
+  `references/sources.md`. A score is a number from -1e12 to 1e12 and the
+  objects and lists in `settings` stand at most eight levels deep (see the
+  fourth external review below). `name`, `version` and `species` are names
+  in the one form of `docs/skill-contract.md`, "Text", and the command reads
+  its file by the strict reading of "Helper" (see the fifth external review
+  below).
 - The fit uses the scores exactly as supplied. The helper does not convert
   between scales. An empty `validated` is malformed, and so is a score outside
   0 to 1 when the scale is `confidence`.
@@ -884,13 +1022,53 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   the same as the fitted probability, 0.750000.
   Three rows more in `references/sources.md` are marked `no`: the range, the
   depth and blank text, the first in the place of the row on 2**53.
+- Changed after the fifth external review, which asked for a refusal where
+  the helper had inferred. (1) The fit has a stated resolution. With one
+  correct detection at the score 0, an incorrect one at 1e-220 and one of
+  each at 1e-110 the slope is -2, and the helper reported 0.0: in standard
+  scores the slope is -1e-110, far below the step of 1e-30 on which the
+  iteration ends. Where the exact sign of the slope is not 0 and the slope
+  in standard scores is below 1e-20 in size, no fit is reported and the
+  outcome is `undetermined`, with a reason of its own, also where the sign
+  is below zero. The limit is the constant that already said how close to
+  its limit a fitted number is not decided on, so the rule added no
+  constant, and a fitted slope whose sign is not the exact one is refused
+  by the same line. (2) `name`, `version` and `species` are names: 1 to 1000
+  characters that all show, with single spaces, read and echoed in NFC, and
+  any other text is malformed input. Before, they were echoed as written and
+  refused only when blank, so ` a ` and `a` were two species for the next
+  helper. Text inside `settings` is no name and is echoed as written. (3)
+  The command reads its file by the strict reading that
+  `docs/skill-contract.md`, "Helper", gives for all ten helpers: a key held
+  twice and a number that a float does not hold are malformed. A score of
+  1e-400 was read as 0 before the fit. `analyze` in process takes what that
+  reading returns and still refuses `NaN` and infinity in the settings.
+  (4) Sentences of `SKILL.md` that were false or loose are replaced by the
+  exact condition or removed. A target equal to the fitted probability at
+  the highest validated score passes, and the threshold then selects the
+  detections at that score without always being that score: 1 of 4 correct
+  at 0, 3 of 4 at 0.10000000001 and a target of 0.75 give 0.1. The helper is
+  unchanged there, and a test derives the number by hand. The general bound
+  on the log odds worked out from the printed coefficients is removed:
+  `SKILL.md` names the two roundings and leaves the sum to the reader. The
+  probability from the printed coefficients for scores 6e-17 apart is given
+  for exact arithmetic (0.55) and for floats (0.5). The table that does not
+  converge is given in full. Every remaining numeric claim of `SKILL.md`
+  was run against the helper. Checked against the fit of 260 digits written
+  apart from the helper, with three new families of tables near the
+  resolution, and against the fit by bisection.
+  Two rows more in `references/sources.md` are marked `no`: the resolution
+  and the reading of the file. The row on blank text became the row on the
+  form of a name.
 - `undetermined`: only one outcome class; all scores identical; separation in
   the expected direction (every incorrect detection scores at or below every
   correct one), where no finite fit exists; an iteration that does not
-  converge within its cap, as for the scores 0 and 1e-45 next to a score of
-  -1; a fitted number beyond the largest float, as the slope is for scores
-  that differ by 1e-308 or so; a slope or the log odds at a validated score
-  within 1e-20 of the limit that decides.
+  converge within its cap, as with 1 of 4 correct at the score 0, 3 of 4 at
+  1e-45 and one incorrect detection at -1; a slope that is not 0 by its
+  exact sign and below 1e-20 in standard scores, the resolution of the fit;
+  a fitted number beyond the largest float, as the slope is for scores that
+  differ by 1e-320; a slope or the log odds at a validated score within
+  1e-20 of the limit that decides.
 - `pass`: a finite fit with a positive slope and a threshold inside the
   validated range. When the target is already met at the lowest validated
   score, the threshold is that score and the output says so, in
@@ -955,6 +1133,26 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   the tests check on generated text and on every code point. Checkpoint
   versions are compared in the same form. Text is blank when it holds no
   printable character other than a space.
+  Changed after the fifth external review, which asked for a refusal where
+  the helper had inferred. Every name is read once, by the one function
+  `form`, in the form of `docs/skill-contract.md`, "Text": 1 to 1000
+  characters that all show, with single spaces, in NFC. This holds for a
+  model name, a version, a label scheme, a checkpoint version and, in a
+  registry, a licence, a `source` and a `checked`. Any other text is
+  malformed input, and the output carries the form. So the form in which
+  names are matched no longer drops white space or control and format
+  characters: it ignores case and nothing else, NFD(casefold(NFD(name))),
+  and `fold` lost those steps. The registry words `not stated` and
+  `variable` are recognized without case and in no other spelling. A
+  `note` is free text, echoed as written. Checkpoint versions that differ
+  in case only are one version; a reason names each once, in the first of
+  its spellings by code point, and the versions in the order of their code
+  points, where the spelling and the order were those of the list. The
+  shipped registry and the file of the command are read by the strict
+  reading of `docs/skill-contract.md`, "Helper". Two rows more in
+  `references/sources.md` are marked `no`: the reading of the file and the
+  naming of checkpoint versions. The row on blank text became the row on
+  the form of a name.
   `checkpoint_versions` is not compared with `model.version`.
 - `finding`: any mismatch; more than one checkpoint version.
 - `undetermined`: the model or the exact version is not in the registry;
@@ -992,9 +1190,19 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   `docs/skill-contract.md` (it is never computed with, but a larger one is
   not exact in the floats of other JSON readers, and no archive numbers
   below 0); a date is from `0001-01-01` to `9999-12-31`, the calendar that
-  `datetime.date` reads. Text is blank when it holds no printable character
-  other than a space, so a no-break space or a zero-width space alone is no
-  name and no `catalog_id`; until then `str.strip` decided it.
+  `datetime.date` reads.
+- Names, after the fifth external review, which refuses where the fourth
+  repaired: a model name, a version, an archive and a `catalog_id` given as
+  text are names as `docs/skill-contract.md` has them under "Text", 1 to
+  1000 characters that all show, with single spaces and none at the ends,
+  read in NFC and given in NFC in the output; any other is malformed and
+  nothing is trimmed. Until then a text was refused only when nothing in it
+  showed, a name was echoed as written, and the key of an archive dropped
+  tabs, no-break spaces and zero-width spaces, so one helper took for one
+  archive what the next took for two. The key of an archive is made from
+  the name in its form, by the steps below. The command refuses a key
+  written twice (a source with two cutoffs had the second one) and a number
+  that a float does not hold.
 - Archive names are compared after lower-casing and removing spaces and
   punctuation. Changed after the external review: the first version kept the
   characters for which `str.isalnum` holds, which drops a combining mark, so
@@ -1060,10 +1268,17 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   went through it for every item, which took 138 s for 80000 sources of one
   archive and 80000 items; it now keeps the latest cutoff of an archive and
   whether one is `null`, and the same input takes 2 s.
+  After the fifth external review the spellings are compared as they are
+  and put in quotes afterwards: in quotes a `"` is written as a backslash
+  and a quote, so `A"x` stood after `ABx`, which it stands before. The
+  output is less than 6 times the input, measured at n and 2n with archive
+  names of 1000 characters of two bytes each, which the output writes as
+  escapes of six bytes, once in the item and once in the reason.
 - No source read states a rule for when a recording counts as seen. The
   classes, the month rule, the characters that a name keeps, the range of a
-  `catalog_id`, the blank-text rule and the spelling in a reason are the
-  helper's own, so the skill ships as `sources-pending`.
+  `catalog_id`, what a name is, the spelling in a reason and what the
+  command refuses are the helper's own, so the skill ships as
+  `sources-pending`.
 - The skill text states the limit plainly: an upload after the cutoff does not
   rule out the same recordist, site or a re-upload. It hands those to
   `data-leakage-audit`.
@@ -1082,22 +1297,34 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
     one. Until then the texts were compared as written, so one identifier in
     NFC and in NFD passed as two records. A whole-number `id` is from 0 to
     1e15, the range of a count in `docs/skill-contract.md`.
-  - Text is blank when it holds no printable character other than a space.
-    Until then `str.strip` decided it, and a recordist that was a zero-width
-    space counted as a name to credit.
-  - A licence is read after its white space is brought to single spaces
-    (the Unicode set, as `str.split` has it), and it must then be ASCII; its
-    letters are compared in lower case. Until then the text was case-folded,
-    which turns the long s U+017F into `s`, so `CC BY-NC-ſA 4.0` was read as
-    CC BY-NC-SA 4.0.
+  - A licence must be ASCII; its letters are compared in lower case. Until
+    then the text was case-folded, which turns the long s U+017F into `s`,
+    so `CC BY-NC-ſA 4.0` was read as CC BY-NC-SA 4.0.
   - The strings of a reason are in the order of their code points, no longer
     in the order met: the whole output is the same for every order of the
     records.
-  - The group for the further parts of a licence code and of a language is
-    possessive (`*+`). A text of 400000 characters that is no licence took
-    40 MB while the pattern gave the parts back one at a time; it takes
-    1.3 MB. The patterns match the same texts: no difference on 680000
-    generated texts, 50000 of which match.
+- Settled again after the fifth external review, which refuses where the
+  fourth repaired:
+  - An `id` given as text, a licence, a recordist and an outbound licence
+    are names as `docs/skill-contract.md` has them under "Text": 1 to 1000
+    characters that all show, with single spaces and none at the ends, read
+    in NFC and given in NFC in a reason. Any other is malformed and nothing
+    is trimmed. The fourth review's two rules are gone with it: a text was
+    blank when nothing in it showed, and the white space of a licence, of
+    every Unicode kind, was brought to single spaces before it was read.
+  - The strings of a reason are compared as they are and put in quotes
+    afterwards (in quotes a `"` stood after the letters that it stands
+    before), and what is wrong with a licence is listed as missing, not
+    recognized and without a version.
+  - The possessive group (`*+`) of the two patterns is gone, and so is the
+    function that compared two versions by their place in a list. The group
+    bounded the memory for a text of 400000 characters that is no licence,
+    and a licence is now at most 1000 characters. The four versions are in
+    order as text. The parser gives the same answer as before on 170336
+    generated texts in the form of a name, 3441 of which are licences.
+  - The command refuses a key written twice (a record with two licences had
+    the second one) and a number that a float does not hold. The output is
+    at most 3 times the input, measured at n and 2n.
 - A licence is recognized as the abbreviation with its version (`CC BY-NC-SA
   4.0`, also with hyphens for the spaces) or as its address on
   creativecommons.org, with or without a scheme and starting at the two
@@ -1156,7 +1383,7 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
 - The skill text states that the helper reports conditions and conflicts and is
   not legal advice, and that whether clipping or resampling counts as an
   adaptation is a legal question it flags but does not decide.
-- Eight rules are the helper's own and three statements on Xeno-canto rest on
+- Nine rules are the helper's own and three statements on Xeno-canto rest on
   an archived copy of its terms, so the skill ships as `sources-pending`.
 
 ## What Goes Where
@@ -2045,10 +2272,28 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
       beyond a float) and eight are longer, most of all
       `annotation-format-conversion`, which now holds the rule for the
       recording of a row and the forms of a cell, a name and a header.
-      Eight helpers are now above 150 lines. No range, form or bound has a
+      Eight helpers were then above 150 lines. No range, form or bound has a
       source: each is a row marked `no` in the sources of its skill.
+      The fifth external review was answered by refusing and not by
+      inferring. Every helper gained 12 lines: the command block reads its
+      file with `load`, which refuses a key that an object holds twice and
+      a number that a float does not hold (findings on a repeated key in
+      `arrivals_s` and on `-1e-400`), and `json.loads` alone could not be
+      made to do that in fewer. Eight helpers gained 3 more for the set
+      `UNSEEN`, which the fixer's own pass found missing from the name
+      form. Against that, the rules of the helpers lost lines: a name has
+      one strict form in place of a form for comparing and a text for
+      writing, the four-step rule for the recording of a Raven row is one
+      that refuses, and what a helper repaired it now refuses. Nine helpers
+      are above 150 lines, and `recorder-clock-alignment` is 145.
       The sizes below are the sizes after it, with the lines it added and why.
-      - `recorder-clock-alignment`: 133, 3 lines fewer after the fourth
+      - `recorder-clock-alignment`: 145. 12 lines from the fifth external
+        review, all in the command block, which is the same in the ten
+        helpers of this stage: the function `load`, which refuses a key
+        twice and a number that a float does not hold, and the tuple of
+        the exceptions that the command reports, less the list of them in
+        the `except`. `analyze` is unchanged. Before that 133, 3 lines
+        fewer after the fourth
         external review: the stated range of a time, with the comment that
         shows the bound, takes the place of the root of the variance scaled
         by a power of 4 and of the check for a number beyond a float.
@@ -2058,7 +2303,17 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
         comment. Before that 130: 6 lines more: the comment on reading
         a time as the decimal that was written. 5 lines from the external
         review: the finding for a drift of -1000000 ppm or below.
-      - `inter-annotator-agreement`: 150. 14 lines from the fourth external
+      - `inter-annotator-agreement`: 165, 15 over. 3 lines from
+        the fixer's own pass of the fifth external review: the set `UNSEEN` of the 268 letters and marks that Python
+        calls printable and Unicode does not draw, which the name form
+        refuses (a rater `Ann` with U+034F after it was a second rater).
+        Before that 162: 12 lines from the fifth
+        external review: the command block reads JSON with a function that
+        refuses a key written twice and a number that a float does not
+        hold, 12 lines that every helper of this kind carries; the name
+        form and the count of raters in that form took the lines of the
+        blank-text check and of the function that read the minimum.
+        Before that 150. 14 lines from the fourth external
         review: the ratings are checked for blank text by the contract's
         rule and put in NFC as they are read, and an item with more than 50
         different labels is refused, with the constant and its comment.
@@ -2067,7 +2322,18 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
         (in place, where a sum of counters copied them for each item: 5 s
         for 8000 items with labels of their own, now 0.02 s), in as many
         lines.
-      - `pretraining-contamination-audit`: 163, 13 over. 13 lines from the
+      - `pretraining-contamination-audit`: 178, 28 over. 3 lines from
+        the fixer's own pass of the fifth external review: the set `UNSEEN` of the 268 letters and marks that Python
+        calls printable and Unicode does not draw, which the name form
+        refuses (a rater `Ann` with U+034F after it was a second rater).
+        Before that 175: 12 lines from the
+        fifth external review: the command block reads JSON with a function
+        that refuses a key written twice and a number that a float does not
+        hold, 12 lines that every helper of this kind carries; the name
+        form took the lines of the blank-text check, and the count of each
+        reason is now the number of names kept for it, where a second table
+        held it.
+        Before that 163, 13 over. 13 lines from the
         fourth external review: the latest cutoff of each archive is kept in
         place of a list that every item went through, a whole-number
         `catalog_id` has a range with its message, blank text has the
@@ -2079,7 +2345,20 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
         from the external
         review: archive names are normalized before they are compared, with a
         docstring that says how.
-      - `model-input-contract-check`: 200, 50 over. 5 lines from the
+      - `model-input-contract-check`: 214, 64 over. 3 lines from
+        the fixer's own pass of the fifth external review: the set `UNSEEN` of the 268 letters and marks that Python
+        calls printable and Unicode does not draw, which the name form
+        refuses (a rater `Ann` with U+034F after it was a second rater).
+        Before that 211: 11 lines from the
+        fifth external review: the command block reads JSON with a function
+        that refuses a key written twice and a number that a float does not
+        hold, 12 lines that every helper of this kind carries. Without them
+        the helper is one line shorter than before: the name form took the
+        lines of the blank-text check, `fold` lost the steps that dropped
+        white space and control and format characters, with their table,
+        and a registry field is read by a function that returns the four
+        keys it echoes.
+        Before that 200, 50 over. 5 lines from the
         fourth external review: every entry of the registry is checked in a
         function of its own, which the contract's rule on order asks for,
         the largest value of each number has a table, and the characters
@@ -2096,7 +2375,21 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
         smell review: the numeric fields have a name, a field that was not
         declared and a field the registry does not state have a branch each,
         and the messages are named as messages.
-      - `score-threshold-calibration`: 320, 170 over. 7 lines from the
+      - `score-threshold-calibration`: 341, 191 over. 3 lines from
+        the fixer's own pass of the fifth external review: the set `UNSEEN` of the 268 letters and marks that Python
+        calls printable and Unicode does not draw, which the name form
+        refuses (a rater `Ann` with U+034F after it was a second rater).
+        Before that 338: 18 lines from the
+        fifth external review: 12 are the function with which the command
+        block reads JSON, which refuses a key written twice and a number
+        that a float does not hold and which every helper of this kind
+        carries; the other 6 are the name form, which is longer than the
+        blank-text check it replaced, and the resolution of the fit, which
+        is one test, one reason and a comment on the constant it shares
+        with the decisions. A slope below the resolution could not be
+        refused in fewer lines: the fit has to be made before its slope can
+        be compared with the limit.
+        Before that 320, 170 over. 7 lines from the
         fourth external review: the largest depth of the echoed settings,
         counted level by level without recursion, with its constant and
         comment, and the target read by its own check. The range of a score
@@ -2131,7 +2424,13 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
         name, the names that five-fold assignments packed stand on lines of
         their own, and the output is built by key. 7 lines for the check
         that `model.settings` holds JSON values only.
-      - `acoustic-units-and-calibration`: 220, 70 over. 2 lines fewer after
+      - `acoustic-units-and-calibration`: 231, 81 over. 11 lines from the
+        fifth external review, all of them in the end that the ten helpers
+        share: `load`, which refuses a key held twice and a number that a
+        float does not hold, the tuple of errors, and the command block,
+        30 lines where the block had 19. The 201 lines before it are 201
+        still: -0.0 is turned into 0.0 on the line that returns a number.
+        Before that 220: 2 lines fewer after
         the fourth external review: the table of ranges has 7 rows where it
         had 2, and the levels are worked out in fractions with a logarithm
         of 100 digits, in 12 more lines; the checks for a number or a level
@@ -2148,7 +2447,26 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
         a text with its test and
         no longer a word that a misspelling would switch off; the command
         block prints inside the `try`.
-      - `tdoa-localization`: 300, 150 over. 18 lines from the fourth
+      - `tdoa-localization`: 313, 163 over. 3 lines from
+        the fixer's own pass of the fifth external review: the set `UNSEEN` of the 268 letters and marks that Python
+        calls printable and Unicode does not draw, which the name form
+        refuses (a rater `Ann` with U+034F after it was a second rater).
+        Before that 310: 10 lines from the fifth
+        external review, the sum of these. 12 for the command block with
+        `load`, as in every helper of this stage. 9 for its two rules: 4
+        for the one form of a name with its refusals, 2 for the largest
+        length of a name and the number of pairs that the reasons name,
+        and 3 for the line that counts the pairs beyond them. 11 fewer:
+        the sensors are sorted by their values, which takes the place of
+        the search for the reference and of the separate lists of names,
+        points and times (3); `sensors` and `arrivals_s` are checked
+        together, and the refusal of a blank name went into the form of
+        a name (2); the branch for a negative number in the text of a
+        fraction, which no caller reached (1); and 5 lines of the
+        docstring that said how a number is read, which `load` and the
+        contract now say. Without the command block the helper is two
+        lines shorter than before the review. Before that 300. 18 lines
+        from the fourth
         external review, the sum of these. 13 for the ranges: a table of
         the seven kinds of number with the comment that shows the bound,
         less the checks of sign that it replaces. 11 for the names: the
@@ -2180,7 +2498,19 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
         `read_input`, `impossible_pairs`, `largest_shift` and `locate`, with
         the validated input as a named tuple. 6 lines for the comment on
         reading a number as the decimal that was written.
-      - `creative-commons-license-propagation`: 230, 80 over. 15 lines from
+      - `creative-commons-license-propagation`: 242, 92 over. 3 lines from
+        the fixer's own pass of the fifth external review: the set `UNSEEN` of the 268 letters and marks that Python
+        calls printable and Unicode does not draw, which the name form
+        refuses (a rater `Ann` with U+034F after it was a second rater).
+        Before that 239: 9 lines from
+        the fifth external review: the command block reads JSON with a
+        function that refuses a key written twice and a number that a float
+        does not hold, 12 lines that every helper of this kind carries, and
+        the name form took the lines of the blank-text check; three lines
+        went with the function that compared two versions by their place in
+        a list, the possessive group and its comment, and the statements
+        that brought the white space of a licence to single spaces.
+        Before that 230, 80 over. 15 lines from
         the fourth external review: the function that says whether text is
         blank by the contract's rule, the identifier in NFC and its range
         with the message, the comment and the two statements that read a
@@ -2196,7 +2526,20 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
         and no longer read by index; versions are compared by their place in
         the list of versions and not as text; each condition is named with
         its code in one table.
-      - `detector-performance-evaluation`: 302, 152 over. 59 lines from
+      - `detector-performance-evaluation`: 317, 167 over. 3 lines from
+        the fixer's own pass of the fifth external review: the set `UNSEEN` of the 268 letters and marks that Python
+        calls printable and Unicode does not draw, which the name form
+        refuses (a rater `Ann` with U+034F after it was a second rater).
+        Before that 314: 12 lines from the
+        fifth external review, all of them in the end that the ten helpers
+        share: `load`, which refuses a key held twice and a number that a
+        float does not hold, the tuple of errors, and the command block,
+        29 lines where the block had 17. The 285 lines before it are 285
+        still: `form`, which refuses a name in any other form, has 7 lines
+        where `same` had 8, the largest length of a name and one more line
+        of comment on an event add 2, and the three counts are unpacked in
+        one line where they took two. The reasons got no cap, because a
+        label stands in at most two of them. Before that 302: 59 lines from
         the fourth external review: the bound on the pairs of events within
         reach, which keeps the work near the size of the input, is 5; the
         search of a tree of reference events,
@@ -2218,8 +2561,26 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
         review: an event is a named tuple where it was a five-item tuple
         read by index in five functions, and the results are built by key.
         9 lines for the check of the optional keys of an event.
-      - `annotation-format-conversion`: 395, 245 over. 74 lines from the
-        fourth external review, because the helper now holds four rules
+      - `annotation-format-conversion`: 401, 251 over. 3 lines from
+        the fixer's own pass of the fifth external review: the set `UNSEEN` of the 268 letters and marks that Python
+        calls printable and Unicode does not draw, which the name form
+        refuses (a rater `Ann` with U+034F after it was a second rater).
+        Before that 398: 3 lines from the
+        fifth external review: the strict JSON reader `load`, which every
+        helper of this kind carries, took 12, and the rules of the helper
+        lost 9. Counted by function, with the two lines between
+        functions. Gone, 66: `shown` 17, `same` 6 and `column` 10 (three
+        forms of text), `refused` 5 (a table that is not converted is the
+        named tuple with its defaults) and `raven_files` 28 (the four
+        steps that gave a blank cell a name). New, 48: `form` 14 (the one
+        form of a name, or a refusal), `few` 6 (the first 20 reasons and
+        a count) and `recordings` 28 (a name in every file cell, one to
+        one, or the table is not converted). The rest, 9: the head of the
+        module 3 (the two limits and the defaults of the tuple),
+        `table_rows` 2, `analyze` 3 (the two names of the caller, less
+        the echo of `format`) and the three readers 1. Before that 395:
+        74 lines from the
+        fourth external review, because the helper then held four rules
         that it did not have in one place: what a cell is and when it is
         blank, the form of a header cell, the form of a name, and a range
         for each number. Counted by function, with the two lines between
@@ -2290,7 +2651,7 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
       review round, when the tests of each skill had moved to a module of
       their own; 496 after the fixes for the external review; 514 after
       those for the second external review; 524 after those for the third;
-      606 after those for the fourth)
+      606 after those for the fourth; 650 after those for the fifth)
 
 ### Task 14: [Final] Update documentation and open the pull request
 
@@ -2321,17 +2682,17 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
       of each `references/sources.md`: nine skills, 39 rows; 46 rows after
       the review, 47 after its second round, 50 after the last one, 55
       after the external review, 56 after the second, 60 after the
-      third and 94 after the fourth, when `recorder-clock-alignment` became
-      the tenth skill with a row marked `no`, and the file was brought up
-      to date with the review fixes each time)
+      third, 94 after the fourth, when `recorder-clock-alignment` became
+      the tenth skill with a row marked `no`, and 106 after the fifth, and
+      the file was brought up to date with the review fixes each time)
 - [x] move this plan to `docs/plans/completed/`
       (done by the orchestrator after the review phases)
 - [x] run the full suite once more after the documentation edits
       (433 tests pass on Python 3.11.18 and on 3.13.18, and
       `python3 tools/catalog.py` leaves both generated files unchanged; 496
       tests after the fixes for the external review, 514 after those for
-      the second, 524 after those for the third and 606 after those for the
-      fourth)
+      the second, 524 after those for the third, 606 after those for the
+      fourth and 650 after those for the fifth)
 - [x] push `stage1b-input-check-skills` and open a pull request against `main`
       (done by the orchestrator after the review phases)
 

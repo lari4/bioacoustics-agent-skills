@@ -17,15 +17,15 @@ in training.
 
 Supply three required keys. None may be `null`:
 
-- `model`: an object with `name`, non-empty text, and optionally `version`,
-  non-empty text. Both are echoed and decide nothing. Other keys of `model`
+- `model`: an object with `name` and optionally `version`, each a name as
+  described below. Both are echoed and decide nothing. Other keys of `model`
   are ignored.
 - `evaluation`: the recordings you evaluate the model on, as a list of
   objects. An empty list is malformed. Each object has three required keys:
-  - `archive`: the archive the recording was published in, as text with at
+  - `archive`: the archive the recording was published in, as a name with at
     least one letter or digit.
-  - `catalog_id`: its catalogue number in that archive, as non-empty text or
-    as a whole number from 0 to 1e15. It is echoed and not compared. A larger
+  - `catalog_id`: its catalogue number in that archive, as a name or as a
+    whole number from 0 to 1e15. It is echoed and not compared. A larger
     whole number is not exact in the floats that other readers of JSON use,
     so write a longer identifier as text.
   - `uploaded`: the day the recording was uploaded to the archive, as
@@ -50,10 +50,25 @@ One key is optional:
   every training archive. `false`, `null` and leaving the key out all mean
   that the list is not known to be complete.
 
+A name is 1 to 1000 characters that all show, with single spaces between
+the words and none at the ends. A tab, a line end, a no-break space, a
+zero-width space, a byte-order mark and every other control or format
+character do not show.
+Neither do the characters that Unicode does not draw and that Python still
+calls printable (the grapheme joiner U+034F, the variation selectors, the
+Hangul fillers and the Khmer inherent vowels), nor the blank Braille pattern
+U+2800.
+Any other name is malformed: the helper does not trim
+or repair one. A name is read in the Unicode form NFC, in which the 1000
+characters are counted, and the output carries it in that form: an accented
+letter written as one character and the same letter written with a combining
+mark are one name.
+
 Two archive names are the same when they hold the same letters, combining
 marks and digits, whatever the case of the letters. So `Xeno-canto`,
-`xeno canto` and `XenoCanto` are one archive. The helper compares a name in
-one form, which it reaches in this order:
+`xeno canto` and `XenoCanto` are one archive. The helper compares an archive
+in a second form, which is made for matching only and is not in the output.
+It reaches that form in this order:
 
 1. The name is decomposed (Unicode NFD). An accented letter may be written as
    one character or as a letter followed by a combining mark: both spellings
@@ -65,10 +80,10 @@ one form, which it reaches in this order:
    decomposed once more. This is how the Unicode Standard matches text without
    regard to case.
 
-The form of a name that is already in this form is that name. The accent
-itself is part of the name, so `São Paulo` and `Sao Paulo` are two. Nothing
-else is taken for the same: `xeno-canto.org` is another name, and so is the
-second name of an archive that has two.
+The second form of a name that is already in that form is that name. The
+accent itself is part of the name, so `São Paulo` and `Sao Paulo` are two.
+Nothing else is taken for the same: `xeno-canto.org` is another name, and so
+is the second name of an archive that has two.
 
 Two rare cases follow from the order of the steps:
 
@@ -84,18 +99,20 @@ Two rare cases follow from the order of the steps:
   the iota, and the result is another name. Enter a name as the archive
   writes it, not folded.
 
-Text is blank when it holds no printable character other than a space: a
-no-break space, a tab, a zero-width space or a byte-order mark alone is no
-name, no version and no `catalog_id`.
-
 A date is accepted only as `YYYY-MM-DD`. These are malformed: `20210701`,
 `2021-7-1`, `2021-07`, a date with a time, a year `0000`, and a day the
 calendar does not have, such as `2021-02-30`. Also malformed: an item or a
-source that is not an object or lacks a key; an archive name that is blank,
-not text or without a letter or a digit; a `catalog_id` that is neither
-non-empty text nor a whole number from 0 to 1e15; a `sources_complete` that is
-not `true`, `false` or `null`; a `model` that is not an object or has no
-`name`; a blank name or version.
+source that is not an object or lacks a key; an archive that is not a name
+or has no letter and no digit; a `catalog_id` that is neither a name nor a
+whole number from 0 to 1e15; a `sources_complete` that is not `true`, `false`
+or `null`; a `model` that is not an object or has no `name`; a model name or
+a version that is not a name.
+
+The command reads the file more strictly than JSON asks. A key that one
+object holds twice is malformed, and so is a number with a decimal point or
+an exponent that a floating-point number does not hold, such as `1e-400`,
+`1e400` or `0.10000000000000001`. The rule is under "Helper" in
+`docs/skill-contract.md` of this repository.
 
 The helper does not look for a recording that is listed twice. Each entry of
 `evaluation` is classified and counted.
@@ -173,12 +190,12 @@ applies:
 
 The output holds:
 
-- `model`: the `name` and `version` as given; `version` is `null` when it was
+- `model`: the `name` and `version` in NFC; `version` is `null` when it was
   not given.
 - `counts`: the number of items in each of the four classes. All four keys are
   always there.
 - `items`: one object for each entry of `evaluation`, in the same order, with
-  `archive`, `catalog_id` and `uploaded` as given and its `class`.
+  its `archive` and `catalog_id` in NFC, `uploaded` as given and its `class`.
 
 The outcomes are:
 
@@ -189,12 +206,14 @@ The outcomes are:
 `reasons` has at most four entries, in this order: one for the `likely-seen`
 items, and one for each cause of an `unknown` item, which are an archive that
 is not in `training_sources`, a `null` upload date, and a `null` cutoff. Each
-gives the number of items and names their archives, each once. Where the
-items of a reason write one archive in several ways, the reason has the
-spelling that sorts first by code point, and it lists the archives in that
-order too. The outcome, the counts and the reasons are therefore the same for
-every order of the rows; `items` follows the order of `evaluation`. An item
-with a `null` upload date and a `null` cutoff is counted under the upload date.
+gives the number of items and names their archives, each once and in quotes
+as JSON writes text. Where the items of a reason write one archive in several
+ways, the reason has the spelling that sorts first by its code points, and it
+lists the archives in that order too. The order is that of the names
+themselves, before they are put in quotes. The outcome, the counts and the
+reasons are therefore the same for every order of the rows; `items` follows
+the order of `evaluation`. An item with a `null` upload date and a `null`
+cutoff is counted under the upload date.
 
 ## Interpretation and handoff
 
@@ -240,17 +259,23 @@ items by archive and catalogue number.
 
 ## Gotchas
 
-- Nine rows of `references/sources.md` are marked `no`. No source read states
+- Ten rows of `references/sources.md` are marked `no`. No source read states
   the rule that an upload on or before a cutoff makes a recording
   `likely-seen`, the rule that a month stands for its last day, what a `null`
   date or an unlisted archive leads to, that archive names are compared
   without spaces and punctuation, that a mark written after a space counts
   with the letter before it, that a symbol leaves its mark behind, the range
-  of a whole-number `catalog_id`, which text is blank, or which spelling of an
-  archive a reason gives. These are the helper's own.
-- Which characters are letters, marks and digits comes from the Unicode data
-  of the Python that runs the helper. A letter of a script that was added to
-  Unicode after that version is dropped from the name like punctuation.
+  of a whole-number `catalog_id`, what a name is, which spelling of an
+  archive a reason gives, or what the command refuses when it reads the
+  file. These are the helper's own.
+- Which characters show, and which are letters, marks and digits, comes from
+  the Unicode data of the Python that runs the helper. A letter of a script
+  that was added to Unicode after that version does not show there, and a
+  name that holds it is malformed.
+- Two names that look the same can still be two names. A Latin `a` and a
+  Cyrillic `а` are two letters, and a character that a font draws as a
+  blank is a character. The helper refuses what Unicode says is not drawn;
+  it does not judge what a name looks like.
 - A recording that was uploaded again carries the later date and looks unseen.
   The same holds for a copy in a second archive. Enter the archive and the
   date of the first publication when you can find them.

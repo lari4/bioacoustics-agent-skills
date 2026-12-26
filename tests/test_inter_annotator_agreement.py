@@ -5,18 +5,25 @@ published example, or an independent calculation. The scaffold is in
 tests/test_input_checks.py.
 """
 
+import json
 import math
 import random
+import tempfile
 import unicodedata
 from collections import Counter
 from fractions import Fraction
 from itertools import permutations
+from pathlib import Path
 
 from test_input_checks import (
     InputCheckTests,
+    command,
     example_input,
     example_output,
+    generated_texts,
+    is_name,
     load,
+    module,
     run,
 )
 
@@ -642,16 +649,23 @@ class InterAnnotatorAgreementTests(InputCheckTests):
         self.assertEqual(again, output)
         self.assertEqual(len(added), 0)
 
-    def test_case_and_spaces_make_another_label(self):
-        # A capital letter or a space makes another label. By hand: the ratings
-        # of items 1 and 3 differ, one pair each, and those of item 2 match:
-        # 2 matching ratings of 6, an observed agreement of 1/3.
-        labels = {"x": ["song", "call", "call"], "y": ["Song", "call", "call "]}
+    def test_case_makes_another_label_and_a_space_at_an_end_is_refused(self):
+        # A capital letter makes another label, and so does a space between
+        # two words. By hand: the ratings of items 1 and 3 differ, one pair
+        # each, and those of item 2 match: 2 matching ratings of 6, an
+        # observed agreement of 1/3. The pairs stand in the order of their
+        # code points: S (U+0053) before b, and a space before the letter o.
+        labels = {"x": ["song", "call", "barn owl"], "y": ["Song", "call", "barnowl"]}
         output = run(self.NAME, labels=labels)
-        self.assertEqual(
-            output["disagreeing_pairs"], [["Song", "song", 1], ["call", "call ", 1]]
-        )
+        pairs = [["Song", "song", 1], ["barn owl", "barnowl", 1]]
+        self.assertEqual(output["disagreeing_pairs"], pairs)
         self.assertEqual(output["observed_agreement"], 1 / 3)
+        # A space at an end, or two together, is not another label and is
+        # not taken away either: the table is malformed.
+        for label in ("call ", " call", "barn  owl", " "):
+            with self.subTest(label=label):
+                with self.assertRaisesRegex(ValueError, "labels of rater 2: a rating"):
+                    run(self.NAME, labels={"x": ["call"], "y": [label]})
 
     def test_two_unicode_spellings_are_one_label(self):
         # By the Unicode Character Database: the letter a with a tilde is the
@@ -693,6 +707,7 @@ class InterAnnotatorAgreementTests(InputCheckTests):
         # two at random, and alpha is the one that exact_alpha gives for the
         # NFC labels, pair by pair and without the helper.
         rng = random.Random(61)
+        analyze = module(self.NAME)["analyze"]
         marks = "\u0301\u0303\u0308\u0323\u0327\u0345\u031b"
         letters = "aeoAE\u03b1\u00e9\u00c5\u212b\uac01\u1fb3\u01f0"
 
@@ -712,7 +727,7 @@ class InterAnnotatorAgreementTests(InputCheckTests):
                 for r in range(raters)
             }
             want, agreement, used = exact_alpha(table)
-            first = run(self.NAME, labels=table)
+            first = analyze({"labels": table})
             self.assertEqual(first["items_used"], used)
             self.assertEqual(first["alpha"], None if want is None else float(want))
             got = None if agreement is None else float(agreement)
@@ -729,26 +744,205 @@ class InterAnnotatorAgreementTests(InputCheckTests):
                     for rater, row in table.items()
                 }
                 both += other != table
-                self.assertEqual(run(self.NAME, labels=other), first, (form, table))
+                self.assertEqual(analyze({"labels": other}), first, (form, table))
         # Most tables were written in two ways that differ.
         self.assertGreater(both, 150)
 
-    def test_a_rating_that_shows_nothing_is_blank(self):
+    def test_a_rating_with_a_character_that_does_not_show_is_malformed(self):
         # A no-break space, a zero-width space, a byte-order mark, a word
         # joiner, a soft hyphen, a line separator and a control character
-        # print nothing, so a rating of them is blank, like one of spaces.
+        # print nothing. A rating of them is malformed, and so is a label
+        # that holds one: it would look like the label without it and be
+        # counted as another one.
         good = ["song", "call"]
-        for blank in (
+        for hidden in (
             *("\u00a0", "\u200b", "\ufeff", "\u2060", "\u00ad", "\u2028", "\x00"),
-            *("\u3000", " \u200b\t\u00a0 ", "\u200e\u200f"),
+            *("\u3000", " \u200b\t\u00a0 ", "\u200e\u200f", "\t", "\n"),
         ):
-            self.assertFalse(any(c.isprintable() and c != " " for c in blank))
-            with self.subTest(blank=blank):
-                with self.assertRaises(ValueError):
-                    run(self.NAME, labels={"x": good, "y": ["song", blank]})
-        # With one printable character it is a label, kept as it was written.
-        output = run(self.NAME, labels={"x": ["a"], "y": ["\u200ba"]})
-        self.assertEqual(output["disagreeing_pairs"], [["a", "\u200ba", 1]])
+            self.assertFalse(any(c.isprintable() and c != " " for c in hidden))
+            for label in (
+                hidden,
+                hidden + "call",
+                "call" + hidden,
+                "ca" + hidden + "ll",
+            ):
+                with self.subTest(label=label):
+                    with self.assertRaisesRegex(ValueError, "characters that all show"):
+                        run(self.NAME, labels={"x": good, "y": ["song", label]})
+
+    def test_reviewer_input_one_annotator_under_two_spellings(self):
+        # The input of the fifth external review. Unicode defines the two
+        # names as the same text, one with the code point U+00E9 and one with
+        # the letter e and the combining mark U+0301, and a dict holds them
+        # as two keys. The table is one annotator compared with their own
+        # ratings, which the helper took for two who agree, with an alpha of 1.
+        labels = {"Andr\u00e9": ["a", "b"], "Andre\u0301": ["a", "b"]}
+        self.assertEqual(len(labels), 2)
+        self.assertEqual(
+            len({unicodedata.normalize("NFC", name) for name in labels}), 1
+        )
+        with self.assertRaisesRegex(ValueError, "each under one name"):
+            run(self.NAME, labels=labels, minimum_alpha=0.8)
+        self.assert_command_rejects(
+            {"labels": labels, "minimum_alpha": 0.8}, "each under one name"
+        )
+        # A third annotator does not make the two spellings two people.
+        third = {**labels, "Zo\u00eb": ["a", "a"]}
+        with self.assertRaisesRegex(ValueError, "each under one name"):
+            run(self.NAME, labels=third, minimum_alpha=0.8)
+        # Either spelling beside another annotator is one annotator. By hand:
+        # both clips have two ratings that match, so the observed agreement
+        # is 1; of the 4 ratings 2 are a and 2 are b, so chance agreement is
+        # (2 * 1 + 2 * 1) / (4 * 3) = 1/3 and alpha is 1.
+        for name in labels:
+            pair = {name: ["a", "b"], "Zo\u00eb": ["a", "b"]}
+            output = run(self.NAME, labels=pair, minimum_alpha=0.8)
+            self.assert_outcome(output, "pass")
+            self.assertEqual(output["alpha"], 1.0)
+
+    def test_names_have_one_form_on_generated_texts(self):
+        # docs/skill-contract.md, "Text", by property: 400 generated texts,
+        # each as it was drawn, in NFC and in NFD, as a label and as the name
+        # of a rater. is_name() of tests/test_input_checks.py says from the
+        # Unicode category of each character whether the NFC text is a name;
+        # the helper is not asked.
+        analyze = module(self.NAME)["analyze"]
+        nfc, nfd = (
+            lambda text, kind=kind: unicodedata.normalize(kind, text)
+            for kind in ("NFC", "NFD")
+        )
+        texts = generated_texts(400, seed=71) + ["a" * 1000, "a" * 1001]
+        texts += ["e\u0301" * 1000, "e\u0301" * 1001]  # 1000 and 1001 long in NFC.
+        names = refused = 0
+        for text in texts:
+            name = nfc(text)
+            if not is_name(name) or name == "zz":
+                refused += 1
+                for spelling in (text, name, nfd(text)):
+                    with self.subTest(refused=spelling[:20], length=len(spelling)):
+                        with self.assertRaisesRegex(ValueError, "a rating that is not"):
+                            analyze({"labels": {"x": ["zz"], "y": [spelling]}})
+                        with self.assertRaisesRegex(ValueError, "the name of a rater"):
+                            analyze({"labels": {spelling: ["zz"], "y": ["zz"]}})
+                continue
+            names += 1
+            # By hand: on clip 1 the three spellings are one label, so its 3
+            # pairs of ratings match; on clip 2 the label differs from zz
+            # once and zz matches zz once. One pair of labels, the NFC text
+            # and zz in the order of their code points, counted 2 times: the
+            # ratings of two raters differ from it. The observed agreement
+            # is (6 / 2 + 2 / 2) / 6 ratings = 2/3.
+            table = {"x": [text, name], "y": [name, "zz"], "z": [nfd(text), "zz"]}
+            with self.subTest(name=name[:20], length=len(name)):
+                output = analyze({"labels": table})
+                self.assertEqual(
+                    output["disagreeing_pairs"], [[*sorted([name, "zz"]), 2]]
+                )
+                self.assertEqual(output["observed_agreement"], 2 / 3)
+                # As the name of a rater each spelling is that rater, and the
+                # two spellings in one table are one rater twice.
+                for spelling in (text, name, nfd(text)):
+                    renamed = {spelling: table["x"], "y": table["y"], "z": table["z"]}
+                    self.assertEqual(analyze({"labels": renamed}), output)
+                if name != nfd(text):
+                    twice = {name: ["zz"], nfd(text): ["zz"], "y": ["zz"]}
+                    with self.assertRaisesRegex(ValueError, "each under one name"):
+                        analyze({"labels": twice})
+        # Both kinds were drawn.
+        self.assertGreater(names, 100)
+        self.assertGreater(refused, 100)
+
+    def test_pairs_are_in_the_order_of_code_points(self):
+        # docs/skill-contract.md, "Text": text is put in order before it is
+        # put in quotes. Five raters give one clip five labels, so every two
+        # of the labels differ once: 10 pairs with a count of 1, in the order
+        # of the labels. By the code charts: the quote is U+0022, B is U+0042
+        # and the backslash U+005C, and the full-width A, U+FF21, is below
+        # the Deseret letter U+10400.
+        ordered = ['a"', "aB", "a\\", "\uff21", "\U00010400"]
+        want = [[ordered[i], ordered[j], 1] for i in range(5) for j in range(i + 1, 5)]
+        # The labels tell the orders apart: written as JSON, the quote is \"
+        # and stands after B, and with escapes the Deseret letter is
+        # \ud801\udc00 and stands before \uff21.
+        for ascii_only in (True, False):
+            shown = [json.dumps(label, ensure_ascii=ascii_only) for label in ordered]
+            self.assertNotEqual(sorted(shown), shown)
+        analyze = module(self.NAME)["analyze"]
+        for order in (ordered, ordered[::-1], [ordered[k] for k in (2, 4, 0, 3, 1)]):
+            labels = {f"r{n}": [label] for n, label in enumerate(order)}
+            with self.subTest(order=order):
+                self.assertEqual(analyze({"labels": labels})["disagreeing_pairs"], want)
+
+    def test_output_grows_no_faster_than_the_input(self):
+        # docs/skill-contract.md, "Cost". The worst input inside the stated
+        # bounds: on every clip 50 raters give 50 labels that no other clip
+        # has. A clip with k different labels has k ratings or more and
+        # k (k - 1) / 2 pairs, so the limit of 50 labels on one item sets the
+        # most pairs for each rating: 49 / 2. By hand, as json.dumps writes
+        # them: a rating of L ASCII characters is L + 4 bytes of the input,
+        # with its quotes, comma and space, and a pair is 2 L + 41 bytes of
+        # the output with an indent of 2: 6 for the line that opens it,
+        # L + 10 for each label, 8 for the count and 7 for the line that
+        # closes it. The output is then less than 24.5 (2 L + 41) / (L + 4)
+        # times the input: 24.5 * 49 / 8 < 151 for L = 4, and
+        # 24.5 * 2041 / 1004 < 50 for the longest label, L = 1000.
+        analyze = module(self.NAME)["analyze"]
+        for length, factor, clips in ((4, 151, 20), (1000, 50, 1)):
+            sizes = []
+            for count in (clips, 2 * clips):
+                labels = {
+                    f"r{r:02d}": [
+                        f"{c:02d}{r:02d}".ljust(length, "x") for c in range(count)
+                    ]
+                    for r in range(50)
+                }
+                output = analyze({"labels": labels})
+                self.assertEqual(len(output["disagreeing_pairs"]), 1225 * count)
+                size_in = len(json.dumps({"labels": labels}))
+                size_out = len(json.dumps(output, indent=2))
+                with self.subTest(length=length, clips=count):
+                    self.assertLess(size_out, factor * size_in)
+                sizes.append(size_out)
+            # Twice the clips, at most twice the output.
+            self.assertLessEqual(sizes[1], 2 * sizes[0])
+        # Without the limit the pairs grow with the square of the raters of
+        # one clip: 25 raters with a label each give 300 pairs and 50 give
+        # 1225, four times as many for twice the input. 100 are refused.
+        for raters, pairs in ((25, 300), (50, 1225), (100, None)):
+            labels = {f"r{r:03d}": [f"l{r:03d}"] for r in range(raters)}
+            with self.subTest(raters=raters):
+                if pairs is None:
+                    with self.assertRaisesRegex(ValueError, "more than 50 different"):
+                        analyze({"labels": labels})
+                else:
+                    found = analyze({"labels": labels})["disagreeing_pairs"]
+                    self.assertEqual(len(found), pairs)
+
+    def test_command_refuses_what_json_loads_lets_by(self):
+        # docs/skill-contract.md, "Helper". A rater written twice: json.loads
+        # keeps the last list, so the result would depend on the order of two
+        # lines of the file. A minimum above 1 by less than a float holds: a
+        # float reads it as 1, which is inside the range.
+        twice = '{"labels": {"x": ["a", "b"], "y": ["a", "b"], "x": ["b", "a"]}}'
+        self.assertEqual(len(json.loads(twice)["labels"]), 2)
+        above = '{"labels": {"x": ["a", "b"], "y": ["a", "b"]}, "minimum_alpha": %s}'
+        self.assertEqual(json.loads(above % "1.00000000000000001")["minimum_alpha"], 1)
+        for text, message in (
+            (twice, "an object holds one key twice"),
+            (above % "1.00000000000000001", "a float does not hold the number"),
+            (above % "1e-400", "a float does not hold the number"),
+        ):
+            with tempfile.TemporaryDirectory() as folder:
+                file = Path(folder) / "input.json"
+                file.write_text(text, encoding="utf-8")
+                result = command(self.NAME, str(file))
+            with self.subTest(text=text):
+                self.assertNotEqual(result.returncode, 0)
+                self.assertEqual(result.stdout, "")
+                self.assertTrue(
+                    result.stderr.startswith("Input error: "), result.stderr
+                )
+                self.assertIn(message, result.stderr)
 
     def test_most_different_labels_on_one_item(self):
         # The limit that SKILL.md states: 50 different labels on one item.
@@ -813,6 +1007,7 @@ class InterAnnotatorAgreementTests(InputCheckTests):
         # result is the same for every order of the raters and of the items.
         # With two raters and no missing rating kappa is there as well.
         rng = random.Random(62)
+        analyze = module(self.NAME)["analyze"]
         kappas = 0
         for _ in range(60):
             raters, items = rng.randint(2, 5), rng.randint(1, 9)
@@ -820,7 +1015,7 @@ class InterAnnotatorAgreementTests(InputCheckTests):
             table = {
                 f"r{r}": [rng.choice(pool) for _ in range(items)] for r in range(raters)
             }
-            first = run(self.NAME, labels=table, minimum_alpha=0.5)
+            first = analyze({"labels": table, "minimum_alpha": 0.5})
             kappas += first["cohen_kappa"] is not None
             for _ in range(6):
                 names = list(table)
@@ -828,7 +1023,7 @@ class InterAnnotatorAgreementTests(InputCheckTests):
                 rng.shuffle(names)
                 rng.shuffle(order)
                 other = {name: [table[name][n] for n in order] for name in names}
-                again = run(self.NAME, labels=other, minimum_alpha=0.5)
+                again = analyze({"labels": other, "minimum_alpha": 0.5})
                 self.assertEqual(again, first, (table, other))
         self.assertGreater(kappas, 5)
         # A rating that is malformed is malformed wherever it stands.
@@ -884,7 +1079,8 @@ class InterAnnotatorAgreementTests(InputCheckTests):
         # The command reports it as an input error too, without a traceback.
         # JSON holds a whole number of any length.
         self.assert_command_rejects(
-            self.case(minimum_alpha=10**400), "minimum_alpha must be above 0"
+            self.case(minimum_alpha=10**400),
+            "minimum_alpha must be a number above 0 and at most 1",
         )
 
     def test_missing_required_keys(self):

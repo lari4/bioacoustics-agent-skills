@@ -18,17 +18,17 @@ correct.
 Supply five keys. Each is required and may not be `null`:
 
 - `model`: an object with `name`, `version` and `settings`. `name` and
-  `version` are non-empty text. Give the version of the software and of the
-  model, such as `2.4.0 with the BirdNET 2.4 model`. `settings` is an object
-  with every setting that changes the scores, such as the sensitivity, the
-  overlap and the minimum confidence of the export. Give `{}` only for a
+  `version` are names (see below). Give the version of the software and of
+  the model, such as `2.4.0 with the BirdNET 2.4 model`. `settings` is an
+  object with every setting that changes the scores, such as the sensitivity,
+  the overlap and the minimum confidence of the export. Give `{}` only for a
   detector that has no settings. The helper echoes these three keys and does
   not interpret them. The values in `settings` may be of any JSON type. `NaN`
-  and `Infinity` are not JSON, although Python reads them from a file. The
-  objects and lists in `settings` stand at most eight levels deep, and
-  `settings` itself is the first level. Other keys of `model` are ignored.
+  and `Infinity` are not JSON. The objects and lists in `settings` stand at
+  most eight levels deep, and `settings` itself is the first level. Other
+  keys of `model` are ignored.
 - `species`: the one species or class that all the detections belong to, as
-  non-empty text.
+  a name.
 - `scale`: `logit` or `confidence`, the scale of the scores you supply. The
   helper fits the scores as they are and does not convert between the scales.
   With `confidence` every score lies from 0 to 1.
@@ -44,31 +44,49 @@ helper has no limit of its own.
 
 The range of a score is far wider than any detector writes: BirdNET logit
 scores lie from about -4 to 7. A number outside it is malformed input, and
-the helper answers for no such number. A score has no smallest size, because
-a classifier does write confidence scores such as 1e-38. Scores that lie very
-close together for their range give an `undetermined` outcome and never a
-wrong number (see the outcomes below).
+the helper answers for no such number. The range has no lower end in size,
+because a classifier does write confidence scores such as 1e-38. What has a
+limit is the resolution of the fit: where the fitted slope is too small for
+the spread of the scores to be told from 0, the outcome is `undetermined`
+and no fitted number is returned (see "The helper decides as follows").
 
-Text is non-empty when it holds a character that is shown. White space of
-every kind, control characters and characters that no program shows, such as
-a no-break space, a zero-width space and a byte-order mark, do not make a
-text non-empty. `name`, `version` and `species` are echoed as they were
-written. The helper compares no text, so it does not trim these three, fold
-their case or change their Unicode form.
+A name is 1 to 1000 characters that all show, with single spaces between
+the words and none at the ends. A tab, a line end, a no-break space, a
+zero-width space, a byte-order mark and every other control or format
+character do not show.
+Neither do the characters that Unicode does not draw and that Python still
+calls printable (the grapheme joiner U+034F, the variation selectors, the
+Hangul fillers and the Khmer inherent vowels), nor the blank Braille pattern
+U+2800.
+Any other name is malformed: the helper does not trim
+or repair one. A name is read in the Unicode form NFC, in which the 1000
+characters are counted, and the output carries it in that form: an accented
+letter written as one character and the same letter written with a combining
+mark are one name. The helper compares no name, and the case of its letters
+stays as it was written. Which characters show is what the Python that runs
+the helper knows, so a character newer than its Unicode tables does not
+show. Text inside `settings` is no name: it is echoed as it was written.
+
+The command reads the file more strictly than JSON asks. A key that one
+object holds twice is malformed, and so is a number with a decimal point or
+an exponent that a floating-point number does not hold, such as `1e-400`,
+`1e400` or `0.10000000000000001`. The rule is under "Helper" in
+`docs/skill-contract.md` of this repository.
 
 An empty `validated` is malformed. There is no minimum number of pairs: no
 published minimum exists, so the helper refuses nothing on the size of the
 sample alone.
 
 These are malformed too: a `model` that is not an object or lacks one of its
-three keys; a `version` given as a number; `settings` that is not an object,
-holds `NaN` or `Infinity` at any depth, or holds an object or a list on a
-ninth level; a blank `species`; any other `scale`; a pair that is not a list
-of two; a score that is not a number or lies outside -1e12 to 1e12, such as
-1000000000001, `NaN` or `Infinity`, or a confidence score outside 0 to 1; an
-outcome other than the integers 0 and 1, including `true`, `1.0` and `"1"`;
-a `target_probability` of 0, of 1 or outside them, or one that is not a
-number.
+three keys; a `version` given as a number; a `name`, a `version` or a
+`species` that is no name, such as a blank one, one with a space at its end
+or one of 1001 characters; `settings` that is not an object, holds `NaN` or
+`Infinity` at any depth, or holds an object or a list on a ninth level; any
+other `scale`; a pair that is not a list of two; a score that is not a
+number or lies outside -1e12 to 1e12, such as 1000000000001, `NaN` or
+`Infinity`, or a confidence score outside 0 to 1; an outcome other than the
+integers 0 and 1, including `true`, `1.0` and `"1"`; a `target_probability`
+of 0, of 1 or outside them, or one that is not a number.
 
 Follow `examples/input.json`.
 
@@ -126,10 +144,10 @@ by the largest distance of a score from that mean. They lie from -1 to 1
 whatever the unit and the size of the scores, and the coefficients are turned
 back into the unit of the scores afterwards. The helper reads each score as
 the decimal that was written and works out the mean and the standard scores
-in exact fractions. This holds for a score of up to 15 significant digits. A
-longer one is read as the shortest decimal that gives the same float. A
-score written as a whole number is read as it is, because a float holds
-every whole number of the range.
+in exact fractions. The command refuses a score that a float does not hold
+(see the input contract), and a float holds every whole number of the range,
+so no score is read as another number. A caller of `analyze` in Python
+supplies floats, and each is taken as the shortest decimal that gives it.
 
 The fit itself is worked out in decimal arithmetic of 100 digits, with the
 scores taken in rising order. Every operation of that arithmetic is rounded
@@ -144,7 +162,7 @@ second as well.
 The output holds:
 
 - `model`, `species`, `scale` and `target_probability`: echoed from the input,
-  the numbers as floats.
+  the names in NFC and the numbers as floats.
 - `counts`: the numbers of `correct` and `incorrect` validated detections.
 - `score_range`: the lowest and the highest validated score, as floats. A
   score of `-0.0` is reported as `0.0`.
@@ -154,12 +172,11 @@ The output holds:
 - `slope_standard_error`: the standard error of the slope, in the same unit.
   It is reported and decides nothing.
 - `threshold_score`: the score from which detections are kept, in the unit
-  of the scores. It is the score at which the fitted probability equals
-  `target_probability`, at nine decimals, or a number next to it, chosen as
-  described below. It lies within `score_range`. The validated detections at
-  or above it, as the number that is printed, are those whose score reaches
-  the target. The fitted probability at it is at least `target_probability`
-  less 0.0000000005.
+  of the scores. The rule that chooses it is the last one under "The helper
+  decides as follows". It lies within `score_range`. The validated
+  detections at or above it, as the number that is printed, are those whose
+  score reaches the target. The fitted probability at it is at least
+  `target_probability` less 0.0000000005.
 - `target_met_at_lowest_score`: `true` when the fitted probability is at or
   above the target already at the lowest validated score. `threshold_score` is
   then that score, and the fit says nothing about lower scores. Otherwise
@@ -173,14 +190,14 @@ written. It and `target_met_at_lowest_score` are `null` unless the outcome is
 `pass`.
 
 The helper decides on the fit of 100 digits, not on the numbers it prints.
-A probability that you work out from the printed `intercept` and `slope`
-agrees with the fit only as far as those two numbers go: nine decimals, and
-the 15 to 17 digits of a float. The log odds worked out from them at a score
-are off by up to 0.0000000005 times one plus the size of the score, for the
-nine decimals, and by a few times 1e-16 times the size of the intercept and
-the size of the slope times the score, for the digits of a float. In the
-worked example that is at most 0.000000002. It is the whole result where the
-validated scores are large or lie very close together (see Gotchas).
+Each printed coefficient is the fitted one rounded to nine decimals and then
+to the nearest float. A probability that you work out from the printed
+`intercept` and `slope` agrees with the fit only as far as those two numbers
+go. The log odds worked out from them at a score carry the rounding of the
+intercept, the rounding of the slope times the size of the score, and the
+rounding of your own arithmetic. Work that out before you rely on such a
+probability: it is the whole result where the validated scores are large or
+lie very close together (see Gotchas).
 
 The helper decides as follows:
 
@@ -190,6 +207,15 @@ The helper decides as follows:
   slope. A slope whose sign is zero is reported as exactly 0.
 - A slope also counts as zero when it is reported as 0 at nine decimals,
   which is a slope at or below 0.0000000005.
+- The fit has a resolution. The slope in standard scores is the change of
+  the fitted log odds over the spread of the scores, which is the largest
+  distance of a score from the mean score. Where the exact sign of the slope
+  is not zero and the slope in standard scores is below 1e-20 in size, the
+  fit cannot tell it from 0, and in the unit of the scores it can be a number
+  of any size. No fit is reported then and the outcome is `undetermined`,
+  also where the exact sign says that the slope is below zero. One correct
+  detection at 0, an incorrect one at 1e-220 and one of each at 1e-110 have
+  a slope of -2, which is -1e-110 in standard scores: no fit.
 - A validated score reaches the target when the fitted probability at that
   score is at least `target_probability` less 0.0000000005, so a probability
   that equals the target at nine decimals reaches it. The target is "not
@@ -239,10 +265,17 @@ The outcomes are:
   - the iteration did not converge. No fit is returned. This happens where
     two scores lie so close together for the range of all the scores that
     the slope in standard scores is beyond what 100 steps reach, such as
-    scores of 0 and 1e-45 next to a score of -1. With 0 and 1e-30 next to -1
-    the fit is still made;
+    with 1 of 4 detections correct at the score 0, 3 of 4 at 1e-45 and one
+    incorrect detection at -1. With 1e-30 in place of 1e-45 the fit is still
+    made;
+  - the slope is not 0 by its exact sign and is below the resolution of the
+    fit, 1e-20 in standard scores. No fit is returned. This happens where the
+    mean score of the correct detections and that of the incorrect ones are
+    not equal and differ by far less than the scores are spread, such as
+    with a score of 1e-25 beside scores of 0 and 1;
   - a fitted number is beyond the largest float, about 1.8e308. No fit is
-    returned. The slope is that large for scores that differ by 1e-308 or so;
+    returned. The slope is that large with 1 of 4 detections correct at the
+    score 0 and 3 of 4 at 1e-320;
   - the slope, or the log odds at a validated score, is within 1e-20 of the
     limit that decides. The fit is returned, and no threshold.
 - `pass`: a fit with a positive slope, and a threshold inside the validated
@@ -297,16 +330,17 @@ checked them, and the whole output.
 
 ## Gotchas
 
-- Eleven rows of `references/sources.md` are marked `no`. No source read
+- Thirteen rows of `references/sources.md` are marked `no`. No source read
   gives the closed form for two score values that the worked example is
   derived from, or the rule that gives the sign of the slope, which the helper
-  and the tests use; both follow from the score equations. Eight rules are
-  the helper's own: reversed separation is a finding, the slope is read at the
+  and the tests use; both follow from the score equations. Ten rules are the
+  helper's own: reversed separation is a finding, the slope is read at the
   nine decimals reported, no threshold is given outside the validated scores,
   the settings of the iteration, no decision on a number within 1e-20 of its
-  limit, the range of a score, the largest depth of the settings, and what
-  makes a text blank. That grouped detections make the standard error too
-  small was not read in a source either.
+  limit, the resolution of the fit, the range of a score, the largest depth
+  of the settings, the form of a name, and what the command refuses when it
+  reads the file. That grouped detections make the standard error too small
+  was not read in a source either.
 - A threshold belongs to one species, one model version and one set of
   settings. Scores are not transferable among species or recording settings.
   Fit each species by itself, and fit again after a change of model version,
@@ -343,11 +377,16 @@ checked them, and the whole output.
 - Other software does not stop at separated outcomes. R's `glm` returns a very
   large slope with a warning, and a threshold computed from it looks precise.
   The helper returns `undetermined` instead.
-- A target that equals the fitted probability at the highest validated score
-  sits on the limit. It passes, with that score as the threshold, and so does
-  a target less than 0.0000000005 above it. A target exactly 0.0000000005
-  above it is `undetermined`, and a higher one is a finding. Choose the target
-  before the fit and do not tune it to the edge.
+- A target near the fitted probability at the highest validated score sits
+  on the limit. That score reaches the target when the fitted probability
+  there is at least the target less 0.0000000005. The outcome is a finding
+  when the probability is lower than that, and `undetermined` when the log
+  odds of the two are within 1e-20 of each other. When only the highest
+  score reaches the target, `threshold_score` selects the detections at that
+  score and is not always that score: with 1 of 4 correct at 0, 3 of 4 at
+  0.10000000001 and a target of 0.75 it is 0.1, the score at which the line
+  reaches the target, at nine decimals. Choose the target before the fit and
+  do not tune it to the edge.
 - The threshold is not always the score at which the line reaches the target
   as you would round it. Where the fitted probability at that rounded score
   would fall short of the target at nine decimals, the helper gives the next
@@ -362,20 +401,26 @@ checked them, and the whole output.
   validated scores lie close together the two are huge and of opposite sign,
   and their sum at a score has lost its digits. With 1 of 4 correct at the
   score 0.25, 3 of 4 correct at 0.25000000000000006 and a target of 0.75,
-  the intercept is printed as about -9.2e15 and the slope as about 3.7e16,
-  and the probability worked out from them at the threshold is 0.55, where
-  the fit has 0.75. The outcome and the threshold come from the fit and are
-  right.
+  the intercept is printed as about -9.2e15 and the slope as about 3.7e16.
+  The probability worked out from them at the threshold is 0.55 in exact
+  arithmetic and 0.5 in floats, where the fit has 0.75. The outcome and the
+  threshold come from the fit and are right.
 - Large scores cost the printed `slope` its digits in another way: it is
   rounded to nine decimals. With 1 of 4 correct at the score 0, 3 of 4 at the
   score 1000000000 and a target of 0.5, the slope 0.000000002197 is printed
   as 0.000000002, and the log odds worked out from the printed numbers at the
   higher score are 0.90, where the fit has 1.10. Before you work out a
   probability from the printed coefficients at a score, work out how far the
-  log odds can be off: 0.0000000005 times one plus the size of the score,
-  plus 1e-15 times the larger of the size of the intercept and the size of
-  the slope times the score. Here that is 0.5, and in the example before it
-  is 9.
+  log odds can be off: the rounding of the slope, up to 0.0000000005, times
+  the size of the score, here 0.5, and the rounding of floats as large as
+  the intercept and the slope times the score. In the example before this
+  one they are about 9e15, where two floats next to each other are 2 apart.
+- A slope that the fit does not resolve is no slope of zero. One score far
+  smaller than the others, such as 1e-25 beside scores of 0 and 1, can leave
+  the two mean scores so nearly equal that the slope is below 1e-20 over the
+  spread of the scores. The helper then reports no fit, where a slope of
+  0.0 would be wrong: in the unit of the scores the slope can be large.
+  Check whether such a score is a real score or a rounding remainder.
 - The slope is read at nine decimals. Scores in a unit so large that the slope
   is below 5e-10 for each unit, such as logit scores multiplied by 1e10, give
   a finding for a slope of zero although the score does predict correctness.

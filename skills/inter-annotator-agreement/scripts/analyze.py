@@ -11,6 +11,10 @@ from pathlib import Path
 # The most different labels on one item. Each two of them are a pair in the
 # output, so without a limit the output grows with the square of the input.
 MOST_LABELS = 50
+LONGEST = 1000  # The characters of the name of a rater or of a label.
+# What str.isprintable() lets by and Unicode does not draw, and the blank U+2800.
+UNSEEN = {*"\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180f\u2800\u3164\uffa0"}
+UNSEEN |= {*map(chr, range(0xFE00, 0xFE10)), *map(chr, range(0xE0100, 0xE01F0))}
 
 
 def check(ok, message):
@@ -18,22 +22,27 @@ def check(ok, message):
         raise ValueError(message)
 
 
+def form(value, what):
+    """Return a name in the one form that is compared, counted and written: NFC."""
+    text = unicodedata.normalize("NFC", value) if isinstance(value, str) else ""
+    ok = text.isprintable() and text == " ".join(text.split()) and not UNSEEN & {*text}
+    limits = f"1 to {LONGEST} characters that all show, with single spaces"
+    check(ok and 0 < len(text) <= LONGEST, f"{what} must be text of {limits}")
+    return text
+
+
 def read_items(labels):
     """Return one tuple of ratings for each item, in the order of the raters."""
     check(isinstance(labels, dict), "labels must be an object of rater to ratings")
-    check(len(labels) >= 2, "labels must hold two or more raters")
+    # Counted in their form: one rater under two spellings is not two raters.
+    raters = {form(rater, "the name of a rater") for rater in labels}
+    ok = len(raters) == len(labels) >= 2
+    check(ok, "labels must hold two or more raters, each under one name")
     columns = []
-    for rater, ratings in labels.items():
-        check(isinstance(ratings, list), f"labels of {rater} must be a list")
-        wrong = f"labels of {rater}: a rating must be non-empty text or null"
-        for rating in ratings:
-            text = rating if isinstance(rating, str) else ""
-            # Blank text holds no printable character other than a space.
-            seen = any(c.isprintable() and c != " " for c in text)
-            check(rating is None or seen, wrong)
-        # In NFC, where the two Unicode spellings of an accented letter, one
-        # code point or a letter and a mark, are one label.
-        columns.append([r and unicodedata.normalize("NFC", r) for r in ratings])
+    for number, ratings in enumerate(labels.values(), 1):
+        check(isinstance(ratings, list), f"labels of rater {number} must be a list")
+        what = f"labels of rater {number}: a rating that is not null"
+        columns.append([r if r is None else form(r, what) for r in ratings])
     lengths = {len(ratings) for ratings in columns}
     check(len(lengths) == 1, "the lists in labels differ in length")
     check(lengths != {0}, "labels must hold one or more items")
@@ -42,15 +51,6 @@ def read_items(labels):
         few = len(set(item) - {None}) <= MOST_LABELS
         check(few, f"item {number} has more than {MOST_LABELS} different labels")
     return items
-
-
-def read_minimum(minimum):
-    if minimum is not None:
-        check(type(minimum) in (float, int), "minimum_alpha must be a number")
-        # The range also fails a value that is not a number or not finite, and
-        # a whole number of any size.
-        check(0 < minimum <= 1, "minimum_alpha must be above 0 and at most 1")
-    return minimum
 
 
 def same_label_pairs(counts):
@@ -77,7 +77,10 @@ def cohen_kappa(items):
 def analyze(d):
     check(isinstance(d, dict), "the input must be a JSON object")
     items = read_items(d["labels"])
-    minimum = read_minimum(d.get("minimum_alpha"))
+    minimum = d.get("minimum_alpha")
+    # The range also fails a value that is not finite and a whole number of any size.
+    ok = minimum is None or type(minimum) in (float, int) and 0 < minimum <= 1
+    check(ok, "minimum_alpha must be a number above 0 and at most 1")
     kappa, kappa_reason = cohen_kappa(items)
 
     # An item with fewer than two ratings offers nothing to compare.
@@ -131,20 +134,32 @@ def analyze(d):
     )
 
 
+def load(text):
+    """Return the input from JSON text, with two things refused that json.loads lets by:
+    a key that one object holds twice, and a number that a float does not hold, such
+    as 1e-400, which it reads as 0, 1e400 as infinity and 0.10000000000000001 as 0.1."""
+
+    def one(pairs):
+        check(len(dict(pairs)) == len(pairs), "an object holds one key twice")
+        return dict(pairs)
+
+    def num(number):
+        x, digits = float(number), number.lower().partition("e")[0].strip("-0.")
+        ok = not digits or x * 0 == 0 != x and Fraction(number) == Fraction(str(x))
+        check(ok, f"a float does not hold the number {number[:25]}: 15 digits at most")
+        return x
+
+    return json.loads(text, object_pairs_hook=one, parse_float=num, parse_constant=num)
+
+
+# What a file, its JSON or the input can raise: each ends in one line of text.
+ERRORS = (OSError, ValueError, TypeError, LookupError, AttributeError, ArithmeticError)
+
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         sys.exit("Usage: python3 analyze.py INPUT.json")
     try:
-        payload = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-        print(json.dumps(analyze(payload), indent=2, allow_nan=False))
-    except (
-        OSError,
-        ValueError,
-        TypeError,
-        KeyError,
-        AttributeError,
-        ArithmeticError,
-        IndexError,
-        RecursionError,  # JSON nested deeper than Python reads.
-    ) as error:
+        result = analyze(load(Path(sys.argv[1]).read_text(encoding="utf-8")))
+        print(json.dumps(result, indent=2, allow_nan=False))
+    except (*ERRORS, RecursionError) as error:  # JSON nested deeper than Python reads.
         sys.exit(f"Input error: {error}")

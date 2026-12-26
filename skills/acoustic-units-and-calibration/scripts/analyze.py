@@ -56,7 +56,7 @@ def check(ok, message):
 def number(x, name, rule, holds):
     """Return a JSON number inside its range as a float; a boolean is not a number."""
     check(type(x) in (float, int) and holds(x), f"{name} must be a number {rule}")
-    return float(x)
+    return float(x) + 0.0  # Adding 0.0 turns -0.0, which is zero, into 0.0.
 
 
 def optional(d, key, rule):
@@ -199,22 +199,33 @@ def analyze(d):
     )
 
 
+def load(text):
+    """Return the input from JSON text, with two things refused that json.loads lets by:
+    a key that one object holds twice, and a number that a float does not hold, such
+    as 1e-400, which it reads as 0, 1e400 as infinity and 0.10000000000000001 as 0.1."""
+
+    def one(pairs):
+        check(len(dict(pairs)) == len(pairs), "an object holds one key twice")
+        return dict(pairs)
+
+    def num(number):
+        x, digits = float(number), number.lower().partition("e")[0].strip("-0.")
+        ok = not digits or x * 0 == 0 != x and Fraction(number) == Fraction(str(x))
+        check(ok, f"a float does not hold the number {number[:25]}: 15 digits at most")
+        return x
+
+    return json.loads(text, object_pairs_hook=one, parse_float=num, parse_constant=num)
+
+
+# What a file, its JSON or the input can raise: each ends in one line of text.
+ERRORS = (OSError, ValueError, TypeError, LookupError, AttributeError, ArithmeticError)
+
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         sys.exit("Usage: python3 analyze.py INPUT.json")
     try:
-        payload = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
+        result = analyze(load(Path(sys.argv[1]).read_text(encoding="utf-8")))
         sys.stdout.reconfigure(encoding="utf-8")  # The references hold µ and ².
-        result = analyze(payload)
         print(json.dumps(result, indent=2, ensure_ascii=False, allow_nan=False))
-    except (
-        OSError,
-        ValueError,
-        TypeError,
-        KeyError,
-        AttributeError,
-        ArithmeticError,
-        IndexError,
-        RecursionError,  # JSON nested deeper than Python reads.
-    ) as error:
+    except (*ERRORS, RecursionError) as error:  # JSON nested deeper than Python reads.
         sys.exit(f"Input error: {error}")

@@ -7,6 +7,7 @@ tests/test_input_checks.py.
 
 import decimal
 import itertools
+import json
 import math
 import random
 import re
@@ -240,6 +241,69 @@ class AcousticUnitsAndCalibrationTests(InputCheckTests):
         )
         self.assert_outcome(output, "pass")
 
+    def test_a_fixed_word_in_any_other_spelling_is_malformed(self):
+        # Property, on generated spellings: each of the seven fixed words
+        # with one change. A letter in the other case, a letter replaced by
+        # one that looks the same, a character left out, or a character put
+        # in at any place: spaces of five kinds, a zero-width space, a
+        # byte-order mark and a combining accent. Every one is malformed
+        # input, so the helper guesses no word. The one spelling that is
+        # read is the Greek mu for the micro sign, which SKILL.md names. A
+        # change that gives another fixed word is left out: the unit without
+        # its micro sign is the unit re 1 V/Pa.
+        analyze = load(self.NAME)
+        alike = {"a": "\u0430", "e": "\u0435", "o": "\u043e", "p": "\u0440"}
+        alike.update({"P": "\u0420", "V": "\u2164", "-": "\u2010", "/": "\u2215"})
+        alike.update({"\u00b5": "u", "1": "l", "d": "\u0501", "B": "\u0392"})
+        put_in = " \t\n\u00a0\u3000\u200b\ufeff\u0301"
+        words = [("medium", word) for word in ("water", "air")]
+        words += [("convention", word) for word in ("zero-to-peak", "peak-to-peak")]
+        words += [("unit", w) for w in ("dB re 1 V/\u00b5Pa", "dB re 1 V/Pa", "mV/Pa")]
+        self.assertEqual(len(words), 7)
+        count = 0
+        for key, word in words:
+            spellings = {word.upper(), word.lower(), word.title(), word + word}
+            for at, c in enumerate(word):
+                for other in (c.swapcase(), alike.get(c, ""), ""):
+                    spellings.add(word[:at] + other + word[at + 1 :])
+                spellings |= {word[:at] + extra + word[at:] for extra in put_in}
+            spellings |= {word + extra for extra in put_in}
+            spellings -= {fixed for _, fixed in words}
+            self.assertGreater(len(spellings), 30, word)
+            for spelling in sorted(spellings):
+                count += 1
+                changes = {"medium": spelling}
+                if key == "convention":
+                    changes = {"full_scale_convention": spelling}
+                if key == "unit":
+                    changes = {"sensitivity": {"value": -40, "unit": spelling}}
+                with self.subTest(word=word, spelling=spelling):
+                    with self.assertRaises(ValueError):
+                        analyze(self.case(**changes))
+        self.assertGreater(count, 500)
+
+    def test_minus_zero_is_zero(self):
+        # By hand: -0.0 is the number 0. A band from 0 Hz, a gain of 0 dB and
+        # a limit of 0 dB are written as 0.0, and the levels are those of the
+        # worked example with a gain of 0 dB: 20 dB above 120, 140 and 130.
+        # The combined uncertainty of 0.5 dB exceeds a limit of 0.
+        data = self.case(band_hz=[-0.0, 10000], gain_db=-0.0, max_uncertainty_db=-0.0)
+        output = run(self.NAME, **data)
+        self.assert_outcome(
+            output,
+            "finding",
+            "combined uncertainty 0.500000 dB exceeds max_uncertainty_db 0.000000 dB",
+        )
+        self.assertEqual(self.levels(output), [140.0, 160.0, 150.0])
+        self.assertEqual(output["band_hz"], [0.0, 10000.0])
+        self.assertNotIn("-0.0", json.dumps(output))
+        # A component of -0.0 dB is 0 dB, which meets a limit of 0 dB.
+        data.update(uncertainties_db=[-0.0])
+        output = run(self.NAME, **data)
+        self.assert_outcome(output, "pass")
+        self.assertEqual(output["combined_uncertainty_db"], 0.0)
+        self.assertNotIn("-0.0", json.dumps(output))
+
     def test_each_full_scale_convention(self):
         # By hand: 20 V peak to peak is 10 V zero to peak, ten times the 1 V of
         # the worked example, so every level is 20 dB higher.
@@ -314,8 +378,9 @@ class AcousticUnitsAndCalibrationTests(InputCheckTests):
         # By hand: 0.21^2 + 0.28^2 = 0.0441 + 0.0784 = 0.1225 = 0.35^2, and
         # 0.016^2 + 0.008^2 + 0.002^2 = 0.000256 + 0.000064 + 0.000004 =
         # 0.000324 = 0.018^2. Each sum equals its limit and does not exceed
-        # it. In floats the root of the first sum is the float above the one
-        # nearest to 0.35.
+        # it. In floats the first sum, 0.1225, is above the square of the
+        # float nearest to 0.35, which is 0.12249999999999998.
+        self.assertGreater(0.21**2 + 0.28**2, 0.35**2)
         for parts, limit in [([0.21, 0.28], 0.35), ([0.016, 0.008, 0.002], 0.018)]:
             with self.subTest(parts=parts):
                 data = self.case(uncertainties_db=parts, max_uncertainty_db=limit)
@@ -719,6 +784,7 @@ class AcousticUnitsAndCalibrationTests(InputCheckTests):
         self.assertEqual(len(output["reasons"]), 3)
 
     def test_malformed_medium_and_fractions(self):
+        analyze = load(self.NAME)
         for label, changes in [
             ("an unknown medium", {"medium": "seawater"}),
             ("a medium in capitals", {"medium": "Water"}),
@@ -740,9 +806,10 @@ class AcousticUnitsAndCalibrationTests(InputCheckTests):
         ]:
             with self.subTest(label):
                 with self.assertRaises(ValueError):
-                    run(self.NAME, **self.case(**changes))
+                    analyze(self.case(**changes))
 
     def test_malformed_calibration_constants(self):
+        analyze = load(self.NAME)
         def sensitivity(value, unit):
             return {"sensitivity": {"value": value, "unit": unit}}
 
@@ -780,9 +847,10 @@ class AcousticUnitsAndCalibrationTests(InputCheckTests):
         ]:
             with self.subTest(label):
                 with self.assertRaises(ValueError):
-                    run(self.NAME, **self.case(**changes))
+                    analyze(self.case(**changes))
 
     def test_malformed_window_band_and_clipping_count(self):
+        analyze = load(self.NAME)
         for label, changes in [
             ("a zero window", {"averaging_window_s": 0}),
             ("a negative window", {"averaging_window_s": -10}),
@@ -808,9 +876,10 @@ class AcousticUnitsAndCalibrationTests(InputCheckTests):
         ]:
             with self.subTest(label):
                 with self.assertRaises(ValueError):
-                    run(self.NAME, **self.case(**changes))
+                    analyze(self.case(**changes))
 
     def test_malformed_uncertainties(self):
+        analyze = load(self.NAME)
         for label, changes in [
             ("no component", {"uncertainties_db": []}),
             ("a negative component", {"uncertainties_db": [0.3, -0.4]}),
@@ -830,9 +899,10 @@ class AcousticUnitsAndCalibrationTests(InputCheckTests):
         ]:
             with self.subTest(label):
                 with self.assertRaises(ValueError):
-                    run(self.NAME, **self.case(**changes))
+                    analyze(self.case(**changes))
 
     def test_values_that_must_be_above_zero(self):
+        analyze = load(self.NAME)
         # Each message names the key and its range, so the error is the
         # helper's own check and not the one Python raises for the logarithm
         # of such a number. The gain is left out as well, so that no level
@@ -872,7 +942,7 @@ class AcousticUnitsAndCalibrationTests(InputCheckTests):
                     data = self.case(gain_db=gain, **changes)
                     text = f"^{re.escape(name)} must be a number {rule}$"
                     with self.assertRaisesRegex(ValueError, text):
-                        run(self.NAME, **data)
+                        analyze(data)
 
     def test_both_ends_of_each_range(self):
         # The ranges are those of the Input contract in SKILL.md. For each,
@@ -1048,6 +1118,53 @@ class AcousticUnitsAndCalibrationTests(InputCheckTests):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('"spl_rms_reference": "dB re 1 µPa"', result.stdout)
         self.assertIn('"sel_reference": "dB re 1 µPa² s"', result.stdout)
+
+    def test_numbers_and_keys_are_read_as_they_were_written(self):
+        analyze = load(self.NAME)
+        read = analyze.__globals__["load"]  # The helper's own reader of JSON text.
+        data = self.case()
+        places = [(key,) for key in "rms_fraction_fs peak_fraction_fs gain_db".split()]
+        places += [(key,) for key in ("adc_full_scale_v", "averaging_window_s")]
+        places += [("sensitivity", "value"), ("band_hz", 0), ("band_hz", 1)]
+        places += [("uncertainties_db", 0), ("max_uncertainty_db",)]
+        # By hand: a float reads 1e400 as infinity and 1e-400 as 0, and the
+        # float nearest to the 20 digits is 0.12345678901234568. None of the
+        # three is the number that was written, so each is malformed input
+        # at every numeric key, before any range is asked. 0.25 is read.
+        refused = ["1e400", "-1e400", "1e-400", "-1e-400", "0.12345678901234567891"]
+        for place in places:
+            holder = changed = json.loads(json.dumps(data))
+            for key in place[:-1]:
+                holder = holder[key]
+            holder[place[-1]] = 987654321
+            text = json.dumps(changed)
+            self.assertEqual(text.count("987654321"), 1)
+            for number in refused:
+                with self.subTest(place=place, number=number):
+                    message = f"^a float does not hold the number {number}"
+                    with self.assertRaisesRegex(ValueError, message):
+                        read(text.replace("987654321", number))
+            holder[place[-1]] = 0.25
+            self.assertEqual(read(text.replace("987654321", "0.25")), changed)
+        # A key that one object holds twice, in the sensitivity and in the
+        # input itself. json.loads alone keeps the second value.
+        text = json.dumps(data)
+        for label, once, twice in [
+            ("the sensitivity", '"value": -180', '"value": 180, "value": -180'),
+            ("the input", '"medium": "water"', '"medium": "air", "medium": "water"'),
+        ]:
+            with self.subTest(label):
+                self.assertIn(once, text)
+                repeated = text.replace(once, twice, 1)
+                self.assertEqual(json.loads(repeated), data)
+                message = "^an object holds one key twice$"
+                with self.assertRaisesRegex(ValueError, message):
+                    read(repeated)
+        # A number of 17 digits that a float holds is read as it is written.
+        # By hand: 0.30000000000000004^2 is above 0.09, the square of 0.3.
+        text = json.dumps(self.case(uncertainties_db=[0.75], max_uncertainty_db=0.3))
+        text = text.replace("0.75", "0.30000000000000004")
+        self.assert_outcome(analyze(read(text)), "finding")
 
     def test_command_reports_malformed_input(self):
         data = self.case(medium="seawater")

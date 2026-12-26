@@ -5,6 +5,7 @@ import re
 import sys
 import unicodedata
 from datetime import date
+from fractions import Fraction
 from functools import partial
 from pathlib import Path
 
@@ -16,6 +17,10 @@ SEEN, UNKNOWN, AFTER, UNDECLARED = CLASSES = (
 )
 DATE = re.compile("[0-9]{4}-[0-9]{2}-[0-9]{2}")
 ID_RANGE = "catalog_id as a whole number must be from 0 to 1e15"  # Exact in a float.
+LONGEST = 1000  # The characters of a name: a model, a version, an archive, an id.
+# What str.isprintable() lets by and Unicode does not draw, and the blank U+2800.
+UNSEEN = {*"\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180f\u2800\u3164\uffa0"}
+UNSEEN |= {*map(chr, range(0xFE00, 0xFE10)), *map(chr, range(0xE0100, 0xE01F0))}
 show = partial(json.dumps, ensure_ascii=False)  # A name as it is written in JSON.
 BEFORE = "uploaded on or before a cutoff of the archive"
 NOT_LISTED = "the archive is not in training_sources and sources_complete is not true"
@@ -31,26 +36,27 @@ def check(ok, message):
         raise ValueError(message)
 
 
-def text(value, name):
-    # Text is blank when it holds no printable character other than a space.
-    seen = isinstance(value, str) and any(c.isprintable() and c != " " for c in value)
-    check(seen, f"{name} must be non-empty text")
-    return value
+def form(value, what):
+    """Return a name in the one form that is compared, counted and written: NFC."""
+    text = unicodedata.normalize("NFC", value) if isinstance(value, str) else ""
+    ok = text.isprintable() and text == " ".join(text.split()) and not UNSEEN & {*text}
+    limits = f"1 to {LONGEST} characters that all show, with single spaces"
+    check(ok and 0 < len(text) <= LONGEST, f"{what} must be text of {limits}")
+    return text
 
 
-def archive_key(value, name):
-    """Return an archive name as it is compared: its letters, marks and digits.
+def archive_key(archive, name):
+    """Return the name of an archive as it is matched: its letters, marks and digits.
 
-    The name is decomposed (NFD) and loses every other character. What is
-    left is matched without case as the Unicode Standard does it: NFD, case
-    folding, NFD. Folding comes last because it turns the mark U+0345 into a
-    letter: the marks that a dropped character kept apart take their
-    canonical order first. The key of a key is that key.
+    The name is decomposed (NFD) and loses every other character. What is left is
+    matched without case as the Unicode Standard does it: NFD, case folding, NFD.
+    Folding comes last because it turns the mark U+0345 into a letter: the marks
+    that a dropped character kept apart take their canonical order first.
     """
     nfd = partial(unicodedata.normalize, "NFD")
     # General categories: L is a letter, M a mark and N a number.
-    kept = [c for c in nfd(text(value, name)) if unicodedata.category(c)[0] in "LMN"]
-    check(any(c.isalnum() for c in kept), f"{name} must hold a letter or a digit")
+    kept = [c for c in nfd(archive) if unicodedata.category(c)[0] in "LMN"]
+    check(any(c.isalnum() for c in kept), f"{name}: archive holds no letter or digit")
     return nfd(nfd("".join(kept)).casefold())
 
 
@@ -91,9 +97,8 @@ def analyze(d):
     check(isinstance(d, dict), "the input must be a JSON object")
     model = d["model"]
     check(isinstance(model, dict), "model must be an object")
-    name, version = text(model["name"], "model.name"), model.get("version")
-    if version is not None:
-        text(version, "model.version")
+    name, version = form(model["name"], "model.name"), model.get("version")
+    version = None if version is None else form(version, "model.version")
     complete = d.get("sources_complete")
     ok = complete is None or isinstance(complete, bool)
     check(ok, "sources_complete must be true, false or null")
@@ -102,38 +107,36 @@ def analyze(d):
     cutoffs = {}
     for number, row in enumerate(rows(d, "training_sources"), 1):
         where = f"training_sources {number}"
-        archive = archive_key(row["archive"], f"{where}: archive")
+        archive = archive_key(form(row["archive"], f"{where}: archive"), where)
         cutoff = day(row["cutoff"], f"{where}: cutoff")
         latest, undated = cutoffs.get(archive, (None, False))
         latest = max(filter(None, (latest, cutoff)), default=None)
         cutoffs[archive] = (latest, undated or cutoff is None)
-    evaluation = rows(d, "evaluation")
     items = []
-    # For each cause, the number of its items and its archives, each in the
-    # spelling that sorts first: a reason does not depend on the order of rows.
-    named, tally = {why: {} for why in CAUSES}, dict.fromkeys(CAUSES, 0)
-    for number, row in enumerate(evaluation, 1):
+    # For each cause and archive key, the name on each of its items: a reason counts
+    # them and lists the one first by its code points, before it is put in quotes.
+    named = {why: {} for why in CAUSES}
+    for number, row in enumerate(rows(d, "evaluation"), 1):
         where = f"evaluation {number}"
-        archive = archive_key(row["archive"], f"{where}: archive")
+        written = form(row["archive"], f"{where}: archive")
+        archive = archive_key(written, where)
         catalog_id = row["catalog_id"]
         if type(catalog_id) is int:
             check(0 <= catalog_id <= 10**15, f"{where}: {ID_RANGE}")
         else:
-            text(catalog_id, f"{where}: catalog_id")
+            catalog_id = form(catalog_id, f"{where}: catalog_id")
         uploaded = day(row["uploaded"], f"{where}: uploaded")
         found, why = classify(uploaded, cutoffs.get(archive), complete)
         if why is not None:
-            tally[why] += 1
-            written = show(row["archive"])
-            named[why][archive] = min(written, named[why].get(archive, written))
-        given = {key: row[key] for key in ("archive", "catalog_id", "uploaded")}
-        items.append({**given, "class": found})
+            named[why].setdefault(archive, []).append(written)
+        given = {"archive": written, "catalog_id": catalog_id}
+        items.append({**given, "uploaded": row["uploaded"], "class": found})
     reasons = []
-    for why, found in CAUSES.items():
-        if tally[why]:
-            share = f"{tally[why]} of {len(evaluation)} items"
-            archives = ", ".join(sorted(named[why].values()))
-            reasons.append(f"{found}, {share}: {why}: {archives}")
+    for why, names in named.items():
+        if names:
+            share = f"{sum(map(len, names.values()))} of {len(items)} items"
+            archives = ", ".join(map(show, sorted(map(min, names.values()))))
+            reasons.append(f"{CAUSES[why]}, {share}: {why}: {archives}")
     counts = {key: sum(item["class"] == key for item in items) for key in CLASSES}
     return dict(
         outcome="finding" if counts[SEEN] else "undetermined" if reasons else "pass",
@@ -144,20 +147,32 @@ def analyze(d):
     )
 
 
+def load(text):
+    """Return the input from JSON text, with two things refused that json.loads lets by:
+    a key that one object holds twice, and a number that a float does not hold, such
+    as 1e-400, which it reads as 0, 1e400 as infinity and 0.10000000000000001 as 0.1."""
+
+    def one(pairs):
+        check(len(dict(pairs)) == len(pairs), "an object holds one key twice")
+        return dict(pairs)
+
+    def num(number):
+        x, digits = float(number), number.lower().partition("e")[0].strip("-0.")
+        ok = not digits or x * 0 == 0 != x and Fraction(number) == Fraction(str(x))
+        check(ok, f"a float does not hold the number {number[:25]}: 15 digits at most")
+        return x
+
+    return json.loads(text, object_pairs_hook=one, parse_float=num, parse_constant=num)
+
+
+# What a file, its JSON or the input can raise: each ends in one line of text.
+ERRORS = (OSError, ValueError, TypeError, LookupError, AttributeError, ArithmeticError)
+
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         sys.exit("Usage: python3 analyze.py INPUT.json")
     try:
-        payload = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-        print(json.dumps(analyze(payload), indent=2, allow_nan=False))
-    except (
-        OSError,
-        ValueError,
-        TypeError,
-        KeyError,
-        AttributeError,
-        ArithmeticError,
-        IndexError,
-        RecursionError,  # JSON nested deeper than Python reads.
-    ) as error:
+        result = analyze(load(Path(sys.argv[1]).read_text(encoding="utf-8")))
+        print(json.dumps(result, indent=2, allow_nan=False))
+    except (*ERRORS, RecursionError) as error:  # JSON nested deeper than Python reads.
         sys.exit(f"Input error: {error}")

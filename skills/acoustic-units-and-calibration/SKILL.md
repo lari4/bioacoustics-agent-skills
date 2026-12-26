@@ -54,15 +54,24 @@ scale of 1 V. It has no limit of its own.
 
 The medium, the convention and the unit are fixed words. Write each exactly
 as above, in the same case and with the same single spaces: `Water`, or a unit
-with a space at its end, is malformed. The one exception is the `µ` of
-`dB re 1 V/µPa`. Unicode has two characters for it, the micro sign U+00B5 and
-the Greek letter mu U+03BC, and the helper takes either.
+with a space at its end, is malformed. The helper guesses no word from
+another spelling. The one exception is the `µ` of `dB re 1 V/µPa`. Unicode
+has two characters for it, the micro sign U+00B5 and the Greek letter mu
+U+03BC, and the helper takes either. A reason writes the unit with the micro
+sign.
 
 An unknown medium, unit or convention is malformed. So are a number outside
 the range given above, an RMS above the peak, and a band with its low
 frequency at or above its high one. A range that starts above 0 keeps the
 logarithm of every level finite. An uncertainty has no smallest size above 0:
-the helper reads 1e-300 as it is written.
+the helper reads 1e-300 as it is written. A number given as -0.0 is 0 and is
+written as 0.0.
+
+The command reads the file more strictly than JSON asks. A key that one
+object holds twice is malformed, and so is a number with a decimal point or
+an exponent that a floating-point number does not hold, such as `1e-400`,
+`1e400` or `0.10000000000000001`. The rule is under "Helper" in
+`docs/skill-contract.md` of this repository.
 
 Follow `examples/input.json`.
 
@@ -137,9 +146,9 @@ The comparison with `max_uncertainty_db` is exact, and it is not made on the
 rounded number. The helper reads each component and the limit as the decimal
 number that was written and compares the sum of the squares with the square
 of the limit, in fractions. Components of 0.21 and 0.28 dB then combine to
-0.35 dB and do not exceed a limit written as 0.35. This holds for a number of
-up to 15 significant digits. A longer number is read as the shortest decimal
-that gives the same float. The outcomes are:
+0.35 dB and do not exceed a limit written as 0.35. The command reads every
+number that it does not refuse as it is written. A float that never was text
+is taken for the shortest decimal that gives it. The outcomes are:
 
 - `finding`: a sensitivity in decibels is above zero, which is implausible for
   its unit; `clipped_samples` is above zero; or the combined uncertainty
@@ -187,14 +196,14 @@ level.
 
 ## Gotchas
 
-- Five rows of `references/sources.md` are marked `no`. The sign check is this
+- Six rows of `references/sources.md` are marked `no`. The sign check is this
   helper's own screen, taken from examples and not from a rule in a source. The
   clause of ISO 18405:2017 that defines the three levels, and the appendix of
   Merchant et al. (2015) with the calibration equations, could not be opened.
   The level formulas rest on the parts of the standard that are open, on the
   ASA/ANSI terminology database and on published code. The range of each
-  number, the two spellings of `µ` and the way a level is rounded are this
-  helper's own rules.
+  number, the two spellings of `µ`, the way a level is rounded and what the
+  command refuses when it reads the file are this helper's own rules.
 - The ranges are wide so that no real value is refused, and they do not show
   that a value is plausible. A full scale of 1e6 V and a sensitivity of
   -1000 dB are accepted.

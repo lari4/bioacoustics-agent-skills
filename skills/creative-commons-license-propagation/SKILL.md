@@ -24,20 +24,18 @@ Supply two required keys. Neither may be `null`:
 
 - `records`: the recordings of the dataset, as a list of objects. An empty
   list is malformed. Each object has three required keys:
-  - `id`: the identifier of the recording, as non-empty text or as a whole
-    number from 0 to 1e15. No two records share one. Two identifiers are the
-    same when they are the same whole number, or the same text once both
-    are in the Unicode form NFC: an accented letter written as one character
-    and the same letter written with a combining mark do not make two
-    identifiers. Nothing else is brought into line: a capital, a space, and
-    the number 7 against the text "7" each make another identifier. A larger
-    whole number is not exact in the floats that other readers of JSON use,
-    so write a longer identifier as text.
-  - `license`: the licence as the archive writes it, as text. Give `null`
+  - `id`: the identifier of the recording, as a name or as a whole number
+    from 0 to 1e15. No two records share one. Two identifiers are the same
+    when they are the same whole number or the same name. Nothing else is
+    brought into line: a capital, a space between two words, and the number 7
+    against the text "7" each make another identifier. A larger whole number
+    is not exact in the floats that other readers of JSON use, so write a
+    longer identifier as text.
+  - `license`: the licence as the archive writes it, as a name. Give `null`
     when the manifest has no licence for the recording. The key itself must be
     there.
-  - `recordist`: the name to credit, as non-empty text. Give `null` when the
-    manifest has none. The key itself must be there.
+  - `recordist`: the name to credit, as a name. Give `null` when the manifest
+    has none. The key itself must be there.
 - `intended_use`: an object with three required keys, each `true` or `false`:
   - `commercial`: the use is primarily intended for commercial advantage or
     monetary compensation.
@@ -49,18 +47,29 @@ Supply two required keys. Neither may be `null`:
 One key of `intended_use` is optional:
 
 - `outbound_license`: the licence you release the derived dataset under, as
-  text. `null` and leaving the key out both mean that none is declared. It is
+  a name. `null` and leaving the key out both mean that none is declared. It is
   looked up only when `redistribute` is `true`. Without it the helper cannot
   check a record whose licence limits the outbound licence, and the outcome
   is then `undetermined` at best.
 
-Before a licence is compared, white space at its ends is dropped and every
-run of white space inside it is read as one space. White space is the 25
-characters to which Unicode gives the property White_Space, a tab, a line
-break and a no-break space among them, and the four separators U+001C to
-U+001F. The text must then be ASCII, and its capitals and small letters are
-the same. A text with any other character is not recognized, whatever the
-character looks like: a zero-width space, a letter of full width, the long s.
+A name is 1 to 1000 characters that all show, with single spaces between
+the words and none at the ends. A tab, a line end, a no-break space, a
+zero-width space, a byte-order mark and every other control or format
+character do not show.
+Neither do the characters that Unicode does not draw and that Python still
+calls printable (the grapheme joiner U+034F, the variation selectors, the
+Hangul fillers and the Khmer inherent vowels), nor the blank Braille pattern
+U+2800.
+Any other name is malformed: the helper does not trim
+or repair one. A name is read in the Unicode form NFC, in which the 1000
+characters are counted: an accented letter written as one character and the
+same letter written with a combining mark are one name, and a reason gives a
+name in NFC.
+
+A licence is compared as that name. It must be ASCII, and its capitals and
+small letters are the same. A text with any other character is not
+recognized, whatever the character looks like: a letter of full width, the
+long s.
 
 A licence is recognized in two forms:
 
@@ -84,12 +93,16 @@ string that names one of the six licences and no version, such as `CC BY-NC`,
 is reported apart. Neither is malformed: both lead to `undetermined`.
 
 These are malformed: a record that is not an object or lacks a key; an `id`
-that is blank, neither text nor a whole number from 0 to 1e15, or listed
-twice; a `license`, a `recordist` or an `outbound_license` that is blank or
-not text; a `commercial`, `modify` or `redistribute` that is not `true` or
-`false`. Text is blank when it holds no printable character other than a
-space: a no-break space, a tab, a zero-width space or a byte-order mark alone
-is no identifier, no licence and no name to credit.
+that is neither a name nor a whole number from 0 to 1e15, or that is listed
+twice; a `license`, a `recordist` or an `outbound_license` that is neither a
+name nor `null`; a `commercial`, `modify` or `redistribute` that is not
+`true` or `false`.
+
+The command reads the file more strictly than JSON asks. A key that one
+object holds twice is malformed, and so is a number with a decimal point or
+an exponent that a floating-point number does not hold, such as `1e-400`,
+`1e400` or `0.10000000000000001`. The rule is under "Helper" in
+`docs/skill-contract.md` of this repository.
 
 Follow `examples/input.json`.
 
@@ -207,9 +220,12 @@ The outcomes are:
 - `pass`: every record has a recognized licence and no rule is broken.
 
 `reasons` names each conflict first, with the number of records, and then
-each undetermined check. A string that is not recognized is named once, as it
-was written, and the strings of one reason are in the order of their code
-points. The whole output is the same for every order of the records.
+each undetermined check: the records without a licence, those whose licence
+is not recognized, those whose licence has no version, and last the outbound
+licence. A string that is not recognized is named once, in NFC and in quotes
+as JSON writes text, and the strings of one reason are in the order of their
+code points, taken before they are put in quotes. The whole output is the
+same for every order of the records.
 
 ## Interpretation and handoff
 
@@ -253,18 +269,23 @@ advice.
 
 ## Gotchas
 
-- Eleven rows of `references/sources.md` are marked `no`. Eight are choices
+- Twelve rows of `references/sources.md` are marked `no`. Nine are choices
   of the helper that no source read states: a pair that the chart marks as not
   recommended is a finding; a shared record under a BY licence without a
   recordist is a finding, although the licence asks for the name only if it
   was supplied; a missing or unrecognized licence is `undetermined`; so is a
   record whose licence limits an outbound licence that is not declared; the
   spellings of a licence that are accepted; which two identifiers are the
-  same and the range of one that is a number; which text is blank; and the
-  order of the strings in a reason. Three concern the terms of
+  same and the range of one that is a number; what a name is; the order of
+  the strings in a reason; and what the command refuses when it reads the
+  file. Three concern the terms of
   Xeno-canto. The page refused automated requests, so it was read only in a
   copy of 2026-03-03, and that copy does not say whether a recordist can
   change the licence of a recording that is already published.
+- Two names that look the same can still be two names. A Latin `a` and a
+  Cyrillic `а` are two letters, and a character that a font draws as a
+  blank is a character. The helper refuses what Unicode says is not drawn;
+  it does not judge what a name looks like.
 - The licence belongs to the recording, not to the archive. On Xeno-canto
   each recordist chooses the licence, and the licence is shown with the
   recording. Read it there for every recording.

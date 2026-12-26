@@ -9,11 +9,14 @@ import decimal
 import json
 import math
 import random
+import runpy
 import tempfile
+import unicodedata
 from decimal import Decimal
 from fractions import Fraction
 
 from test_input_checks import (
+    SKILLS,
     InputCheckTests,
     command,
     example_input,
@@ -484,6 +487,25 @@ class ScoreThresholdCalibrationTests(InputCheckTests):
         self.assert_outcome(output, "pass")
         self.assertEqual(output["threshold_score"], top)
         self.assertEqual(output["score_range"], [1, top])
+        # The threshold of such a target is not always the highest score. By
+        # hand, with two_score_fit: 1 of 4 is correct at 0 and 3 of 4 at
+        # 0.10000000001, so the line reaches the target 0.75 at exactly
+        # 0.10000000001, which is 0.1 at nine decimals. That number is above 0
+        # and not above the highest score, so it is the first of the three
+        # candidates of the rule in SKILL.md that lies between the two scores.
+        # The slope is 2 ln 3 / 0.1 = 21.97, so the log odds at 0.1 are below
+        # ln 3 by 21.97 * 1e-11 = 2.2e-10 and the fitted probability is below
+        # 0.75 by 2.2e-10 * 3/16 = 4.1e-11, less than 0.0000000005: 0.1 passes
+        # both tests and is the threshold. It selects the four detections at
+        # the highest score, as that score would.
+        top = 0.10000000001
+        rows = self.rows((0, 1, 3), (top, 3, 1))
+        output = self.calibrate(rows, 0.75, scale="confidence")
+        self.assert_outcome(output, "pass")
+        self.assertEqual(output["threshold_score"], 0.1)
+        self.assertIs(output["target_met_at_lowest_score"], False)
+        self.assertEqual(sum(x >= output["threshold_score"] for x, _ in rows), 4)
+        self.assertEqual(output["score_range"], [0, top])
 
     def test_threshold_at_an_end_of_the_range_is_a_validated_score(self):
         # By hand, with two score values (see two_score_fit): the worked
@@ -768,18 +790,22 @@ class ScoreThresholdCalibrationTests(InputCheckTests):
         # and the helper does not decide on a slope within 1e-20 of that
         # limit, taken in standard scores. The slope is a logarithm divided
         # by a difference of scores, and no table was found that puts it
-        # that close, so the band is widened here to 0.1. By hand, with two
+        # that close, so the band is widened here to 0.01. By hand, with two
         # score values: 1 of 2 are correct at the score 0 and 11 of 21 at the
-        # score 1, so the slope is ln(11/10) = 0.0953. The mean score is
-        # 21/23 and the spread 21/23, so the slope in standard scores is
-        # 0.0953 * 21/23 = 0.0870, within 0.1 of 0.0000000005 * 21/23.
-        rows = self.rows((0, 1, 1), (1, 11, 10))
+        # score 190000000, so the slope is ln(11/10) / 1.9e8 = 5.016e-10. The
+        # mean score is 1.9e8 * 21/23 and the spread is the same, so the slope
+        # in standard scores is ln(11/10) * 21/23 = 0.0870, and its limit
+        # there is 0.0000000005 * 1.9e8 * 21/23 = 0.0867: within 0.01. The
+        # band is the resolution of the fit as well, and 0.0870 is above it.
+        top = 190000000
+        rows = self.rows((0, 1, 1), (top, 11, 10))
         data = self.case(validated=rows, target_probability=0.5)
-        self.assertLess(math.log(1.1) * 21 / 23, 0.1)
+        self.assertLess(abs(math.log(1.1) - 5e-10 * top) * 21 / 23, 0.01)
+        self.assertGreater(math.log(1.1) * 21 / 23, 0.01)
         analyze = load(self.NAME)
         self.assertEqual(analyze.__globals__["CLOSE"], Fraction(1, 10**20))
         self.assert_outcome(analyze(data), "pass")
-        analyze.__globals__["CLOSE"] = Fraction(1, 10)
+        analyze.__globals__["CLOSE"] = Fraction(1, 100)
         output = analyze(data)
         self.assert_outcome(output, "undetermined")
         close = (
@@ -787,7 +813,7 @@ class ScoreThresholdCalibrationTests(InputCheckTests):
             "is 0 at the nine decimals reported"
         )
         self.assertEqual(output["reasons"], [close])
-        self.assert_fit(output, *two_score_fit((0, 1, 1), (1, 11, 10)))
+        self.assert_fit(output, *two_score_fit((0, 1, 1), (top, 11, 10)))
         self.assertIsNone(output["threshold_score"])
         # By hand: with 11 of 21 correct at the score 0 and 1 of 2 at the
         # score 1 the slope is below zero, which is exact: a finding, however
@@ -1491,6 +1517,9 @@ class ScoreThresholdCalibrationTests(InputCheckTests):
             printed = [float(round(Fraction(v), 9)) for v in (intercept, slope)]
             rebuilt = Decimal(printed[0]) + Decimal(printed[1]) * Decimal(high)
             probability = float(1 / (1 + (-rebuilt).exp()))
+        # The same in floats, as a reader works it out: the product is the
+        # even whole number next to it, the sum is 0 and the probability 0.5.
+        in_floats = printed[0] + printed[1] * float(high)
         self.assertEqual(math.ulp(printed[0]), 2.0)
         rows = self.rows((float(low), 1, 3), (float(high), 3, 1))
         output = self.calibrate(rows, 0.75)
@@ -1499,12 +1528,14 @@ class ScoreThresholdCalibrationTests(InputCheckTests):
         self.assert_outcome(output, "pass")
         self.assertEqual(output["threshold_score"], float(high))
         self.assertEqual([output["intercept"], output["slope"]], printed)
-        # The printed numbers give 0.55 there, as the gotcha says.
+        # The printed numbers give 0.55 there in exact arithmetic and 0.5
+        # in floats, as the gotcha says.
         self.assertAlmostEqual(probability, 0.55, places=2)
+        self.assertEqual(1 / (1 + math.exp(-in_floats)), 0.5)
         # By hand: in the worked example the printed numbers are -ln 3 and
         # ln 3 at nine decimals and the threshold is 2, so the log odds
-        # worked out from them are ln 3, within the 0.000000002 that
-        # SKILL.md states for that example.
+        # worked out from them are ln 3 to within 0.0000000005 * (1 + 2)
+        # and the rounding of floats near 1, which is below 0.000000002.
         output = run(self.NAME, **self.case())
         log_odds = output["intercept"] + output["slope"] * output["threshold_score"]
         self.assertAlmostEqual(log_odds, math.log(3), delta=2e-9)
@@ -1551,8 +1582,8 @@ class ScoreThresholdCalibrationTests(InputCheckTests):
 
     def test_settings_that_json_cannot_hold(self):
         # The settings are echoed, so a value that is not JSON would make the
-        # output something that is not JSON. json.loads reads NaN and Infinity
-        # from a file, so the command meets them as well.
+        # output something that is not JSON. A caller of analyze can supply
+        # NaN and infinity, which json.loads alone also reads from a file.
         full = self.MODEL
         for label, settings in [
             ("not a number", {"sensitivity": math.nan}),
@@ -1565,7 +1596,8 @@ class ScoreThresholdCalibrationTests(InputCheckTests):
                 data = self.case(model={**full, "settings": settings})
                 with self.assertRaisesRegex(ValueError, "^model.settings must hold"):
                     run(self.NAME, **data)
-                self.assert_command_rejects(data, "model.settings must hold JSON")
+        # The command reads no such number from a file at all.
+        self.assert_command_rejects(data, "a float does not hold the number NaN")
         # Only a caller of analyze can supply a value of no JSON type.
         with self.assertRaisesRegex(ValueError, "^model.settings must hold"):
             run(self.NAME, **self.case(model={**full, "settings": {"x": {1, 2}}}))
@@ -1574,6 +1606,11 @@ class ScoreThresholdCalibrationTests(InputCheckTests):
         output = run(self.NAME, **self.case(model={**full, "settings": settings}))
         self.assertEqual(output["model"]["settings"], settings)
         json.dumps(output, allow_nan=False)
+        # The settings are no names: their text is echoed as it was written,
+        # with its spaces, in its Unicode form, and of any length.
+        settings = {" Note\t": " e\u0301  \u00a0\u200b", "list": "x" * 1001}
+        output = run(self.NAME, **self.case(model={**full, "settings": settings}))
+        self.assertEqual(output["model"]["settings"], settings)
 
     def test_malformed_target(self):
         wrong = "^target_probability must be a number above 0 and below 1$"
@@ -1681,41 +1718,286 @@ class ScoreThresholdCalibrationTests(InputCheckTests):
         self.assertGreater(len(done.stdout), 5 * size)
         self.assertLessEqual(len(done.stdout), 23 * size)
 
-    def test_blank_text_holds_no_character_that_is_shown(self):
-        # docs/skill-contract.md: text is blank when it holds no printable
-        # character other than a space. By the Unicode Character Database
-        # these are white space (U+00A0, U+2003, U+2028, U+3000), control
-        # characters (U+0000, U+0085), format characters (U+200B, U+FEFF,
-        # U+2060, U+00AD) and half of a surrogate pair (U+D800), alone or
-        # together.
-        blank = ["", " ", "\t\n", "\u00a0", "\u2003", "\u2028", "\u3000", "\x00"]
-        blank += ["\x85", "\u200b", "\ufeff", "\u2060", "\u00ad", "\ud800"]
-        blank += ["\u200b \ufeff\u00a0"]
-        full = self.MODEL
-        for text in blank:
+    # What the helper says of text that is no name.
+    NO_NAME = (
+        "must be text of 1 to 1000 characters that all show, with single spaces$"
+    )
+
+    @staticmethod
+    def is_name(text):
+        """Say whether a text is a name, written here apart from the helper.
+
+        docs/skill-contract.md, "Text": 1 to 1000 characters that all show,
+        with single spaces between the words and none at the ends. By the
+        Unicode Character Database a character does not show when its
+        general category is Other (Cc, Cf, Cs, Co, Cn) or Separator (Zs, Zl,
+        Zp), except the space U+0020. The helper asks str.isprintable.
+        """
+        shown = all(c == " " or unicodedata.category(c)[0] not in "CZ" for c in text)
+        spaced = text[:1] != " " and text[-1:] != " " and "  " not in text
+        return shown and spaced and 1 <= len(text) <= 1000
+
+    def named(self, analyze, text):
+        """Return the three names of the output for one text in all three."""
+        model = {**self.MODEL, "name": text, "version": text}
+        # One row: no fit is made, so a run costs next to nothing.
+        output = analyze(self.case(species=text, model=model, validated=[[0.5, 1]]))
+        return output["species"], output["model"]["name"], output["model"]["version"]
+
+    def test_a_name_has_one_form_and_the_output_carries_it(self):
+        # docs/skill-contract.md, "Text": model.name, model.version and
+        # species are names. By the Unicode Character Database these hold no
+        # character that shows: white space (U+00A0, U+2003, U+2028, U+3000),
+        # control characters (U+0000, U+0085), format characters (U+200B,
+        # U+FEFF, U+2060, U+00AD) and half of a surrogate pair (U+D800), alone
+        # or together.
+        refused = ["", " ", "\t\n", "\u00a0", "\u2003", "\u2028", "\u3000", "\x00"]
+        refused += ["\x85", "\u200b", "\ufeff", "\u2060", "\u00ad", "\ud800"]
+        refused += ["\u200b \ufeff\u00a0"]
+        # A name beside one of them, with a space at an end or with two
+        # spaces is no name either: nothing is trimmed or repaired. Nor is a
+        # name of 1001 characters, the first length outside, counted in NFC.
+        refused += [" Parus major", "Parus major ", "Parus  major", "Parus\tmajor"]
+        refused += ["Parus\u00a0major", "\u200bx", "Parus major\n", "\ufeffParus"]
+        refused += ["x" * 1001, "e\u0301" * 1001]
+        full, analyze = self.MODEL, load(self.NAME)
+        for text in refused:
             for label, changes in [
                 ("model.name", {"model": {**full, "name": text}}),
                 ("model.version", {"model": {**full, "version": text}}),
                 ("species", {"species": text}),
             ]:
-                with self.subTest(label, text=ascii(text)):
-                    wrong = f"^{label} must be non-empty text$"
-                    with self.assertRaisesRegex(ValueError, wrong):
-                        run(self.NAME, **self.case(**changes))
-        # Text with one character that is shown is echoed as it was written:
-        # the helper compares no text, so it does not trim it, fold its case
-        # or change its Unicode form.
-        for text in (" Parus  major\u00a0", "PARUS MAJOR", "Pa\u0301rus", "P\u00e1rus"):
-            with self.subTest(text=ascii(text)):
-                model = {**full, "name": text, "version": text}
-                output = run(self.NAME, **self.case(species=text, model=model))
-                echoed = (output["species"], *list(output["model"].values())[:2])
-                self.assertEqual(echoed, (text, text, text))
-        for text in ("\u200bx", "\u0301", "\u00a0.\u00a0"):
-            with self.subTest(text=ascii(text)):
-                self.assertEqual(
-                    run(self.NAME, **self.case(species=text))["species"], text
-                )
+                with self.subTest(label, text=ascii(text)[:40]):
+                    with self.assertRaisesRegex(ValueError, f"^{label} {self.NO_NAME}"):
+                        analyze(self.case(**changes))
+        # A name is echoed in the form NFC, in which the letter a with an
+        # acute accent is U+00E1 (Unicode Character Database), and in no
+        # other way changed: its case stays. 1000 characters is the last
+        # length inside, and 1000 letters with a combining accent are 1000
+        # characters in NFC.
+        for text, want in [
+            ("PARUS MAJOR", "PARUS MAJOR"),
+            ("Pa\u0301rus", "P\u00e1rus"),
+            ("P\u00e1rus", "P\u00e1rus"),
+            ("\u0301", "\u0301"),
+            ("x", "x"),
+            ("x" * 1000, "x" * 1000),
+            ("a\u0301" * 1000, "\u00e1" * 1000),
+        ]:
+            with self.subTest(text=ascii(text)[:40]):
+                self.assertEqual(self.named(analyze, text), (want, want, want))
+        # The same by property, on generated texts of letters, combining
+        # marks (U+0345 among them), precomposed letters, kinds of space and
+        # format characters: a text whose NFC form is a name by is_name above
+        # comes back as that form, from its NFC and its NFD spelling alike,
+        # and any other text is refused.
+        letters = "abAB19 \u00e9\u00c5\u212b\u1fb3\u00df\uac00\u1100\u1161"
+        letters += "\u0301\u0323\u0345\u0308  \t\u00a0\u2003\u200b\ufeff\u00ad\x00"
+        rng = random.Random(11)
+        accepted = declined = 0
+        for _ in range(250):
+            text = "".join(rng.choice(letters) for _ in range(rng.randint(1, 7)))
+            want = unicodedata.normalize("NFC", text)
+            for spelling in ("NFC", "NFD"):
+                other = unicodedata.normalize(spelling, text)
+                if self.is_name(want):
+                    accepted += 1
+                    found = self.named(analyze, other)
+                    self.assertEqual(found, (want,) * 3, ascii(text))
+                else:
+                    declined += 1
+                    with self.assertRaisesRegex(ValueError, self.NO_NAME):
+                        self.named(analyze, other)
+        self.assertGreater(min(accepted, declined), 100)
+
+    def test_no_fit_below_the_resolution(self):
+        # SKILL.md: the fit is made on standard scores, and a slope there
+        # that is not 0 and below 1e-20 in size is below what the fit
+        # resolves: `undetermined`, and no fitted number. By hand, from the
+        # first Newton step off the fit without a slope, which the fit
+        # differs from by a part of the size of the slope itself:
+        #     slope = (c * i / n) * (mean correct - mean incorrect)
+        #             / (p * (1 - p) * sum of (score - mean)^2)
+        # with c correct and i incorrect detections of n and p = c / n. Here
+        # c = i = 2: one detection at 0, one at e * s and two at s, one of
+        # them correct. With the detection at e * s correct the two means
+        # differ by e * s / 2, the squares sum to s^2 and p * (1 - p) is 1/4,
+        # so the slope is 2 * e / s. The spread, the largest distance of a
+        # score from the mean score s / 2, is s / 2, so the slope in standard
+        # scores is e. With s = 1e-15: e = 1.5e-20 is above the resolution,
+        # slope 2 * 1.5e-20 / 1e-15 = 0.00003, and e = 9e-21 is below it.
+        # The intercept is of the size of e, 0 at nine decimals, and the
+        # standard error is the root of 1 / ((1/4) * s^2), which is 2 / s.
+        # With the detection at e * s incorrect the slope is the same with a
+        # minus sign. The slope is also worked out by decimal_line.
+        unresolved = (
+            "the fitted log odds change by less than 1e-20 over the spread of the "
+            "validated scores, which is below what the fit resolves: no fit is reported"
+        )
+        unit = Fraction("1e-15")
+        for outcome, sign in ((1, 1), (0, -1)):
+            for e, resolved in (("1.5e-20", True), ("2e-20", True), ("1e-19", True),
+                                ("9e-21", False), ("5e-21", False), ("1e-25", False)):
+                with self.subTest(outcome=outcome, e=e):
+                    near = float(Fraction(e) * unit)
+                    rows = [[0.0, 1 - outcome], [near, outcome]]
+                    rows += [[float(unit), 1], [float(unit), 0]]
+                    output = self.calibrate(rows, target=0.5)
+                    slope = float(round(sign * 2 * Fraction(e) / unit, 9))
+                    reference = Fraction(decimal_line(rows, 80)[1])
+                    self.assertEqual(float(round(reference, 9)), slope)
+                    if not resolved:
+                        self.assert_outcome(output, "undetermined")
+                        self.assertEqual(output["reasons"], [unresolved])
+                        for key in self.FIT_KEYS + ["threshold_score"]:
+                            self.assertIsNone(output[key], key)
+                        continue
+                    self.assertEqual(output["slope"], slope)
+                    self.assertEqual(output["intercept"], 0.0)
+                    self.assertEqual(output["slope_standard_error"], 2e15)
+                    if sign < 0:
+                        self.assert_outcome(output, "finding", f"slope {slope} is at")
+                        continue
+                    # The log odds at every score are within 2 * e of 0, far
+                    # above those of 0.5 less 0.0000000005: met at the lowest.
+                    self.assert_outcome(output, "pass")
+                    self.assertEqual(output["threshold_score"], 0.0)
+                    self.assertIs(output["target_met_at_lowest_score"], True)
+        # The same table in the unit 1: the slope 2 * e is 0 at nine decimals
+        # on the side that is resolved, a finding of either sign, and on the
+        # other side nothing is reported. Before, a slope of 0.0 was.
+        for outcome in (0, 1):
+            rows = [[0.0, 1 - outcome], [2e-20, outcome], [1.0, 1], [1.0, 0]]
+            output = self.calibrate(rows)
+            self.assert_outcome(output, "finding", "slope 0.0 is at or below zero")
+            rows[1][0] = 9e-21
+            output = self.calibrate(rows)
+            self.assert_outcome(output, "undetermined")
+            self.assertEqual(output["reasons"], [unresolved])
+            self.assertIsNone(output["slope"])
+        # A slope whose exact sign is 0 is 0, and is reported: the moved
+        # detection back at the score 0.
+        output = self.calibrate([[0.0, 0], [0.0, 1], [1.0, 1], [1.0, 0]])
+        self.assert_outcome(output, "finding", "slope 0.0 is at or below zero")
+        self.assert_fit(output, 0.0, 0.0, 2.0)
+        # The input of the review. By the formula above, with c = i = 2: the
+        # correct detections at 0 and 1e-110 and the incorrect ones at 1e-220
+        # and 1e-110 have means that differ by -5e-221, the squares sum to
+        # 1e-220 and the slope is -5e-221 / (1e-220 / 4) = -2. The spread is
+        # 5e-111, so in standard scores the slope is -1e-110: no fit, where a
+        # slope of 0.0 was reported. decimal_line gives the -2 as well.
+        rows = [[0, 1], [1e-220, 0], [1e-110, 1], [1e-110, 0]]
+        reference = Fraction(decimal_line(rows, 300)[1])
+        self.assertEqual(float(round(reference, 9)), -2.0)
+        output = self.calibrate(rows, target=0.75, scale="confidence")
+        self.assert_outcome(output, "undetermined")
+        self.assertEqual(output["reasons"], [unresolved])
+        for key in self.FIT_KEYS + ["threshold_score"]:
+            self.assertIsNone(output[key], key)
+        # No two scores need lie close together. By the formula: the correct
+        # detections at 1e-300 and 1e-200 and two incorrect ones at 5e-201
+        # have means that differ by 5e-301, the squares sum to 5e-401 and the
+        # slope is 5e-301 / (5e-401 / 4) = 4e100, which a float holds. The
+        # spread is 5e-201: 2e-100 in standard scores, and no fit.
+        rows = [[1e-300, 1], [1e-200, 1], [5e-201, 0], [5e-201, 0]]
+        reference = Fraction(decimal_line(rows, 450)[1])
+        self.assertAlmostEqual(float(reference) / 4e100, 1, delta=1e-9)
+        output = self.calibrate(rows)
+        self.assert_outcome(output, "undetermined")
+        self.assertEqual(output["reasons"], [unresolved])
+        # Scores that lie close together are fitted where the slope is large
+        # enough. By hand, with two_score_fit: 1 of 4 correct at 0 and 3 of 4
+        # at 1e-110 is the line with the slope 2 ln 3 / 1e-110, and in
+        # standard scores, where the two scores are -1 and 1, the slope ln 3.
+        output = self.calibrate(self.rows((0, 1, 3), (1e-110, 3, 1)), target=0.75)
+        self.assert_outcome(output, "pass")
+        slope = 2 * math.log(3) * 1e110
+        self.assertAlmostEqual(output["slope"] / slope, 1, delta=1e-12)
+
+    def test_the_output_does_not_grow_with_the_input(self):
+        # docs/skill-contract.md, "Cost": the bytes of the output against the
+        # bytes of the input, for n rows and for 2n. By construction the
+        # output holds two counts and no row, so with the same six scores it
+        # grows by a digit of each count at most, and the ratio falls: for a
+        # pass, for a finding (three incorrect detections above all others
+        # bring the slope below zero) and for no fit (one score of 1e-25
+        # among them leaves it too small to resolve).
+        def sizes(rows, **changes):
+            data = self.case(validated=rows, **changes)
+            output = run(self.NAME, **data)
+            self.assert_form(output)
+            return output["outcome"], len(json.dumps(output)), len(json.dumps(data))
+
+        groups = [(-1.5, 1, 4), (0.2, 2, 3), (1.1, 2, 2), (2.4, 4, 1), (3.9, 5, 1)]
+        table = self.rows(*groups) * 20
+        for outcome, rows in [
+            ("pass", table),
+            ("finding", table + [[900.0, 0]] * 300),
+            ("undetermined", [[0.0, 1], [1e-25, 0], [1.0, 1], [1.0, 0]] * 100),
+        ]:
+            with self.subTest(outcome=outcome):
+                found, small, small_input = sizes(rows)
+                self.assertEqual(found, outcome)
+                found, large, large_input = sizes(rows * 2)
+                self.assertEqual(found, outcome)
+                self.assertGreater(large_input, 1.9 * small_input)
+                self.assertLessEqual(large, small + 2)
+        # A name is echoed once and is 1000 characters at the most, here
+        # letters that JSON writes with six bytes each: the output is not
+        # larger than the input.
+        long = "\u00e9" * 1000
+        model = {**self.MODEL, "name": long, "version": long}
+        _, small, small_input = sizes(table, species=long, model=model)
+        self.assertLess(small, small_input)
+        # The settings are the only part of the input that is echoed whole,
+        # and the command prints each of their values on a line of its own
+        # behind 20 spaces at the most (see the test of their depth): at most
+        # 23 bytes for each value or bracket, for 3**7 and for 4**7 numbers
+        # on the eighth level alike.
+        for width in (3, 4):
+            deep = 1
+            for _ in range(7):
+                deep = [deep] * width
+            data = self.case(model={**self.MODEL, "settings": {"s": deep}})
+            printed = json.dumps(run(self.NAME, **data), indent=2)
+            size = len(json.dumps(data, separators=(",", ":")))
+            self.assertLessEqual(len(printed), 23 * size, width)
+
+    def test_the_file_is_read_so_that_a_range_sees_what_was_written(self):
+        # docs/skill-contract.md, "Helper": the command reads the file with
+        # load, so that a range check sees the number that was written.
+        # json.loads alone reads the score 1e-400 as 0 and 1e400 as infinity,
+        # rounds a target of 19 decimals, and keeps the last of two keys. Each
+        # text here is the worked example with one such change, and each is
+        # refused where json.loads lets it through to a result.
+        module = runpy.run_path(str(SKILLS / self.NAME / "scripts/analyze.py"))
+        read, analyze = module["load"], module["analyze"]
+        text = json.dumps(self.case())
+        self.assert_outcome(analyze(read(text)), "pass")
+        for number, old, new in [
+            ("1e-400", "[0.0, 0]", "[1e-400, 0]"),
+            ("-1e-400", "[0.0, 0]", "[-1e-400, 0]"),
+            ("1e400", "[3.0, 0]", "[1e400, 0]"),
+            ("0.7500000000000000001", ": 0.75}", ": 0.7500000000000000001}"),
+            (None, '"scale": "logit"', '"scale": "confidence", "scale": "logit"'),
+            (None, '"min_conf": 0.01', '"min_conf": 0.5, "min_conf": 0.01'),
+        ]:
+            with self.subTest(new=new):
+                self.assertIn(old, text)
+                changed = text.replace(old, new, 1)
+                wrong = f"^a float does not hold the number {number}: 15 digits"
+                if number is None:
+                    wrong = "^an object holds one key twice$"
+                with self.assertRaisesRegex(ValueError, wrong):
+                    read(changed)
+                if number != "1e400":  # The settings must hold JSON: no infinity.
+                    self.assert_form(analyze(json.loads(changed)))
+        # A score of 15 digits and one written from a float are read as
+        # written, and -0.0 is the score 0.
+        changed = text.replace("[0.0, 0]", "[-0.0, 0]")
+        output = analyze(read(changed.replace("3.0", "2.99999999999999")))
+        self.assertEqual(output["score_range"], [0.0, 2.99999999999999])
+        self.assertEqual(math.copysign(1, output["score_range"][0]), 1)
 
     def test_threshold_between_scores_less_than_nine_decimals_apart(self):
         # By hand, with two score values (see two_score_fit): 1 of 4 is
@@ -1816,6 +2098,7 @@ class ScoreThresholdCalibrationTests(InputCheckTests):
         for label, changes in [
             ("a model version that is null", {"model": {**full, "version": None}}),
             ("a blank model version", {"model": {**full, "version": "  "}}),
+            ("a version before a space", {"model": {**full, "version": "2.4 "}}),
             ("a model name that is a list", {"model": {**full, "name": ["x"]}}),
             ("a model version as a number", {"model": {**full, "version": 2.4}}),
             ("a blank model name", {"model": {**full, "name": ""}}),

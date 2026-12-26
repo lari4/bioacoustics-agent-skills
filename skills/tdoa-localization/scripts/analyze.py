@@ -32,6 +32,11 @@ RANGES = {
     "max_position_shift_m": ("0, or from 1e-6 to 1e8", 0, 1e8, 1e-6),
 }
 MOST = 100  # Sensors: the pairs and the solves grow with the square of their number.
+LONGEST = 1000  # The characters of the name of a sensor.
+# What str.isprintable() lets by and Unicode does not draw, and the blank U+2800.
+UNSEEN = {*"\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180f\u2800\u3164\uffa0"}
+UNSEEN |= {*map(chr, range(0xFE00, 0xFE10)), *map(chr, range(0xE0100, 0xE01F0))}
+LISTED = 20  # The impossible pairs that the reasons name. The rest are counted.
 # Each limit, then the key of the output it judges, which gives a reason its
 # name and unit, and the decimals of both in a reason: nine for seconds, so that
 # a residual of less than a microsecond is still told apart from its limit.
@@ -46,9 +51,9 @@ RESIDUAL_PLACES, SHIFT_PLACES = 12, 9
 # from a fraction that is right to these decimals, never from a difference of
 # floats, so a difference of two long distances is right to them as well.
 ROOT_PLACES = 40
-# The validated input, in fractions: the reference and then the other sensors
-# in the order given, a point and an arrival time for each, the three
-# settings, and each limit by its key, None when it is not declared.
+# The validated input, in fractions: the sensors in the order of their
+# arrivals, the reference first, a point and an arrival time for each, the
+# three settings, and each limit by its key, None when it is not declared.
 Input = namedtuple("Input", "names points times speed speed_error time_error limits")
 
 
@@ -58,13 +63,8 @@ def check(ok, message):
 
 
 def exact(x, key, sensor=None):
-    """Return a JSON number as the decimal fraction it was written as.
-
-    A boolean is not a number. Fraction(0.6) would be the binary value of the
-    float, a little below 0.6, and arrivals written as 0.6 and 0.8 s would then
-    differ by more than 0.2 s. str() gives the shortest decimal that reads back
-    as the same float.
-    """
+    """Return a number as the decimal that was written, which str() gives, so that
+    0.6 and 0.8 s differ by exactly 0.2 s. A boolean is not a number."""
     words, low, high, least = RANGES[key]
     name = key if sensor is None else f"{key} {sensor}"
     inside = type(x) in (float, int) and low <= x <= high
@@ -72,9 +72,13 @@ def exact(x, key, sensor=None):
     return Fraction(str(x))
 
 
-def form(name):
-    """Return a name as it is compared: in NFC, so that one text is one name."""
-    return unicodedata.normalize("NFC", str(name))
+def form(value, what):
+    """Return a name in the one form that is compared, counted and written: NFC."""
+    text = unicodedata.normalize("NFC", value) if isinstance(value, str) else ""
+    ok = text.isprintable() and text == " ".join(text.split()) and not UNSEEN & {*text}
+    limits = f"1 to {LONGEST} characters that all show, with single spaces"
+    check(ok and 0 < len(text) <= LONGEST, f"{what} must be text of {limits}")
+    return text
 
 
 def square(a, b):
@@ -94,14 +98,13 @@ def root(value):
 
 
 def fixed(value, places):
-    """Return a fraction as text with that many decimals, a tie to the even digit.
+    """Return a fraction that is not negative as text with that many decimals.
 
-    The text of a larger number is never that of a smaller one, so a value
-    above its limit is not printed below it.
+    A tie goes to the even digit. The text of a larger number is never that
+    of a smaller one, so a value above its limit is not printed below it.
     """
-    scaled = round(value * 10**places)
-    whole, rest = divmod(abs(scaled), 10**places)
-    return f"{'-' if scaled < 0 else ''}{whole}.{rest:0{places}d}"
+    whole, rest = divmod(round(value * 10**places), 10**places)
+    return f"{whole}.{rest:0{places}d}"
 
 
 def longer(q, near, far):
@@ -146,25 +149,20 @@ def read_input(d):
     """Check every key of the input and return its values as an Input."""
     check(isinstance(d, dict), "the input must be a JSON object")
     sensors, arrivals = d["sensors"], d["arrivals_s"]
-    ok = isinstance(sensors, dict) and 0 < len(sensors) <= MOST
-    check(ok, f"sensors must be an object of 1 to {MOST} sensors")
-    shown = (any(c.isprintable() and c != " " for c in str(n)) for n in sensors)
-    check(all(shown), "the name of a sensor must not be blank")
-    check(isinstance(arrivals, dict), "arrivals_s must be an object")
-    heard = {form(n): time for n, time in arrivals.items()}
-    # heard has each form once, so the forms of the sensors differ as well.
-    same = sorted(map(form, sensors)) == sorted(heard) and len(heard) == len(arrivals)
+    ok = all(isinstance(x, dict) and 0 < len(x) <= MOST for x in (sensors, arrivals))
+    check(ok, f"sensors and arrivals_s must each be an object of 1 to {MOST} sensors")
+    # By the form of each name: two keys with one form are one sensor twice.
+    placed = {form(n, "the name of a sensor"): point for n, point in sensors.items()}
+    heard = {form(n, "the name of a sensor"): time for n, time in arrivals.items()}
+    same = placed.keys() == heard.keys() and len(sensors) == len(arrivals) == len(heard)
     check(same, "sensors and arrivals_s must name the same sensors, each once")
-    names, points = list(sensors), list(sensors.values())
-    alike = all(isinstance(p, list) and len(p) == len(points[0]) for p in points)
-    check(alike and len(points[0]) in (2, 3), "sensors must be all 2-D or all 3-D")
-    points = [[exact(v, "a coordinate of", n) for v in sensors[n]] for n in names]
-    times = [exact(heard[form(n)], "the arrival at", n) for n in names]
-    # The reference is chosen by its values and not by its place: the earliest
-    # arrival, then the smallest coordinates, then the name. It is put first.
-    rows = list(zip(times, points, map(form, names), names))
-    rows.insert(0, rows.pop(rows.index(min(rows))))
-    times, points, _, names = map(list, zip(*rows))
+    sizes = {len(p) if isinstance(p, list) else 0 for p in placed.values()}
+    check(sizes in ({2}, {3}), "sensors must be all 2-D or all 3-D")
+    points = {n: [exact(x, "a coordinate of", n) for x in p] for n, p in placed.items()}
+    # Sorted by arrival, then by coordinates, then by name, so the order of the
+    # input changes nothing. The first sensor, the earliest, is the reference.
+    rows = sorted((exact(heard[n], "the arrival at", n), points[n], n) for n in placed)
+    times, points, names = map(list, zip(*rows))
     speed, speed_error, time_error = (exact(d[key], key) for key in SETTINGS)
     check(speed > speed_error, f"{SETTINGS[1]} must be below {SETTINGS[0]}")
     limits = {k: None if d.get(k) is None else exact(d[k], k) for k, *_ in LIMITS}
@@ -236,6 +234,9 @@ def analyze(d):
     v = read_input(d)
     size, count = len(v.points[0]), len(v.names)
     impossible, reasons = impossible_pairs(v)
+    if len(reasons) > LISTED:
+        rest = f"{len(reasons) - LISTED} more impossible pairs are not listed here"
+        reasons = reasons[:LISTED] + [rest]
     out = dict.fromkeys(["position_m", "residuals_s", *(n for _, n, *_ in LIMITS)])
     over = dict.fromkeys(v.limits, False)  # Whether each limit is exceeded.
     judged = {}  # The number that each limit judges, as a fraction.
@@ -281,20 +282,32 @@ def analyze(d):
     return dict(head, impossible_pairs=impossible, **out)
 
 
+def load(text):
+    """Return the input from JSON text, with two things refused that json.loads lets by:
+    a key that one object holds twice, and a number that a float does not hold, such
+    as 1e-400, which it reads as 0, 1e400 as infinity and 0.10000000000000001 as 0.1."""
+
+    def one(pairs):
+        check(len(dict(pairs)) == len(pairs), "an object holds one key twice")
+        return dict(pairs)
+
+    def num(number):
+        x, digits = float(number), number.lower().partition("e")[0].strip("-0.")
+        ok = not digits or x * 0 == 0 != x and Fraction(number) == Fraction(str(x))
+        check(ok, f"a float does not hold the number {number[:25]}: 15 digits at most")
+        return x
+
+    return json.loads(text, object_pairs_hook=one, parse_float=num, parse_constant=num)
+
+
+# What a file, its JSON or the input can raise: each ends in one line of text.
+ERRORS = (OSError, ValueError, TypeError, LookupError, AttributeError, ArithmeticError)
+
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         sys.exit("Usage: python3 analyze.py INPUT.json")
     try:
-        payload = json.loads(Path(sys.argv[1]).read_text(encoding="utf-8"))
-        print(json.dumps(analyze(payload), indent=2, allow_nan=False))
-    except (
-        OSError,
-        ValueError,
-        TypeError,
-        KeyError,
-        AttributeError,
-        ArithmeticError,
-        IndexError,
-        RecursionError,  # JSON nested deeper than Python reads.
-    ) as error:
+        result = analyze(load(Path(sys.argv[1]).read_text(encoding="utf-8")))
+        print(json.dumps(result, indent=2, allow_nan=False))
+    except (*ERRORS, RecursionError) as error:  # JSON nested deeper than Python reads.
         sys.exit(f"Input error: {error}")

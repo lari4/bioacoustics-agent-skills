@@ -6,6 +6,7 @@ tests/test_input_checks.py.
 """
 
 import itertools
+import json
 import math
 import random
 import re
@@ -18,6 +19,7 @@ from test_input_checks import (
     example_input,
     example_output,
     load,
+    module,
     run,
 )
 
@@ -190,21 +192,19 @@ class TdoaLocalizationTests(InputCheckTests):
 
     @staticmethod
     def names(data):
-        """Return the sensor names with the reference first, without the helper.
+        """Return the sensor names in the order of the output, without the helper.
 
-        SKILL.md gives the rule: the reference is the sensor with the
-        earliest arrival; of several, the one whose coordinates are smallest,
-        compared in their order; of several at one place, the one whose name
-        sorts first. The others keep the order of sensors.
+        SKILL.md gives the rule: the sensors are put in the order of their
+        arrivals; of several with one arrival, the one whose coordinates are
+        smaller, compared in their order, goes first; of several at one
+        place, the one whose name sorts first. The first is the reference.
         """
-        listed = list(data["sensors"])
 
         def values(name):
             point = [Fraction(str(v)) for v in data["sensors"][name]]
             return Fraction(str(data["arrivals_s"][name])), point, name
 
-        first = min(listed, key=values)
-        return [first] + [name for name in listed if name != first]
+        return sorted(data["sensors"], key=values)
 
     def moved(self, name, by, **changes):
         """Return the worked example with one arrival moved by a number of seconds."""
@@ -437,20 +437,21 @@ class TdoaLocalizationTests(InputCheckTests):
         self.assertEqual(sorted(output["residuals_s"]), ["h2", "h3", "h4", "h5"])
 
     def test_reference_is_chosen_by_its_values(self):
+        analyze = module(self.NAME)["analyze"]  # Loaded once: many inputs.
         # By construction, in the worked example: h1 hears the call first, so
         # it is the reference wherever it is listed, and every order of the
-        # sensors gives the output of the worked example. The residuals keep
-        # the order of sensors.
+        # sensors gives the output of the worked example, key for key: the
+        # residuals are in the order of the arrivals, and h2, h3 and h4 are
+        # 1248, 1632 and 2400 m from the source.
         data = self.case()
         wanted = example_output(self.NAME)
         for order in itertools.permutations(data["sensors"]):
             with self.subTest(order=order):
                 sensors = {n: data["sensors"][n] for n in order}
-                output = run(self.NAME, **dict(data, sensors=sensors))
+                output = analyze(dict(data, sensors=sensors))
                 self.assertEqual(output, wanted)
                 self.assertEqual(output["reference_sensor"], "h1")
-                others = [n for n in order if n != "h1"]
-                self.assertEqual(list(output["residuals_s"]), others)
+                self.assertEqual(list(output["residuals_s"]), ["h2", "h3", "h4"])
         # Two sensors that hear the call at the same time: the reference is
         # the one with the smaller coordinates. By construction: a fifth
         # sensor at (-288, 384) m from the source is 480 m from it, like h1
@@ -464,12 +465,12 @@ class TdoaLocalizationTests(InputCheckTests):
         )
         for order in itertools.permutations(data["sensors"]):
             sensors = {n: data["sensors"][n] for n in order}
-            output = run(self.NAME, **dict(data, sensors=sensors))
+            output = analyze(dict(data, sensors=sensors))
             self.assert_outcome(output, "pass")
             self.assertEqual(output["reference_sensor"], "h5")
             self.assertEqual(output["position_m"], [500.0, 200.0])
             turned = {n: p[::-1] for n, p in sensors.items()}
-            output = run(self.NAME, **dict(data, sensors=turned))
+            output = analyze(dict(data, sensors=turned))
             self.assertEqual(output["reference_sensor"], "h5")
             self.assertEqual(output["position_m"], [200.0, 500.0])
         # Two sensors at one place with one arrival time: the reference is
@@ -481,9 +482,7 @@ class TdoaLocalizationTests(InputCheckTests):
             for order in itertools.permutations([*data["sensors"], twin]):
                 sensors = {n: data["sensors"]["h1" if n == twin else n] for n in order}
                 arrivals = dict(data["arrivals_s"], **{twin: data["arrivals_s"]["h1"]})
-                output = run(
-                    self.NAME, **dict(data, sensors=sensors, arrivals_s=arrivals)
-                )
+                output = analyze(dict(data, sensors=sensors, arrivals_s=arrivals))
                 self.assert_outcome(output, "pass")
                 self.assertEqual(output["reference_sensor"], first)
                 self.assertEqual(output["position_m"], [500.0, 200.0])
@@ -760,20 +759,21 @@ class TdoaLocalizationTests(InputCheckTests):
         output = run(self.NAME, **data)
         # By hand: 1 + 1/1024 = 1.0009765625 s. The reason gives nine decimals,
         # and the first eight are compared, which do not depend on how the
-        # last one is rounded.
+        # last one is rounded. A pair names the sensor that heard the call
+        # first, which is b, before the other.
         self.assert_outcome(
             output,
             "finding",
-            "arrivals at a and b differ by 1.00097656",
+            "arrivals at b and a differ by 1.00097656",
             "above the largest possible 1.000000000 s",
         )
-        self.assertEqual(output["impossible_pairs"], [["a", "b"]])
+        self.assertEqual(output["impossible_pairs"], [["b", "a"]])
         # Every pair is checked, not only the pairs with the reference sensor.
         data["sensors"] = {name: data["sensors"][name] for name in "cdab"}
         output = run(self.NAME, **data)
-        self.assert_outcome(output, "finding", "arrivals at a and b differ")
+        self.assert_outcome(output, "finding", "arrivals at b and a differ")
         self.assertEqual(output["reference_sensor"], "c")
-        self.assertEqual(output["impossible_pairs"], [["a", "b"]])
+        self.assertEqual(output["impossible_pairs"], [["b", "a"]])
 
     def test_timing_slack_is_twice_the_uncertainty_of_one_arrival(self):
         # By construction, from in_line(): sound needs exactly 1 s from b to a.
@@ -795,7 +795,7 @@ class TdoaLocalizationTests(InputCheckTests):
         self.assert_outcome(
             output, "finding", "above the largest possible 1.500000000 s"
         )
-        self.assertEqual(output["impossible_pairs"], [["a", "b"]])
+        self.assertEqual(output["impossible_pairs"], [["b", "a"]])
 
     def test_finding_above_the_residual_limit(self):
         # Independent calculation: with the arrival at h3 moved 0.05 s later no
@@ -1094,7 +1094,7 @@ class TdoaLocalizationTests(InputCheckTests):
                 self.assert_outcome(
                     output,
                     "finding",
-                    f"arrivals at a and b differ by {shown} s, "
+                    f"arrivals at b and a differ by {shown} s, "
                     "above the largest possible 1.000000000 s",
                 )
 
@@ -1394,10 +1394,13 @@ class TdoaLocalizationTests(InputCheckTests):
         data["arrivals_s"]["h4"] -= 1 / 64
         trials = self.variants(data)
         # In the order of variants(): the speed up and down, then the
-        # arrival at h2, h1, h3 and h4, each later and earlier.
-        self.assertEqual(self.names(data), ["h2", "h1", "h3", "h4"])
+        # arrival at h2, h1, h4 and h3, each later and earlier. That is the
+        # order of the arrivals: h4, 1/64 s early, is now before h3. By hand
+        # from the list above: h2 earlier is variant 3, h1 later 4, h4 later
+        # 6 and h3 earlier 9.
+        self.assertEqual(self.names(data), ["h2", "h1", "h4", "h3"])
         unsolved = [k for k, trial in enumerate(trials) if trial is None]
-        self.assertEqual(unsolved, [3, 4, 7, 8])
+        self.assertEqual(unsolved, [3, 4, 6, 9])
         output = self.assert_agrees(data)
         self.assertEqual(output["outcome"], "undetermined")
         self.assertEqual(output["reasons"], [self.UNSOLVED])
@@ -1523,6 +1526,7 @@ class TdoaLocalizationTests(InputCheckTests):
         self.assertEqual(output["reasons"], [self.UNSOLVED, residual])
 
     def test_same_result_for_the_sensors_in_every_order(self):
+        analyze = module(self.NAME)["analyze"]  # Loaded once: many inputs.
         # Property: the reference is chosen by its values, the system has one
         # row for each other sensor, and the normal equations are sums over
         # the rows, so no order of the sensors or of the keys of arrivals_s
@@ -1562,37 +1566,40 @@ class TdoaLocalizationTests(InputCheckTests):
                     arrivals = {n: data["arrivals_s"][n] for n in reversed(order)}
                     sensors = {n: data["sensors"][n] for n in order}
                     changed = dict(data, sensors=sensors, arrivals_s=arrivals)
-                    output = run(self.NAME, **changed)
-                    self.assertEqual(output, first)
-                    others = [n for n in order if n != first["reference_sensor"]]
-                    self.assertEqual(list(output["residuals_s"]), others)
-        # An impossible pair is the same pair of sensors in every order. It is
-        # named in the order of sensors, after the reference. By hand, as in
+                    output = analyze(changed)
+                    # The same text, so the keys are in the same order too:
+                    # that of the arrivals, which names() gives.
+                    self.assertEqual(json.dumps(output), json.dumps(first))
+                    self.assertEqual(
+                        [output["reference_sensor"], *output["residuals_s"]],
+                        self.names(data),
+                    )
+        # An impossible pair is the same pair of sensors in every order, the
+        # sensor that heard the call first before the other. By hand, as in
         # test_finding_for_an_impossible_pair: h1 and h2 only, and h1 hears
         # the call first.
         data = self.moved("h2", 0.4)
         for order in itertools.permutations(data["sensors"]):
             sensors = {n: data["sensors"][n] for n in order}
-            output = run(self.NAME, **dict(data, sensors=sensors))
+            output = analyze(dict(data, sensors=sensors))
             self.assert_outcome(output, "finding", "no position is solved")
             self.assertEqual(len(output["reasons"]), 2)
             self.assertEqual(output["reference_sensor"], "h1")
             self.assertEqual(output["impossible_pairs"], [["h1", "h2"]])
-        # Two impossible pairs without the reference in them keep the order
-        # of sensors. By construction, from in_line(): c is the reference,
-        # and with the arrival at a 1 s later it trails b and d by more than
-        # sound needs.
+        # Several impossible pairs are in the order of the arrivals as well.
+        # By construction, from in_line(): the arrivals are in the order c,
+        # d, b, a, so c is the reference, and with the arrival at a 1.5 s
+        # later, at 3.5 s, it trails each of the others by more than sound
+        # needs: at most 2.43 s from c and d and 1 s from b.
         data = self.in_line()
         data["arrivals_s"]["a"] = 3.5
         for order in itertools.permutations(data["sensors"]):
             sensors = {n: data["sensors"][n] for n in order}
-            output = run(self.NAME, **dict(data, sensors=sensors))
+            output = analyze(dict(data, sensors=sensors))
             self.assertEqual(output["reference_sensor"], "c")
-            listed = ["c"] + [n for n in order if n != "c"]
-            pairs = [
-                [n, m] for n, m in itertools.combinations(listed, 2) if "a" in (n, m)
-            ]
-            self.assertEqual(output["impossible_pairs"], pairs)
+            self.assertEqual(
+                output["impossible_pairs"], [["c", "a"], ["d", "a"], ["b", "a"]]
+            )
 
     def test_residual_for_the_largest_coordinates(self):
         # The layout of the fourth external review, with sensors 1e8 m apart,
@@ -1802,17 +1809,58 @@ class TdoaLocalizationTests(InputCheckTests):
         with self.assertRaisesRegex(ValueError, "^the input must be a JSON object$"):
             load(self.NAME)(deep)
 
+    @staticmethod
+    def is_a_name(text):
+        """Say whether a text is a sensor name by SKILL.md, without the helper's test.
+
+        In normal form C it has 1 to 1000 characters, no space at either end
+        and no two spaces in a row, and every other character shows: its
+        Unicode category is neither Other (control, format, surrogate,
+        private use, not assigned) nor Separator, which holds every space
+        but the plain one. The helper asks str.isprintable() and str.split().
+        """
+        text = unicodedata.normalize("NFC", text)
+        spaced = text == text.strip(" ") and "  " not in text
+        shown = all(c == " " or unicodedata.category(c)[0] not in "CZ" for c in text)
+        return 0 < len(text) <= 1000 and spaced and shown
+
+    def heard_by_two(self, in_sensors, in_arrivals):
+        """Return two sensors 1536 m apart that hear a call 2 s apart.
+
+        By construction: sound needs 1 s for 1536 m, so the pair is
+        impossible and the output names both sensors, in a pair and in a
+        reason. The sensor under test hears the call first. No position is
+        solved for two sensors, so the input is cheap.
+        """
+        return {
+            "sensors": {in_sensors: [0, 0], "zz": [1536, 0]},
+            "arrivals_s": {in_arrivals: 0, "zz": 2},
+            "sound_speed_m_s": self.SPEED,
+            "sound_speed_uncertainty_m_s": 0,
+            "timing_uncertainty_s": 0,
+        }
+
+    NAME_ERROR = (
+        "^the name of a sensor must be text of 1 to 1000 characters that all "
+        "show, with single spaces$"
+    )
+    ONCE = "^sensors and arrivals_s must name the same sensors, each once$"
+
     def test_sensor_names(self):
-        # A name is compared in NFC, so a name written with a combining
-        # accent in sensors and as one letter in arrivals_s is one sensor.
-        # The output names each sensor as sensors spells it. By construction:
-        # the worked example with other names, so the numbers are its own.
+        # A name is read in NFC, so a name written with a combining accent
+        # in one object and as one letter in the other is one sensor, and
+        # the output carries the NFC form whichever object has which. By
+        # construction: the worked example with another name for h2, so the
+        # output is that of the worked example under that name.
         apart, joined = "re\u0301ef", "r\u00e9ef"
         self.assertEqual(unicodedata.normalize("NFC", apart), joined)
         good = self.case()
-        wanted = run(self.NAME, **good)
-        for in_sensors, in_arrivals in ((apart, joined), (joined, apart)):
-            with self.subTest(in_sensors=in_sensors):
+        wanted = json.loads(
+            json.dumps(example_output(self.NAME)).replace('"h2"', json.dumps(joined))
+        )
+        self.assertEqual(list(wanted["residuals_s"]), [joined, "h3", "h4"])
+        for in_sensors, in_arrivals in itertools.product((apart, joined), repeat=2):
+            with self.subTest(in_sensors=in_sensors, in_arrivals=in_arrivals):
                 sensors = {
                     in_sensors if n == "h2" else n: p
                     for n, p in good["sensors"].items()
@@ -1824,44 +1872,15 @@ class TdoaLocalizationTests(InputCheckTests):
                 output = run(
                     self.NAME, **dict(good, sensors=sensors, arrivals_s=arrivals)
                 )
-                self.assert_outcome(output, "pass")
-                self.assertEqual(list(output["residuals_s"]), [in_sensors, "h3", "h4"])
-                self.assertEqual(output["position_m"], wanted["position_m"])
-                self.assertEqual(
-                    output["largest_position_shift_m"],
-                    wanted["largest_position_shift_m"],
-                )
-        # Property: the form that is compared is a fixed point, and two
-        # spellings that Unicode defines as one text have one form. The
-        # strings mix letters, combining marks, a letter whose lower case is
-        # two characters, and spaces of several kinds.
-        form = load(self.NAME).__globals__["form"]
-        rng = random.Random(4)
-        parts = (
-            "aE\u00e9\u0130\u00df\u03b1\u0301\u0345\u0323\u0308 \u00a0\u2003\u200b-_/"
-        )
-        for _ in range(500):
-            name = "".join(rng.choices(parts, k=rng.randint(1, 8)))
-            self.assertEqual(form(form(name)), form(name))
-            for other in ("NFC", "NFD"):
-                self.assertEqual(form(unicodedata.normalize(other, name)), form(name))
-        # Two sensors whose names are one text, a name that is blank, and a
-        # name that only arrivals_s has, are each malformed.
+                self.assertEqual(json.dumps(output), json.dumps(wanted))
+        # Two sensors whose names are one text, in either object, and a name
+        # that only one object has, are each malformed. Case counts.
         sensors, arrivals = good["sensors"], good["arrivals_s"]
-        once = "^sensors and arrivals_s must name the same sensors, each once$"
-        for label, changes, message in [
+        both = {apart: [1, 2], joined: [3, 4], "c": [5, 9], "d": [7, 1]}
+        for label, changes in [
             (
                 "one text twice in sensors",
-                {
-                    "sensors": {
-                        apart: [1, 2],
-                        joined: [3, 4],
-                        "c": [5, 9],
-                        "d": [7, 1],
-                    },
-                    "arrivals_s": {joined: 1, "c": 1, "d": 1},
-                },
-                once,
+                {"sensors": both, "arrivals_s": {joined: 1, "c": 1, "d": 1}},
             ),
             (
                 "one text twice in arrivals_s",
@@ -1869,28 +1888,308 @@ class TdoaLocalizationTests(InputCheckTests):
                     "sensors": {joined: [3, 4], "c": [5, 9], "d": [7, 1], "e": [2, 2]},
                     "arrivals_s": {apart: 1, joined: 1, "c": 1, "d": 1, "e": 1},
                 },
-                once,
             ),
-            ("another case", {"arrivals_s": dict(arrivals, H2=arrivals["h2"])}, once),
             (
-                "a name with a space more",
-                {"sensors": dict(sensors, **{"h4 ": [1, 2]})},
-                once,
+                "one text twice in both",
+                {"sensors": both, "arrivals_s": dict.fromkeys(both, 1)},
             ),
-        ] + [
+            ("another case", {"arrivals_s": dict(arrivals, H2=arrivals["h2"])}),
             (
-                f"a blank name {blank!r}",
-                {
-                    "sensors": dict(sensors, **{blank: [1, 2]}),
-                    "arrivals_s": dict(arrivals, **{blank: 13}),
-                },
-                "^the name of a sensor must not be blank$",
-            )
-            for blank in ("", " ", "\t", "\u00a0", "\u200b", "\ufeff \u2003")
+                "a name of sensors only",
+                {"sensors": dict(sensors, h5=[1, 2])},
+            ),
         ]:
             with self.subTest(label):
-                with self.assertRaisesRegex(ValueError, message):
+                with self.assertRaisesRegex(ValueError, self.ONCE):
                     run(self.NAME, **dict(good, **changes))
+
+    def test_a_sensor_name_has_one_form(self):
+        analyze = module(self.NAME)["analyze"]  # Loaded once: many inputs.
+        # SKILL.md: a name is 1 to 1000 characters that all show, with single
+        # spaces, read in NFC, and the helper refuses every other name and
+        # repairs none. Each refusal by hand, with the kind of the fault.
+        refused = {
+            "empty": "",
+            "a space": " ",
+            "a space at the start": " h1",
+            "a space at the end": "h1 ",
+            "two spaces": "hydro  1",
+            "a tab": "hydro\t1",
+            "a line end": "h1\n",
+            "a null character": "h\x001",
+            "a delete character": "h1\x7f",
+            "a next line character": "h\x851",
+            "a no-break space": "hydro\u00a01",
+            "an em space": "hydro\u20031",
+            "a line separator": "h\u20281",
+            "a zero-width space": "h\u200b1",
+            "a byte order mark": "\ufeffh1",
+            "a soft hyphen": "h\u00ad1",
+            "a right-to-left override": "h\u202e1",
+            "a lone surrogate": "h\ud8001",
+            "a private use character": "h\ue0001",
+            "a code point that is not assigned": "h\u03781",
+            "1001 characters": "a" * 1001,
+            "1001 letters with a combining accent": "e\u0301" * 1001,
+            "a number, in process": 1,
+            "a null, in process": None,
+            "a tuple, in process": ("h1",),
+        }
+        for label, name in refused.items():
+            self.assertFalse(isinstance(name, str) and self.is_a_name(name), label)
+            for other in (name, "h1"):  # In both objects, and in one of them.
+                for data in (
+                    self.heard_by_two(name, other),
+                    self.heard_by_two(other, name),
+                ):
+                    with self.subTest(label, other=other):
+                        with self.assertRaisesRegex(ValueError, self.NAME_ERROR):
+                            analyze(data)
+        # The length is that of the form. By hand: e and a combining acute
+        # accent are one character in NFC, so 1000 of them written as 2000
+        # code points are a name of 1000 characters. The Devanagari letter qa,
+        # U+0958, is two code points in NFC, because Unicode excludes it from
+        # composition, so 500 of them are a name of 1000 and 501 are too long.
+        self.assertEqual(unicodedata.normalize("NFC", "e\u0301"), "\u00e9")
+        self.assertEqual(unicodedata.normalize("NFC", "\u0958"), "\u0915\u093c")
+        for written, form in [
+            ("a" * 1000, "a" * 1000),
+            ("e\u0301" * 1000, "\u00e9" * 1000),
+            ("\u0958" * 500, "\u0915\u093c" * 500),
+            ("hydro 1", "hydro 1"),
+            ("\u212b", "\u00c5"),  # The angstrom sign is the letter in NFC.
+        ]:
+            output = analyze(self.heard_by_two(written, written))
+            self.assertEqual(output["reference_sensor"], form)
+        with self.assertRaisesRegex(ValueError, self.NAME_ERROR):
+            analyze(self.heard_by_two("\u0958" * 501, "\u0958" * 501))
+        # Property, on generated strings that mix letters, combining marks
+        # in both orders, a letter whose lower case is two characters, and
+        # spaces, controls and format characters: a text that is_a_name()
+        # accepts is one sensor in its NFC and its NFD spelling, the output
+        # names it in NFC everywhere, and the two spellings in one object are
+        # one sensor twice. Any other text is refused. The reason is by
+        # hand: 2 s against the 1 s that sound needs for 1536 m.
+        rng = random.Random(5)
+        parts = (
+            "aE\u00e9\u0130\u00df\u03b1\u0301\u0345\u0323\u0308\u00c5\u212b"
+            "   \u00a0\u2003\u200b\t\u00ad-_/h1"
+        )
+        counts = {True: 0, False: 0}
+        for _ in range(400):
+            text = "".join(rng.choices(parts, k=rng.randint(1, 6)))
+            nfc, nfd = (unicodedata.normalize(form, text) for form in ("NFC", "NFD"))
+            counts[self.is_a_name(text)] += 1
+            if not self.is_a_name(text):
+                for spelling in (text, nfc, nfd):
+                    with self.assertRaisesRegex(ValueError, self.NAME_ERROR):
+                        analyze(self.heard_by_two(spelling, spelling))
+                continue
+            reason = (
+                f"arrivals at {nfc} and zz differ by 2.000000000 s, "
+                "above the largest possible 1.000000000 s"
+            )
+            for in_sensors, in_arrivals in ((nfd, nfc), (nfc, nfd), (text, text)):
+                output = analyze(self.heard_by_two(in_sensors, in_arrivals))
+                self.assert_outcome(output, "finding", reason)
+                self.assertEqual(output["reference_sensor"], nfc)
+                self.assertEqual(output["impossible_pairs"], [[nfc, "zz"]])
+                self.assertEqual(output["reasons"][0], reason)
+            if nfc != nfd:
+                data = self.heard_by_two(nfc, nfc)
+                data["sensors"][nfd] = [1, 1]
+                with self.assertRaisesRegex(ValueError, self.ONCE):
+                    analyze(data)
+                data["arrivals_s"][nfd] = 1
+                with self.assertRaisesRegex(ValueError, self.ONCE):
+                    analyze(data)
+        self.assertGreater(min(counts.values()), 100, counts)
+
+    def crowded(self, count, width=2, together=()):
+        """Return sensors of which every pair is impossible, but the pairs given.
+
+        By construction: sensor k is k metres along a line and hears the
+        call at 10 * k s, and sound needs 1/1536 s for a metre. The name of
+        a sensor is k with leading zeros, so the names sort as the arrivals
+        do. Each sensor of together hears the call when the sensor before
+        it does, which makes that one pair possible.
+        """
+        names = [f"{k:0{width}d}" for k in range(count)]
+        return {
+            "sensors": {name: [k, 0] for k, name in enumerate(names)},
+            "arrivals_s": {
+                name: 10 * (k - (k in together)) for k, name in enumerate(names)
+            },
+            "sound_speed_m_s": self.SPEED,
+            "sound_speed_uncertainty_m_s": 0,
+            "timing_uncertainty_s": 0,
+            "max_residual_s": 1,
+            "max_position_shift_m": 1,
+        }
+
+    def test_reasons_name_twenty_impossible_pairs(self):
+        analyze = module(self.NAME)["analyze"]  # Loaded once: many inputs.
+        # SKILL.md: reasons names the first 20 impossible pairs and then
+        # says in one line how many more there are, and impossible_pairs
+        # holds them all. By hand: 6, 7 and 30 sensors have 15, 21 and 435
+        # pairs, and 7 sensors of which the second hears the call with the
+        # first have 20, since sensor 1 then trails sensor 0 by 0 s. After
+        # the pairs comes the reason that no position is solved.
+        nothing = "no position is solved while an arrival-time pair is impossible"
+        for count, together, pairs, more in [
+            (6, (), 15, None),
+            (7, (1,), 20, None),
+            (7, (), 21, "1 more impossible pairs are not listed here"),
+            (30, (), 435, "415 more impossible pairs are not listed here"),
+        ]:
+            with self.subTest(count=count, together=together):
+                data = self.crowded(count, together=together)
+                names = list(data["sensors"])
+                wanted = [
+                    [a, b]
+                    for a, b in itertools.combinations(names, 2)
+                    if (a, b) != ("00", "01") or not together
+                ]
+                self.assertEqual(len(wanted), pairs)
+                output = analyze(data)
+                self.assert_outcome(output, "finding")
+                self.assertEqual(output["impossible_pairs"], wanted)
+                # Independent calculation: the sensors a and b are b - a
+                # metres and 10 * (b - a) s apart, less 10 s for a sensor
+                # that hears the call with the one before it.
+                listed = []
+                for a, b in wanted[:20]:
+                    apart = Fraction(int(b) - int(a), self.SPEED)
+                    late = data["arrivals_s"][b] - data["arrivals_s"][a]
+                    listed.append(
+                        f"arrivals at {a} and {b} differ by {late}.000000000 s, "
+                        f"above the largest possible {decimal(apart, 9)} s"
+                    )
+                rest = [] if more is None else [more]
+                self.assertEqual(output["reasons"], listed + rest + [nothing])
+                # The order of the input chooses nothing: not the pairs
+                # that are named, and not their order.
+                rng = random.Random(count)
+                for _ in range(5):
+                    sensors = list(data["sensors"].items())
+                    arrivals = list(data["arrivals_s"].items())
+                    rng.shuffle(sensors)
+                    rng.shuffle(arrivals)
+                    mixed = dict(data, sensors=dict(sensors), arrivals_s=dict(arrivals))
+                    self.assertEqual(json.dumps(analyze(mixed)), json.dumps(output))
+
+    def test_output_grows_no_faster_than_the_input(self):
+        analyze = module(self.NAME)["analyze"]  # Loaded once: many inputs.
+        # docs/skill-contract.md, "Cost": the bytes of the output against
+        # those of the input, for n sensors and for 2n. Every pair is
+        # impossible, as crowded() describes, and a name has 40 characters.
+        # The list of pairs is larger than the input by its nature: n
+        # sensors have n * (n - 1) / 2 pairs, in which each name is written
+        # n - 1 times, against twice in the input. That is why SKILL.md
+        # allows 100 sensors at most: 4950 pairs, and a name 99 times.
+        # The rest of the output does not grow at all: the reasons name 20
+        # pairs, the same 20 for 50 and for 100 sensors, and by hand they
+        # count 1225 - 20 = 1205 and 4950 - 20 = 4930 more.
+        outputs = {}
+        for count in (50, 100):
+            data = self.crowded(count, width=40)
+            output = analyze(data)
+            pairs = output.pop("impossible_pairs")
+            self.assertEqual(len(pairs), count * (count - 1) // 2)
+            written = [name for pair in pairs for name in pair]
+            for name in data["sensors"]:
+                self.assertEqual(written.count(name), count - 1)
+            outputs[count] = output
+        small, large = outputs[50], outputs[100]
+        self.assertEqual(
+            small["reasons"][20], "1205 more impossible pairs are not listed here"
+        )
+        self.assertEqual(
+            large["reasons"][20], "4930 more impossible pairs are not listed here"
+        )
+        del small["reasons"][20], large["reasons"][20]
+        self.assertEqual(large, small)
+        # With a position, the output holds one residual for each sensor.
+        # By construction: sensors on a spiral around a source at (300,
+        # -200) m, with the arrival that the distance gives. The share of
+        # the output in the input does not grow from 8 sensors to 16.
+        share = {}
+        for count in (8, 16):
+            sensors = {
+                f"s{k}": [
+                    round(40 * k * math.cos(k), 3),
+                    round(40 * k * math.sin(k), 3),
+                ]
+                for k in range(1, count + 1)
+            }
+            arrivals = {
+                n: 7 + math.dist(p, (300, -200)) / self.SPEED
+                for n, p in sensors.items()
+            }
+            data = self.case(sensors=sensors, arrivals_s=arrivals, max_residual_s=1e-9)
+            output = analyze(data)
+            self.assert_outcome(output, "pass")
+            self.assertEqual(len(output["residuals_s"]), count - 1)
+            share[count] = len(json.dumps(output, indent=2)) / len(json.dumps(data))
+        self.assertLessEqual(share[16], share[8])
+
+    def test_command_reads_the_file_strictly(self):
+        # docs/skill-contract.md, "Helper": load(), which the command calls,
+        # refuses a key that one object holds twice and a number that a
+        # float does not hold, before a check of the helper sees either.
+        # The fifth external review: a second arrival for h1 in the worked
+        # example. json.loads keeps the last of the two. By hand: with 1000 s
+        # last, h1 hears the call 986 s after the others, which is a
+        # finding, and with 12.3125 s last the input is the worked example.
+        read, analyze = (module(self.NAME)[key] for key in ("load", "analyze"))
+        good = self.case()
+        text = json.dumps(good)
+        self.assertEqual(analyze(read(text)), example_output(self.NAME))
+        twice = "an object holds one key twice"
+        first, last = (
+            text.replace('"h1": 12.3125', pair)
+            for pair in ('"h1": 1000, "h1": 12.3125', '"h1": 12.3125, "h1": 1000')
+        )
+        self.assertEqual(analyze(json.loads(first))["outcome"], "pass")
+        self.assertEqual(analyze(json.loads(last))["outcome"], "finding")
+        for label, changed in [
+            ("an arrival twice, the right one last", first),
+            ("an arrival twice, the right one first", last),
+            ("a sensor twice", text.replace('"h1": [', '"h1": [1, 2], "h1": [')),
+            ("a setting twice", text[:-1] + ', "sound_speed_m_s": 1536}'),
+            ("a limit twice", '{"max_residual_s": null, ' + text[1:]),
+        ]:
+            with self.subTest(label):
+                self.assertNotEqual(changed, text)
+                self.assertEqual(len(json.loads(changed)), len(good))
+                with self.assertRaisesRegex(ValueError, f"^{twice}$"):
+                    read(changed)
+        # A number that a float reads as another one, at each numeric key.
+        # By hand: 1e-400 is below the smallest float and is read as 0,
+        # 1e400 is above the largest and is read as infinity, and a float
+        # holds 17 digits at most, so the last 1 of the 20 digits is lost.
+        places = {
+            "a coordinate": dict(good, sensors=dict(good["sensors"], h2=["@", 1352])),
+            "an arrival": dict(good, arrivals_s=dict(good["arrivals_s"], h2="@")),
+            "sound_speed_m_s": dict(good, sound_speed_m_s="@"),
+            "sound_speed_uncertainty_m_s": dict(good, sound_speed_uncertainty_m_s="@"),
+            "timing_uncertainty_s": dict(good, timing_uncertainty_s="@"),
+            "max_residual_s": dict(good, max_residual_s="@"),
+            "max_position_shift_m": dict(good, max_position_shift_m="@"),
+        }
+        numbers = ("1e-400", "-1e-400", "1e400", "-1E+400", "12.812500000000000001")
+        self.assertEqual(float(numbers[-1]), 12.8125)
+        for place, data in places.items():
+            for number in numbers:
+                with self.subTest(place=place, number=number):
+                    changed = json.dumps(data).replace('"@"', number)
+                    self.assertEqual(changed.count(number), 1)
+                    message = f"^a float does not hold the number {re.escape(number)}:"
+                    with self.assertRaisesRegex(ValueError, message):
+                        read(changed)
+            # The same place holds a number of 15 digits as it is written.
+            kept = json.dumps(data).replace('"@"', "12.8125000000001")
+            self.assertEqual(read(kept), json.loads(kept))
 
     def test_at_most_a_hundred_sensors(self):
         # By construction: 100 sensors on a spiral around a source at
@@ -1916,7 +2215,7 @@ class TdoaLocalizationTests(InputCheckTests):
             self.assertAlmostEqual(got, wanted, places=6)
         data["sensors"]["s101"], data["arrivals_s"]["s101"] = [1, 2], 7
         with self.assertRaisesRegex(
-            ValueError, "^sensors must be an object of 1 to 100"
+            ValueError, "^sensors and arrivals_s must each be an object of 1 to 100 "
         ):
             run(self.NAME, **data)
 
