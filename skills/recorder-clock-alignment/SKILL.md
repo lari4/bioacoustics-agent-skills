@@ -4,7 +4,7 @@ description: "Estimate the offset and drift between two recorder clocks from sha
 license: MIT
 metadata:
   category: data-readiness
-  status: checked
+  status: sources-pending
   template: "2"
 ---
 
@@ -30,11 +30,17 @@ between a sync event and the fitted line. Leave it out or give `null` if you hav
 not chosen a limit. The outcome is then `undetermined`. The helper has no limit
 of its own. A negative limit is malformed.
 
+Each time, and the limit, is 0 or from 1e-12 to 1e10 in size. A number outside
+that range is malformed: the helper answers for no other. 1e10 s holds epoch
+seconds until the year 2286. A time that is not 0 has a smallest size because
+the fit divides by differences of the times. Inside the range every
+comparison is exact and no number of the output is beyond a floating-point
+number.
+
 `pairs` is required and may not be `null`. An empty list is malformed, and so is
-a pair that is not two finite numbers. So are times so far apart that a number
-of the output is beyond the largest floating-point number. One pair, two pairs, and pairs that all
-have the same reference time are well formed and give `undetermined`, unless
-the two pairs show a clock that does not advance, which is a `finding`.
+a pair that is not two numbers. One pair, two pairs, and pairs that all have
+the same reference time are well formed and give `undetermined`, unless the
+two pairs show a clock that does not advance, which is a `finding`.
 
 Follow `examples/input.json`.
 
@@ -114,7 +120,10 @@ fewer than three pairs. The outcomes are:
 Both comparisons are exact. The residual and its limit are compared as the
 fractions they are, so a residual that equals the limit does not exceed it.
 The drift is judged at the six decimals it is reported with, so a rate that
-the reported drift turns into zero is a finding too.
+the reported drift turns into zero is a finding too. A reason gives the
+residual and its limit with nine decimals, so a residual that exceeds its
+limit by less than that prints the same number twice, and it is still a
+finding.
 
 ## Interpretation and handoff
 
@@ -144,6 +153,14 @@ reference time. Where the pairs span 0 s of reference time, as one pair does,
 `drift_ppm` and `offset_at_first_event_s` are `null`: no line was fitted, and
 there is nothing to convert with.
 
+The formula takes the numbers of the output, and `drift_ppm` is rounded to six
+decimals, so its rate is within 5e-13 of the fitted one. A converted time is
+then off by up to 5e-13 s for each second between it and the first sync
+event, divided by the rate: half a microsecond after a million seconds, which
+is 11.6 days, and 43 microseconds after a thousand days. The residuals do not
+have this error: the helper computes them from the fitted rate itself. Where
+it matters, fit shorter periods.
+
 Return the pairs and where they came from, any travel-time correction, the limit
 and why you chose it, and the whole output. An `undetermined` outcome is a result
 too: a deployment with fewer than three sync events cannot have its alignment
@@ -158,6 +175,10 @@ checked.
 
 ## Gotchas
 
+- Two rows of `references/sources.md` are marked `no`: the range of the times
+  and of the limit, and how far a time converted with the reported drift can
+  be off. No source states either. The first is a rule of this helper and the
+  second is arithmetic on its rounding, both checked by its tests.
 - An acoustic sync event includes travel time: about two thirds of a second per
   kilometre in sea water. Uncorrected, it enters the offset in full.
 - Least squares pulls the line towards a wrong pair, so its residual is smaller

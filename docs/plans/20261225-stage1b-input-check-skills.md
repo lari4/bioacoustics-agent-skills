@@ -193,7 +193,8 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
 - Input: `pairs`, a list of `[t_reference_s, t_other_s]` for the same sync
   events as timed by each clock. The times must come from an electronic or GPS
   sync, or be corrected for acoustic travel time before use. Optional
-  `max_residual_s`.
+  `max_residual_s`. Each time, and the limit, is 0 or from 1e-12 s to 1e10 s
+  in size, and another number is malformed.
 - Computes: least-squares line `t_other = a + rate * t_reference`;
   `offset_at_first_event_s` (fitted `t_other` minus `t_reference` at the first
   reference time, so absolute timestamps give a meaningful number);
@@ -211,9 +212,29 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   `residual_sd_s` was taken of the variance as a float, so times of 1e-200 s
   gave a standard deviation of 0 where it is 8.2e-201, and times of 1e200 s
   were refused as too far apart although the standard deviation is a float.
-  The root is now taken of the variance times a power of 4 that brings it
-  near 1, and scaled back exactly; the result is the same as before
-  wherever the variance was a float in the normal range.
+  The root was then taken of the variance times a power of 4 that brought it
+  near 1, and scaled back exactly. The fourth external review replaced that
+  arithmetic by a stated range, in the next item.
+- Changed after the fourth external review. (1) A time, and the limit, has a
+  stated range: 0, or from 1e-12 s to 1e10 s in size, which holds epoch
+  seconds until the year 2286. A number outside it is malformed input, with
+  the range in the message. Every time is then a whole multiple of 1e-28 s,
+  and a comment in the helper shows that up to 1e14 pairs no number of the
+  output is beyond a float and the variance of the residuals is 0 or a float
+  in the normal range. The scaling by a power of 4 and the check for a
+  number too large to report served only inputs outside the range and are
+  removed: times of 1e-200 s and of 1e200 s are now malformed. No output
+  changed for an input inside the range (compared on 14473 saved inputs and
+  against an independent fit). (2) `SKILL.md` says how far a time converted
+  with the reported numbers can be off: the drift is rounded to six
+  decimals, so up to 5e-13 s for each second since the first sync event,
+  divided by the rate. The pairs of the review, a drift of 0.0000004 ppm
+  over 2000000 s reported as 0, are off by 0.8 microseconds, inside that
+  bound of 1 microsecond. (3) A reason prints nine decimals, so a residual
+  above its limit by less prints the same number twice, which `SKILL.md`
+  now says. (4) `references/sources.md` has four more rows. Two are marked
+  `no`, the range and the bound on the conversion, which no source states,
+  so the skill is `sources-pending` and no longer `checked`.
 - Each time and the limit are read as the decimal fraction that was written:
   the shortest decimal that gives the same float, which is the number as
   written when it has 15 significant digits or fewer. The first version took
@@ -241,9 +262,10 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   `arrivals_s` (name to arrival time of the same call; it names every sensor and
   no other), `sound_speed_m_s`, `sound_speed_uncertainty_m_s`,
   `timing_uncertainty_s`, optional `max_residual_s` and `max_position_shift_m`.
-  The first sensor listed is the reference. An empty `sensors` is malformed,
-  and so is an input for which a result, or a number in a reason, is beyond
-  the largest float, such as a sound speed next to zero.
+  An empty `sensors` is malformed, and so are more than 100 sensors and a
+  number outside its range (the ranges are in the item on the fourth
+  external review below). The reference is the sensor with the earliest
+  arrival, not the first one listed.
 - Verified: with unknown emission time, the linear solution needs four sensors
   in 2-D and five in 3-D. The equation, the minimum and the pair bound were
   read in Inamdar (2025, arXiv:2501.01076v2) and in the OpenSoundscape source.
@@ -267,7 +289,8 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   `references/sources.md`: the comparison is derived for this helper and the
   decimals are its choice.
 - The numbers that are reported are rounded from fractions in which each root
-  is right to 50 significant digits (`math.isqrt`), a tie to the even digit,
+  is right to 40 decimals of a metre (`math.isqrt`; 50 significant digits
+  until the fourth external review), a tie to the even digit,
   in the output and in a reason alike. The version before took each residual
   as a difference of two float distances: with a source 3.3e11 m away the
   reason read "worst residual 0.002000000 s exceeds max_residual_s
@@ -286,7 +309,8 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
     moved up and down by its stated uncertainty, one input at a time.
 - `finding`: an impossible pair, named in the reasons, in which case no
   position is returned; worst residual above `max_residual_s`; largest shift
-  above `max_position_shift_m`.
+  above `max_position_shift_m`, also when other variants of the shift have
+  no position.
 - `undetermined`: too few sensors for the requested dimension; an
   ill-conditioned system, detected by a pivot of the normal equations at or
   below 1e-12 of the diagonal entry it started from (this covers collinear and
@@ -294,10 +318,41 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   said "below" until the third external review, while the helper compared
   with "at or below", which a column of zeros needs: its pivot and its
   diagonal entry are both zero); a system that
-  becomes ill-conditioned when an input is moved by its uncertainty, so that no
-  shift can be given; a limit not declared.
-- `pass`: all pairs feasible, a well-conditioned solution, residual and shift
-  within the declared limits.
+  is ill-conditioned in one or more variants with an input moved by its
+  uncertainty, so that the largest shift is not known, although the shift of
+  the other variants is reported; a limit not declared.
+- `pass`: all pairs feasible, a well-conditioned solution of the system as
+  given and of every variant, residual and shift within the declared limits.
+- Changed after the fourth external review. (1) Every number has a stated
+  range, checked before any rule reads it, with the range in the message: a
+  coordinate and `max_position_shift_m` are 0 or from 1e-6 m to 1e8 m in
+  size, an arrival time, `timing_uncertainty_s` and `max_residual_s` are 0 or
+  from 1e-12 s to 1e10 s in size, the sound speed is from 1 to 100000 m/s and
+  its uncertainty 0 or from 1e-6 m/s to below the speed. A comment in the
+  helper shows that inside these ranges a solved coordinate is below about
+  1e78 m, so nothing is beyond a float; the wrapper that caught
+  `OverflowError` and the message "too large to report" are removed.
+  Coordinates of 2e53 m, for which the review found a residual of 0.002 s in
+  place of 0.001707 s, are malformed. (2) A root is right to 40 decimals
+  whatever its size, where it was right to 50 significant digits, so a
+  difference of two long distances keeps its decimals. (3) A variant of the
+  shift whose system is ill-conditioned no longer hides the shift of the
+  others: `largest_position_shift_m` is the largest of the variants that
+  have a position, a reason gives the number of those that have none, and a
+  shift above its limit is a finding. The rectangle of the review, with a
+  shift of 1/6 m in one variant and no position in four, was `undetermined`
+  under a limit of 0.01 m. (4) The reference is the sensor with the
+  earliest arrival, then the smallest coordinates, then the name. With the
+  first sensor listed as the reference, the same sensors in another order
+  gave another outcome, because a residual is a difference to the reference:
+  the worked example with one arrival 0.01 s late was a finding against one
+  sensor and would pass against another. Every order of the sensors and of
+  the keys of `arrivals_s` now gives the same outcome and numbers. (5) Sensor
+  names are compared in Unicode normal form C, a blank name is malformed,
+  and so are two names that are one text. (6) At most 100 sensors: the pair
+  check and the shift grow with the square of their number (0.26 s for 50
+  sensors and 1.0 s for 100 in 3-D; 1000 sensors in 2-D took 30 s). Five
+  more rows in `references/sources.md`, four of them marked `no`.
 
 **`acoustic-units-and-calibration`**
 - Required keys: `medium` (`air` or `water`),
@@ -334,19 +389,36 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   uncalibrated "dB" number.
 - `pass`: all constants present, no clipped samples, a plausible sign, and the
   combined uncertainty within the declared limit.
-- Malformed: unknown medium or unit, RMS above peak, non-positive voltage, a
-  negative value in `mV/Pa`, a band with low at or above high, an empty
-  `uncertainties_db` (a caller who has no component uncertainty gives `null`);
-  also a fraction of full scale that is 0, negative or above 1, and a window
-  that is not above zero.
+- Malformed: unknown medium or unit, RMS above peak, a band with low at or
+  above high, an empty `uncertainties_db` (a caller who has no component
+  uncertainty gives `null`), and a number outside its range.
+- Ranges, stated after the fourth external review: a fraction of full scale
+  from 1e-12 to 1, a full-scale voltage from 1e-6 to 1e6 V, a gain and a
+  sensitivity in decibels at most 1000 in size, a sensitivity in `mV/Pa` from
+  1e-9 to 1e9, a window from 1e-12 to 1e10 s, a frequency from 0 to 1e9 Hz,
+  `clipped_samples` a whole number from 0 to 1e15, an uncertainty and its
+  limit from 0 to 1000 dB. An uncertainty has no smallest size above 0: the
+  root is taken of an exact fraction as a whole number of millionths. Before
+  that any finite number was taken, a level beyond a float was caught after
+  the arithmetic ("the levels are too large to report") and `OverflowError`
+  was caught in the combination; both are gone, because no number inside the
+  ranges reaches them.
 - The output echoes the window and the band next to the levels, and levels are
-  rounded to six decimals. The unit `dB re 1 V/µPa` is accepted with either the
-  micro sign or the Greek letter mu.
+  rounded to six decimals. Since the fourth external review a level is worked
+  out from the numbers as they are written: the squared ratio is an exact
+  fraction, its logarithm is taken with 100 digits in `decimal`, and the level
+  is rounded once, a tie to the even digit. Before that the terms were added
+  in floats, and a level halfway between two numbers of six decimals went
+  either way. The 3862 generated inputs of that round gave the same levels
+  both ways.
+- The medium, the convention and the unit are fixed words that are matched
+  exactly, in case and in spaces. The unit `dB re 1 V/µPa` is accepted with
+  either the micro sign or the Greek letter mu, which `SKILL.md` now says.
 
 **`annotation-format-conversion`**
 - Input: `format` (`raven`, `audacity` or `birdnet`), `table` (the file content
   as a string), `source_files` (how many recordings the table covers, declared
-  by the caller and compared with the file names that the table holds),
+  by the caller and compared with the recordings that the rows are of),
   `recording` (`name`, `duration_s`, `sample_rate_hz`; each
   optional), `label_column` (optional, Raven only: the header of the annotation
   column that holds the class; the Raven manual shows that such a column has
@@ -362,7 +434,8 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   table and is read as `raven`.
 - Raven rows that share `Selection` and `Channel` across `View` are collapsed
   to the first row and counted. This is normal export behaviour and is not a
-  finding. Where the table names a file, the rows must share the file too.
+  finding. The rows must be of one recording too, by the one rule for the
+  recording of a row that the fourth external review brought (below).
 - Where a Raven table has `File Offset (s)`, the start of an event is that
   offset and its end the offset plus end less begin, computed exactly from
   the digits of the three cells with `decimal`, so that an event that ends
@@ -410,8 +483,8 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   table or of a BirdNET csv result with a cell that is not blank after the
   last column of the header; a start before 0 s; `start >= end`; an event
   beyond `duration_s`; a frequency below 0 Hz; a low frequency above the high
-  one; a frequency above half the sample rate; more recordings named in the
-  table than `source_files`. The four that the first version lacked (start
+  one; a frequency above half the sample rate; rows of more recordings than
+  `source_files`. The four that the first version lacked (start
   before 0, frequency below 0, low above high, more recordings than declared)
   were added after the review, each with a row in `references/sources.md`.
   The second review round added the label to the comparison of collapsed
@@ -422,11 +495,14 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
 - `undetermined`: a required column is missing (in a BirdNET csv result all of
   `Start (s)`, `End (s)`, `Scientific name`, `Confidence` and `File`; in a
   Raven table the two time columns and the column `label_column` names);
-  a header that holds a column the helper reads more than once;
+  a header that holds a column the helper reads more than once, or a column
+  that is not read and is named like one that is, but for its case, its
+  spaces or its punctuation;
   `source_files` is above one and the Raven table lacks `Begin File` and
   `File Offset (s)` (those columns are optional in Raven and must not be
   assumed), or the table is an Audacity label file, which names no file; a
-  Raven table that names more than one file and has no `File Offset (s)`,
+  Raven table whose rows are of more than one recording and that has no
+  `File Offset (s)`,
   whatever `source_files` is, because its times count from the first file;
   `duration_s` is not available, so
   the duration check was skipped; `sample_rate_hz` is not available and at least
@@ -439,10 +515,10 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
 - Malformed: unknown format, a `table` that is an empty or blank string (in every
   format), a time or frequency that is not a number (the error names the row).
   The same holds for a channel, a file offset and a score. A number with a
-  decimal comma is not a number, and a channel is a whole number. A Raven row
-  whose file offset plus end less begin is beyond a float is malformed too
-  (the error names the row), since each cell can be a float while the exact
-  sum is not. Lines end at
+  decimal comma is not a number, and a channel is a whole number. Each
+  number has a range, and one outside it is malformed (the error names the
+  row, the column and the range; the ranges are in the entry on the fourth
+  external review below). Lines end at
   a line feed or a carriage return only, so a form feed or a line separator
   inside a label does not start a new row.
 - Changed after the last review, each with a row in `references/sources.md`:
@@ -480,10 +556,96 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   field of a million characters took 150 MB. Its repeat now gives nothing
   back, which matches the same texts: compared on every text of up to
   eight characters over five symbols and on 200000 longer ones.
+- Changed after the fourth external review, each with a row in
+  `references/sources.md`. The four findings were of four families, and
+  each family got one rule in place of the case that was reported.
+  (1) Recordings. Rows of the paths /A/1.wav, without a name, and
+  /B/2.wav, named 2.wav, were counted as one recording, by names alone, and
+  passed without `File Offset (s)`. One rule now says which recording a row
+  is of: its `Begin File` or `File` cell; else the `Begin File` cell of a
+  row with the same `Begin Path` and a name (of two such names, which are
+  a finding, the one that sorts first); else its `Begin Path`
+  cell; else `recording.name`, or `null`. An absent column is a column of
+  blank cells, and the rows that name no file are one recording, which
+  counts. The count against `source_files`, the rows taken for one
+  selection, the need for `File Offset (s)` and the `recording` of each
+  event all use it. This replaces entry (1) of the third review: a blank
+  cell is neither a name nor a path any more, and `recording.name` is the
+  recording of a row that names no file in every format, where it was used
+  only for a table without a file column. A table with a name in some rows
+  and none in others is therefore of two recordings, unless
+  `recording.name` is that name. The tests hold the sixteen pairs by hand
+  and 7776 tables against the rule written out a second time: every pair
+  of rows with a blank or a given name and path, each column present or
+  absent, with and without the file offset, one and two source files, with
+  and without a name from the caller and a selection number.
+  (2) Text. A no-break space after `High Freq (Hz)` left the column out,
+  and 26000 Hz passed at 48000 Hz. A header cell and `label_column` are
+  compared in one form: characters that do not show left out, one space
+  for a run of white space of any kind, none at the ends, NFC, case kept.
+  A column that is not read and has the letters and digits of one that is
+  (after NFKC and case folding) makes the table `undetermined`, so that a
+  check is never switched off without a word. A name (a file cell, a
+  `Selection` cell, `recording.name`, a label between two views) is
+  compared in NFC, with its case. Every cell, a number too, is read from
+  its first character that shows to its last, so a zero-width space counts
+  inside a name or a number and not at an end. Blank is the rule of the
+  contract everywhere: a cell, a line, `table`, `label_column` and
+  `recording.name` of characters that do not show are blank. A byte order
+  mark at the start of the table is dropped in each format, where an
+  Audacity label file used to be malformed for it. Property tests on 3000
+  generated texts for each form: fixed point, NFC against NFD, every
+  Unicode white-space character and eight characters that do not show at
+  both ends and inside.
+  (3) Order. A second view of a selection was left out before its file
+  offset sum was tested, so the order of two rows turned a `ValueError`
+  into a `finding`. Every number of a row is read before the row is
+  compared with another, and the test of the sum against the largest float
+  is gone with the ranges. The fixer's own pass found one more: a row
+  without a name took the name of the first row with its path, so that
+  where a path had two names the number of events and of rows collapsed
+  changed with the order, under the same finding. It takes the name that
+  sorts first. Where rows of one selection disagree, which is a finding,
+  the event is still the first of them, and `SKILL.md` says so. Tests:
+  every order of the rows of small tables for each format, 300 random
+  orders of a table of twelve rows, and the six orders of the three rows
+  of that case.
+  (4) Ranges, as `docs/skill-contract.md` now asks. A time is 0, or from
+  1e-300 s to 1e10 s in size; a frequency 0, or from 1e-300 Hz to 1e9 Hz;
+  `Confidence` 0, or from 1e-300 to 1e12; `Channel` a whole number from 0
+  to 1e15; `source_files` a whole number from 1 to 1e15; `duration_s`
+  above 0 and at most 1e10; `sample_rate_hz` above 0 and at most 1e9. The
+  helper only compares and adds its numbers, and a score such as 1e-38 is
+  real, so the smallest size refuses nothing that a recording has: it
+  replaces the rule for a cell that a float holds as zero, because the
+  events hold floats. The largest sum, offset plus end less begin, is
+  3e10 s in size. A negative channel, which passed, is malformed. An error
+  shows the cell from its first character that shows to its last, and not
+  what stands around it.
+  (5) Cost. `File Offset (s)` was looked up in the header for each row:
+  16000 spare columns and 16000 short rows took 0.63 s, and take 0.12 s
+  now; the header is asked three times, whatever the number of rows, and a
+  test counts that. A csv result was split into lines that only the other
+  two formats read: a quoted field of a million line ends took 50 MB and
+  takes 2 MB. A `format` that is not text is refused before it is put in a
+  message.
 
 **`inter-annotator-agreement`**
 - Input: `labels` as a map of rater to a list aligned by item, `null` for a
   missing rating; optional `minimum_alpha`, above 0 and at most 1.
+- Text and cost, settled after the fourth external review. Two labels are
+  the same when they are the same text in NFC, and the output gives labels
+  in NFC; case, spaces and compatibility forms still make another label.
+  Until then labels were compared as written, so one label in NFC and in NFD
+  counted as a disagreement. A label is blank when it holds no printable
+  character other than a space, where `str.strip` decided it before. One
+  item carries at most 50 different labels, and one more is malformed:
+  `disagreeing_pairs` has a row for each two labels that meet on an item,
+  and one item with 2000 ratings that all differ, 38 kB of input, gave
+  44 MB of output in 12 s. With the limit an item adds at most 1225 rows.
+  The numbers of raters, items and labels in the whole table have no limit.
+  `minimum_alpha` is the only numeric input and keeps its range; alpha is
+  computed in fractions from counts, so nothing in it can leave a float.
 - Computes: Krippendorff's alpha for nominal data, which decides the outcome;
   Cohen's kappa when exactly two raters rated every item, otherwise `null` with
   the reason, and `null` also when both raters used one label throughout (its
@@ -508,25 +670,54 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   "offset_tolerance_s": ...}`; `score_threshold`; `confidence_level`; optional
   `minimum_precision` and `minimum_recall`. The IoU threshold and the two
   minimums are above 0 and at most 1, the confidence level is above 0 and
-  below 1, and a tolerance is 0 or more. A `label` must be text: an event
-  with a `null` label is malformed here. The other keys of the event format
-  (`low_hz`, `high_hz`, `channel`, `source_row`, and `score` on a reference
-  event) take no part in the matching, and one that is present and not `null`
-  is checked: a frequency or a score is a finite number, a channel or a
-  source row a whole number. The first version did not look at them, so an
-  event with `"low_hz": "abc"` was accepted. Changed after the review, as the
-  contract asks for an optional key that is present, with a row of its own in
+  below 1, and a tolerance is from 0 to 1e10 s. A `label` must be text: an
+  event with a `null` label is malformed here. The other keys of the event
+  format (`low_hz`, `high_hz`, `channel`, `source_row`, and `score` on a
+  reference event) take no part in the matching, and one that is present and
+  not `null` is checked: a frequency is a number of at most 1e9 in size, a
+  score one of at most 1e12 in size, a channel or a source row a whole number
+  from 0 to 1e15. The first version did not look at them, so an event with
+  `"low_hz": "abc"` was accepted. Changed after the review, as the contract
+  asks for an optional key that is present, with a row of its own in
   `references/sources.md`.
+- Ranges, stated after the fourth external review: a time is at most 1e10 s
+  in size, a score and the score threshold at most 1e12 in size. A number
+  outside its range is malformed input, wherever its event stands. No range
+  has a smallest size, because the helper only compares times and scores:
+  5.5e-17 s is read as it is written. Before that any finite number was
+  taken, also a whole number of 400 digits.
+- A recording and a label are compared and reported in Unicode normal form C,
+  in one function, so that an NFD and an NFC spelling are one name. Case and
+  spaces are kept. A name is blank, and malformed, when it holds no printable
+  character other than a space. Before the fourth external review the names
+  were compared as written and a name of a no-break space was accepted.
 - Matching, done once: within each recording and label, detections are taken in
-  descending score order, ties in input order; each takes the unmatched
-  reference event with the largest overlap that satisfies the match rule.
-  A pair fits the IoU rule when its IoU is at or above the threshold. The
-  overlap is the IoU under both methods, and of several events with the same
-  IoU the one listed first is taken. Times, scores and thresholds are read as
-  the decimal fractions they were written as, so a pair that sits on a limit
-  is decided exactly.
+  descending score order; of equal scores the earlier start goes first, then
+  the earlier end. Each takes the unmatched reference event with the largest
+  overlap that satisfies the match rule. A pair fits the IoU rule when its
+  IoU is at or above the threshold. The overlap is the IoU under both
+  methods, and of several events with the same IoU the one that starts
+  earlier is taken, then the one that ends earlier. No choice depends on the
+  place of an event in its list, so the output is the same for every order of
+  the two lists. Until the fourth external review both ties were decided by
+  the order of the input. Times, scores and thresholds are read as the
+  decimal fractions they were written as, so a pair that sits on a limit is
+  decided exactly.
   Verified against the evaluation code of the COCO benchmark, which differs
-  in one point: of equal overlaps it takes the event listed last.
+  in the ties: it takes equal scores in input order, and of equal overlaps
+  the event listed last.
+- Cost: the reference events of a recording and label are the leaves of a
+  search tree in order of start, with the farthest reach below each node, so
+  the work for a detection is a few steps for each event it can match,
+  however long another event is. Before the fourth external review a search
+  window as wide as the longest event of the group made the matching
+  quadratic with one long reference event: 3.7 s for 2000 events, now 0.04 s.
+  Events that all lie within reach of each other are compared pair by pair,
+  so an input holds at most 1000000 such pairs and one with more is malformed
+  input: 2000 detections on 2000 reference events at the same time took
+  4.7 s, and twice as many four times as long. Each term of average precision is cut off
+  after 256 binary places: the exact sum has a denominator that grows with
+  every step and took time that grew with the square of the detections.
 - Computes, per label and pooled: true positives, false positives and false
   negatives at `score_threshold`; precision, recall and F1; a Wilson interval
   for precision and for recall at `confidence_level`, rounded to six decimals;
@@ -565,7 +756,10 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   only: `NaN` or `Infinity` at any depth is malformed. The first version
   echoed them, and `analyze` then returned a result that is not JSON, which
   only the command refused. Changed after the review, with a row in
-  `references/sources.md`.
+  `references/sources.md`. A score is a number from -1e12 to 1e12, the
+  objects and lists in `settings` stand at most eight levels deep, and text
+  is blank when it holds no character that is shown (see the fourth external
+  review below).
 - The fit uses the scores exactly as supplied. The helper does not convert
   between scales. An empty `validated` is malformed, and so is a score outside
   0 to 1 when the scale is `confidence`.
@@ -574,8 +768,8 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   arithmetic of 100 digits; intercept, slope and the slope's standard error;
   counts per class; the validated score range; the score at which the fitted
   probability equals `target_probability`. The three numbers of the fit are
-  rounded to nine decimals, and the threshold has nine decimals or is a
-  validated score.
+  rounded to nine decimals, and the threshold is the float nearest to a
+  number of nine decimals or is a validated score.
   The model, the species, the scale and the target are echoed.
 - `finding`: a slope at or below zero, or reversed separation (both classes are
   present, the scores are not all identical, and every correct detection scores
@@ -593,7 +787,8 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   reported as 0. The fit is made on standard scores (score less mean, over
   the largest distance from the mean), worked out in fractions, and every sum
   was `math.fsum`, so that the output would not depend on the order of the
-  rows or on the version of Python. Scores of any size are fitted. (2) A
+  rows or on the version of Python. Scores of any size were fitted, until
+  the fourth external review gave a score a range. (2) A
   threshold was rounded after it was held inside the range, so that with the
   highest score at 2.9999999997 the threshold 3.0 was above every validated
   detection. A validated score now reaches the target when the fitted
@@ -654,11 +849,46 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   case where it does not: scores 6e-17 apart, where the printed coefficients
   give 0.55 at the threshold and the fit 0.75. The helper is unchanged
   there: its outcome and its threshold come from the fit of 100 digits.
+- Changed after the fourth external review, which asked for the families of
+  its findings to be closed and not its inputs alone. (1) A score is a number
+  from -1e12 to 1e12, as `docs/skill-contract.md` gives for a score, and a
+  number outside is malformed before any rule reads it. This replaces the
+  refusal of a whole number above 2**53: a float holds every whole number of
+  the range. A score has no smallest size, because a classifier writes
+  confidence scores such as 1e-38, so the two `undetermined` outcomes for
+  scores that lie too close together for a fit stay, and with them the catch
+  of a fitted number beyond the largest float. Nothing in the fit served
+  only the numbers that are now refused, so the range removed one rule and
+  no arithmetic. (2) The objects and lists in `model.settings` stand at most
+  eight levels deep. The settings are echoed, and the command prints each
+  level behind a wider margin: 30 kB of lists 600 deep gave 6.6 MB, and
+  100000 levels made `analyze` raise `RecursionError`. The depth is counted
+  level by level, without recursion, before the settings are printed. A
+  tuple, which only a caller of `analyze` can give, counts as a list. (3)
+  Text is blank when it holds no printable character other than a space, so
+  a name of a no-break space or of a zero-width space is refused. `name`,
+  `version` and `species` are echoed as written and compared with nothing.
+  (4) `target_probability` is checked by itself, as a float above 0 and
+  below 1, and no longer through the check of a score. (5) Three sentences
+  of `SKILL.md` were false and are corrected, each with a test whose numbers
+  are worked out by hand: validated scores less than nine decimals apart do
+  not always give a validated score as the threshold (0.2499999999 and
+  0.2500000001 give 0.25); the log odds from the printed coefficients are
+  off by the rounding of the slope times the score, and not only by 1e-16 of
+  the intercept (the scores 0 and 1e9 give 0.197); and a target less than
+  0.0000000005 above the fitted probability at the highest score passes.
+  (6) A reason gives a score, the slope and the target as the output prints
+  them, and the fitted probability at the highest score with nine decimals,
+  worked out in decimals. With six decimals each, as before, a score of
+  1e-38 read 0.000000, and a target of 0.750000001 that is not reached read
+  the same as the fitted probability, 0.750000.
+  Three rows more in `references/sources.md` are marked `no`: the range, the
+  depth and blank text, the first in the place of the row on 2**53.
 - `undetermined`: only one outcome class; all scores identical; separation in
   the expected direction (every incorrect detection scores at or below every
   correct one), where no finite fit exists; an iteration that does not
-  converge within its cap, as for one score of -1e308 among scores from 0 to
-  1; a fitted number beyond the largest float, as the slope is for scores
+  converge within its cap, as for the scores 0 and 1e-45 next to a score of
+  -1; a fitted number beyond the largest float, as the slope is for scores
   that differ by 1e-308 or so; a slope or the log odds at a validated score
   within 1e-20 of the limit that decides.
 - `pass`: a finite fit with a positive slope and a threshold inside the
@@ -684,7 +914,11 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   optional `registry`, which replaces the shipped registry and is what the
   tests use. The last three are not checks by themselves, so leaving them out
   does not make the outcome `undetermined`. An empty `checkpoint_versions` is
-  malformed.
+  malformed. A sample rate is above 0 and at most 1e9 Hz, a window above 0
+  and at most 1e10 s, and `channels` and `embedding_size` are whole numbers
+  from 1 to 1e15, declared or in a registry: the ranges of
+  `docs/skill-contract.md`, added after the fourth external review. The
+  helper only compares, so no number is too small.
 - Data: `references/model-registry.json`, shipped with the skill. One entry per
   audio model and full version. Each field carries its source URL and the date
   checked. Three licence fields (code, weights, training data). A field value
@@ -695,11 +929,14 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   stated is kept in the registry with that value.
 - Computes: the list of mismatches between `declared` and the registry entry,
   each with the source of the registry value; the list of skipped fields;
-  the three licence fields, echoed whole with their source and never compared,
-  so no licence value changes the outcome (a licence must hold JSON values
-  only: a `note` of `NaN` in a supplied registry used to give a result that
-  is not JSON, which only the command refused; changed after the external
-  review, with a row in `references/sources.md`); a flag when more than one checkpoint
+  the three licence fields, echoed with their `value`, `source`, `checked`
+  and `note` and never compared, so no licence value changes the outcome (of
+  a registry field these four keys are read and no other, and a `note` is
+  text or `null`. Until the fourth external review a licence was echoed
+  whole, with a check that it held JSON values only: a note of lists 600
+  deep in 31 kB gave 6.6 MB of output, and one 100000 deep made `analyze`
+  raise `RecursionError`. The row in `references/sources.md` is now marked
+  `no`); a flag when more than one checkpoint
   version is listed; a note when the recording rate differs from the model
   input rate, which is the rate the entry states, or the declared one when no
   entry states a rate.
@@ -710,6 +947,14 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   `pretraining-contamination-audit`, so that a label scheme with an accented
   letter does not differ from itself by the way the letter is written; added
   after the external review, with a row in `references/sources.md`.
+  After the fourth external review the form in which text is compared is
+  stated once, in `SKILL.md` and in the function `fold`: decomposed, without
+  control and format characters (Unicode categories Cc and Cf), with white
+  space of every kind as single spaces, case folded and decomposed again. It
+  is a fixed point, which
+  the tests check on generated text and on every code point. Checkpoint
+  versions are compared in the same form. Text is blank when it holds no
+  printable character other than a space.
   `checkpoint_versions` is not compared with `model.version`.
 - `finding`: any mismatch; more than one checkpoint version.
 - `undetermined`: the model or the exact version is not in the registry;
@@ -721,9 +966,15 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
 - Registry rule: an entry is added only after its fields are read from the
   primary model page during implementation. A model whose page cannot be read
   is left out, not filled in from the research notes.
-- The helper validates only the entry it looks up, beyond the name and the
-  version of every entry: each is text, and no pair of them is listed twice,
-  whichever model is looked up. A test validates the whole shipped registry.
+- The helper validates every entry of the registry, whichever model is
+  looked up, so a registry with one malformed entry is malformed. Changed
+  after the fourth external review, for the rule of `docs/skill-contract.md`
+  that malformed input is malformed wherever it stands: the first version
+  validated only the entry it looked up, beyond the name and the version of
+  every entry, so one registry was accepted for one model and refused for
+  another. The entries are held by their name and version as compared, so a
+  lookup costs the same for any number of entries. The order of the entries
+  changes no outcome. A test validates the whole shipped registry.
 
 **`pretraining-contamination-audit`**
 - Input: `model`, `evaluation` (a non-empty list of `archive`, `catalog_id`,
@@ -736,6 +987,14 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   `catalog_id` is non-empty text or a whole number; it is echoed and not
   compared, and the helper does not look for an item that is listed twice.
   `sources_complete` is `true`, `false` or `null`; anything else is malformed.
+- Stated ranges, after the fourth external review: a whole-number
+  `catalog_id` is from 0 to 1e15, the range of a count in
+  `docs/skill-contract.md` (it is never computed with, but a larger one is
+  not exact in the floats of other JSON readers, and no archive numbers
+  below 0); a date is from `0001-01-01` to `9999-12-31`, the calendar that
+  `datetime.date` reads. Text is blank when it holds no printable character
+  other than a space, so a no-break space or a zero-width space alone is no
+  name and no `catalog_id`; until then `str.strip` decided it.
 - Archive names are compared after lower-casing and removing spaces and
   punctuation. Changed after the external review: the first version kept the
   characters for which `str.isalnum` holds, which drops a combining mark, so
@@ -751,6 +1010,20 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   and a dot below was another name than the same letter with both marks
   together, which NFD writes dot first. The key is put in NFD once more
   after the characters are dropped. A name must hold a letter or a digit.
+  Changed after the fourth external review: the case was folded before the
+  characters were dropped, and folding turns the combining iota subscript
+  U+0345 into a letter, so an alpha with a subscript and an acute was
+  another name than the same letter with a space between the two marks, and
+  an item of that archive passed. The order is now settled once, as
+  `docs/skill-contract.md` gives it: NFD, drop every character that is not a
+  letter, a mark or a digit, NFD, fold the case, NFD. The key of a key is
+  that key, and the tests check this, the two Unicode forms, separators at
+  any place and case by property, on generated names and on every character
+  that normalization or case folding changes. Two consequences are stated in
+  `SKILL.md`: a symbol that Unicode writes with a mark, such as U+0385,
+  leaves the mark behind, and a name with an accent on a letter with an iota
+  subscript can differ from the same name folded by a program that does not
+  decompose it first.
   The same archive may be listed more than once in
   `training_sources`, for instance once per training set. This is not malformed.
   Every entry whose name matches is a matching source of the item, and all of them
@@ -778,9 +1051,19 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   that is not listed, a `null` upload date, a `null` cutoff). Each gives the
   number of items and names their archives. An item with a `null` upload date
   and a `null` cutoff is counted under the upload date.
+- Order and cost, after the fourth external review. A reason named an
+  archive as the first of its items wrote it and listed the archives in the
+  order met; it now has the spelling that sorts first by code point and
+  lists the archives in that order, so the outcome, the counts and the
+  reasons are the same for every order of the rows, and `items` follows
+  `evaluation`. The helper kept a list of the cutoffs of each archive and
+  went through it for every item, which took 138 s for 80000 sources of one
+  archive and 80000 items; it now keeps the latest cutoff of an archive and
+  whether one is `null`, and the same input takes 2 s.
 - No source read states a rule for when a recording counts as seen. The
-  classes, the month rule and the name comparison are the helper's own, so the
-  skill ships as `sources-pending`.
+  classes, the month rule, the characters that a name keeps, the range of a
+  `catalog_id`, the blank-text rule and the spelling in a reason are the
+  helper's own, so the skill ships as `sources-pending`.
 - The skill text states the limit plainly: an upload after the cutoff does not
   rule out the same recordist, site or a re-upload. It hands those to
   `data-leakage-audit`.
@@ -793,6 +1076,28 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
   licence, a recordist and an outbound licence are non-empty text when given.
   The three flags of `intended_use` are `true` or `false`; anything else is
   malformed. `outbound_license` is looked up only when `redistribute` is true.
+- Text, ranges, order and cost, settled after the fourth external review:
+  - Two identifiers are the same when they are the same whole number or the
+    same text in NFC; a capital, a space, and 7 against "7" make another
+    one. Until then the texts were compared as written, so one identifier in
+    NFC and in NFD passed as two records. A whole-number `id` is from 0 to
+    1e15, the range of a count in `docs/skill-contract.md`.
+  - Text is blank when it holds no printable character other than a space.
+    Until then `str.strip` decided it, and a recordist that was a zero-width
+    space counted as a name to credit.
+  - A licence is read after its white space is brought to single spaces
+    (the Unicode set, as `str.split` has it), and it must then be ASCII; its
+    letters are compared in lower case. Until then the text was case-folded,
+    which turns the long s U+017F into `s`, so `CC BY-NC-ſA 4.0` was read as
+    CC BY-NC-SA 4.0.
+  - The strings of a reason are in the order of their code points, no longer
+    in the order met: the whole output is the same for every order of the
+    records.
+  - The group for the further parts of a licence code and of a language is
+    possessive (`*+`). A text of 400000 characters that is no licence took
+    40 MB while the pattern gave the parts back one at a time; it takes
+    1.3 MB. The patterns match the same texts: no difference on 680000
+    generated texts, 50000 of which match.
 - A licence is recognized as the abbreviation with its version (`CC BY-NC-SA
   4.0`, also with hyphens for the spaces) or as its address on
   creativecommons.org, with or without a scheme and starting at the two
@@ -851,8 +1156,8 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
 - The skill text states that the helper reports conditions and conflicts and is
   not legal advice, and that whether clipping or resampling counts as an
   adaptation is a legal question it flags but does not decide.
-- Five rules are the helper's own and three statements on Xeno-canto rest on an
-  archived copy of its terms, so the skill ships as `sources-pending`.
+- Eight rules are the helper's own and three statements on Xeno-canto rest on
+  an archived copy of its terms, so the skill ships as `sources-pending`.
 
 ## What Goes Where
 
@@ -1095,7 +1400,10 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
       start before 0; a frequency below 0; a low frequency above the high
       one; `source_files` against the files the table names; a header that
       holds a column twice). After the second review round nine are: the
-      finding for a row that is longer than the header has a row of its own
+      finding for a row that is longer than the header has a row of its own.
+      After the fourth external review 19 of the 34 rows are `no`: the
+      count is in the "Gotchas" of `SKILL.md`, and a test of the skill
+      counts the rows of the table against it
       ⚠️ the sources changed the scope block above: Raven has no fixed label
       column, so `label_column` was added; BirdNET-Analyzer writes `Begin Path`
       and not `Begin File` in its Raven table, so both are read
@@ -1159,7 +1467,11 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
       credits it to Cohen. The row for the 1960 paper itself is `no`, and so
       are three rules of the helper that no source states (alpha and kappa
       have no value when one label is all there is; the plain count behind
-      the disagreeing pairs). The skill is `sources-pending`
+      the disagreeing pairs). The skill is `sources-pending`. After the
+      fourth external review eight rows are `no`: the comparison of alpha
+      with its minimum as the number in the result had a row since the
+      first, and labels compared in NFC, the limit of 50 different labels on
+      one item and the blank-text rule have one each
 - [x] reproduce one published worked example for alpha if a source gives one,
       and compute a second small case exactly with `fractions` in the test
       ⚠️ four published alpha values are reproduced: 0.095, 0.692 and 0.743
@@ -1246,7 +1558,9 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
       closed forms n / (n + z^2) and z^2 / (n + z^2) and the published NIST
       limit 0.09577 are checked as well
 - [x] write tests: both matching methods; a reference event matched at most
-      once; ties taken in input order; events in different recordings or with
+      once; ties decided by start and then by end, in every order of the
+      input (in input order until the fourth external review); events in
+      different recordings or with
       different labels never match; results per label; counts per recording
 - [x] write tests: `pass`; `finding` below a declared minimum, naming the label;
       recall zero with no detection above the threshold is a `finding` when a
@@ -1318,7 +1632,9 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
       scores; the settings of the iteration; a standard error that is too
       small for grouped detections. After the review seven rows are `no`:
       the slope is read at the nine decimals reported, which has a row of
-      its own
+      its own. After the fourth external review eleven are: no decision
+      within 1e-20 of a limit, the range of a score, the largest depth of
+      the settings and what makes a text blank were added by then
 - [x] confirm in the BirdNET-Analyzer release notes which versions the published
       scale conversion applies to, and record it
       ⚠️ confirmed in the release notes of v2.0.0 ("Change how sensitivity
@@ -1436,7 +1752,8 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
       It finds the registry from its own location,
       so it runs from any directory. The scope block above was made precise:
       the comparison rules, the rate the resampling note uses, the list of
-      skipped fields, and licences echoed whole with their source
+      skipped fields, and licences echoed whole with their source (with
+      four stated keys since the fourth external review)
 - [x] write `SKILL.md` with the registry date stated and the instruction to
       re-check the model page when the registry is older than the model's
       latest release; Related skills: `birdnet-analysis`, `perch-embeddings`;
@@ -1452,7 +1769,10 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
       ⚠️ four rows are `no`, so the skill is `sources-pending`: the rules of
       the comparison; `not stated` and `variable` leading to `undetermined`;
       the note on resampling; mixed checkpoints as a finding for every
-      model, which the source read states for BirdNET 2.4 and 3.0 only
+      model, which the source read states for BirdNET 2.4 and 3.0 only.
+      After the fourth external review eight are: the range of each number,
+      what makes a text blank, the four keys of a registry field that are
+      read, and the check of every entry
 - [x] add the `tests/cases.json` entry, run `python3 tools/catalog.py`
 - [x] run tests - must pass before task 10
 
@@ -1487,7 +1807,11 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
       ⚠️ four rows are `no`, so the skill is `sources-pending`: the rule that
       an upload on or before a cutoff is `likely-seen`; a month entered as
       its last day; what a `null` date and an unlisted archive lead to; the
-      comparison of archive names
+      comparison of archive names. After the fourth external review nine
+      rows are `no`: the mark that is written after a space had a row since
+      the third, and the symbol that leaves its mark, the range of a
+      whole-number `catalog_id`, the blank-text rule and the spelling of an
+      archive in a reason have one each
 - [x] write the example with four invented items, one per class
 - [x] write tests: each of the four classes; an upload date equal to the cutoff
       counts as `likely-seen`; archive names that differ only in case or
@@ -1575,7 +1899,9 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
       finding; a missing or unrecognized licence is `undetermined`; the
       spellings that are accepted). After the review eight rows are `no`:
       the rule for records that were not checked because no outbound licence
-      is declared has a row of its own
+      is declared has a row of its own. After the fourth external review
+      eleven are: which identifiers are the same, the blank-text rule and
+      the order of the strings in a reason have one each
 - [x] write the example as an invented manifest with four recognized licences
       and no unlicensed record, so its outcome is a single finding
       ⚠️ six records under four licences, clipped and released under
@@ -1596,8 +1922,8 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
 - [x] write tests for malformed input: an empty `records`, duplicate record
       identifiers, a record without the `license` key, a missing `intended_use`
 - [x] implement `scripts/analyze.py`
-      ⚠️ the helper was 149 lines (after the review it is 214 lines; see the
-      size criterion under Task 13).
+      ⚠️ the helper was 149 lines (after the review it is 214 lines, and 230
+      after the fourth external review; see the size criterion under Task 13).
       To stay within the limit the reasons are
       short and the chart of material that can be remixed is left out; it is
       under Post-Completion
@@ -1707,26 +2033,59 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
       name. Those changes leave every output as it was (compared on 4201
       saved inputs for each helper, on Python 3.11 and 3.13) and add lines:
       a named tuple, a function with its docstring and a tuple with one item
-      on a line each take more room than the packed form they replace. The
-      sizes below are the sizes after it, with the lines it added and why.
-      - `recorder-clock-alignment`: 136. 6 lines from the third external
+      on a line each take more room than the packed form they replace.
+      The fourth external review was answered by rule and not by input:
+      `docs/skill-contract.md` gained the sections "Numeric ranges", "Text",
+      "Order" and "Cost", and every helper states the range of each number
+      it reads, has one function for each kind of text it compares, decides
+      nothing by the place of a row, and bounds what would cost more than
+      the size of its input. Two helpers are shorter after it
+      (`recorder-clock-alignment` and `acoustic-units-and-calibration`,
+      where the stated ranges took the place of arithmetic for numbers
+      beyond a float) and eight are longer, most of all
+      `annotation-format-conversion`, which now holds the rule for the
+      recording of a row and the forms of a cell, a name and a header.
+      Eight helpers are now above 150 lines. No range, form or bound has a
+      source: each is a row marked `no` in the sources of its skill.
+      The sizes below are the sizes after it, with the lines it added and why.
+      - `recorder-clock-alignment`: 133, 3 lines fewer after the fourth
+        external review: the stated range of a time, with the comment that
+        shows the bound, takes the place of the root of the variance scaled
+        by a power of 4 and of the check for a number beyond a float.
+        Before that 136. 6 lines from the third external
         review: the residual of each pair in the output, and the root of
         the variance taken after it is scaled by a power of 4, with its
         comment. Before that 130: 6 lines more: the comment on reading
         a time as the decimal that was written. 5 lines from the external
         review: the finding for a drift of -1000000 ppm or below.
-      - `inter-annotator-agreement`: 136, as before but for that line. The
+      - `inter-annotator-agreement`: 150. 14 lines from the fourth external
+        review: the ratings are checked for blank text by the contract's
+        rule and put in NFC as they are read, and an item with more than 50
+        different labels is refused, with the constant and its comment.
+        Before that 136, as before but for that line. The
         second external review changed how the label counts are added up
         (in place, where a sum of counters copied them for each item: 5 s
         for 8000 items with labels of their own, now 0.02 s), in as many
         lines.
-      - `pretraining-contamination-audit`: 150. 1 line from the third
+      - `pretraining-contamination-audit`: 163, 13 over. 13 lines from the
+        fourth external review: the latest cutoff of each archive is kept in
+        place of a list that every item went through, a whole-number
+        `catalog_id` has a range with its message, blank text has the
+        contract's rule, the docstring of the name key gives the order of
+        its steps and why, and a reason takes the spelling of an archive
+        that sorts first. Before that 150: 1 line from the third
         external review: the docstring says that a name is normalized once
         more after its separators are dropped. Before that 149: 9 lines
         from the external
         review: archive names are normalized before they are compared, with a
         docstring that says how.
-      - `model-input-contract-check`: 195, 45 over. 15 lines from the
+      - `model-input-contract-check`: 200, 50 over. 5 lines from the
+        fourth external review: every entry of the registry is checked in a
+        function of its own, which the contract's rule on order asks for,
+        the largest value of each number has a table, and the characters
+        that the comparison drops have a name. The check that
+        the licences hold JSON values only went, with `import math` and a
+        function of one line. Before that 195: 15 lines from the
         external review: the check that the licences hold JSON values only,
         and text compared in one Unicode form, with a docstring. Before that
         179: The command block; a
@@ -1737,7 +2096,16 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
         smell review: the numeric fields have a name, a field that was not
         declared and a field the registry does not state have a branch each,
         and the messages are named as messages.
-      - `score-threshold-calibration`: 313, 163 over. 3 lines from the
+      - `score-threshold-calibration`: 320, 170 over. 7 lines from the
+        fourth external review: the largest depth of the echoed settings,
+        counted level by level without recursion, with its constant and
+        comment, and the target read by its own check. The range of a score
+        took the place of the refusal of a whole number above 2**53 line
+        for line, and removed no arithmetic: a score has no smallest size,
+        so the fit still meets scores that are too close for it. The
+        function for a probability in floats went: the one probability
+        that a reason gives is worked out in decimals. Before
+        that 313: 3 lines from the
         third external review: the refusal of a whole-number score above
         2**53, with its comment. A stated limit took those 3 lines; a fit
         that carries whole numbers of any size beside floats would have
@@ -1763,18 +2131,38 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
         name, the names that five-fold assignments packed stand on lines of
         their own, and the output is built by key. 7 lines for the check
         that `model.settings` holds JSON values only.
-      - `acoustic-units-and-calibration`: 222, 72 over. 18 lines from the
+      - `acoustic-units-and-calibration`: 220, 70 over. 2 lines fewer after
+        the fourth external review: the table of ranges has 7 rows where it
+        had 2, and the levels are worked out in fractions with a logarithm
+        of 100 digits, in 12 more lines; the checks for a number or a level
+        beyond a float and the handling of `OverflowError` are gone, and the
+        named tuple is built in two lines where it had one line for a field.
+        Before that 222: 18 lines from the
         external review: the combined uncertainty and its comparison with the
         limit are worked out in fractions, in a function with its docstring.
         Before that 203: The command block, and
         a docstring that says a sensitivity in mV/Pa is not screened for its
         sign. 44 lines from the smell review: `analyze` was one function of
         79 lines and is now `read_input`, `sound_levels` and `analyze`; the
-        validated input is a named tuple of thirteen fields, written one on
-        a line where it is built; a range rule is a text with its test and
+        validated input is a named tuple of fourteen fields; a range rule is
+        a text with its test and
         no longer a word that a misspelling would switch off; the command
         block prints inside the `try`.
-      - `tdoa-localization`: 282, 132 over, unchanged by the third
+      - `tdoa-localization`: 300, 150 over. 18 lines from the fourth
+        external review, the sum of these. 13 for the ranges: a table of
+        the seven kinds of number with the comment that shows the bound,
+        less the checks of sign that it replaces. 11 for the names: the
+        function that puts a name in NFC, the refusal of a blank name and
+        the match of `sensors` with `arrivals_s` by that form. 5 for the
+        reference chosen by its values. 2 for the limit of 100 sensors. 1
+        for the count of the variants that have no position and 1 for the
+        docstring of the root. 9 fewer: the wrapper that caught
+        `OverflowError`, so that `locate` is `analyze` again, the message
+        for a number too large to report and its check. 6 fewer: the table of the limits takes the name and the
+        unit of a reason from the key of the output. The helper grew where
+        this round meant it to shrink, because the review asked for four
+        rules it did not have, and the arithmetic that the ranges made
+        unnecessary was 9 lines. Before that 282, unchanged by the third
         external review, which changed a comment and the texts. 27 lines
         from the second
         external review: a root of a fraction to 50 digits and a number
@@ -1792,7 +2180,12 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
         `read_input`, `impossible_pairs`, `largest_shift` and `locate`, with
         the validated input as a named tuple. 6 lines for the comment on
         reading a number as the decimal that was written.
-      - `creative-commons-license-propagation`: 215, 65 over, unchanged
+      - `creative-commons-license-propagation`: 230, 80 over. 15 lines from
+        the fourth external review: the function that says whether text is
+        blank by the contract's rule, the identifier in NFC and its range
+        with the message, the comment and the two statements that read a
+        licence as ASCII after its white space, and the possessive group of
+        the two patterns with its comment. Before that 215, 65 over, unchanged
         by the third external review: the pattern of a licence address
         changed within its line. The command
         block; the reason for records that were not checked against an
@@ -1803,7 +2196,18 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
         and no longer read by index; versions are compared by their place in
         the list of versions and not as text; each condition is named with
         its code in one table.
-      - `detector-performance-evaluation`: 243, 93 over. 3 lines from the
+      - `detector-performance-evaluation`: 302, 152 over. 59 lines from
+        the fourth external review: the bound on the pairs of events within
+        reach, which keeps the work near the size of the input, is 5; the
+        search of a tree of reference events,
+        which keeps the work for a detection apart from the length of every
+        other event, is a function of 21 lines, and building the tree and
+        the whole-number times it compares add 7 to the matching; the
+        function that gives a name in NFC and says when it is blank has 10;
+        the ranges are a table of 6; the match rule returns the overlap of a
+        pair, so that it is worked out once, in 5 more; and average precision
+        in whole numbers has a docstring of 5 that says why. Before that 243:
+        3 lines from the
         external review: the comment on the tail at which the quantile is
         taken. Before that 239: Matching compared
         every detection with every reference event of its recording and
@@ -1814,7 +2218,31 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
         review: an event is a named tuple where it was a five-item tuple
         read by index in five functions, and the results are built by key.
         9 lines for the check of the optional keys of an event.
-      - `annotation-format-conversion`: 321, 171 over. 7 lines from the
+      - `annotation-format-conversion`: 395, 245 over. 74 lines from the
+        fourth external review, because the helper now holds four rules
+        that it did not have in one place: what a cell is and when it is
+        blank, the form of a header cell, the form of a name, and a range
+        for each number. Counted by function, with the two lines between
+        functions: `shown` 17 (a text from its first character that shows
+        to its last, without a list of its characters, so that a long
+        table costs no memory there), `same` 6 (a name in NFC: an event
+        holds the cell as written, so it is not `shown`), `column` 10 (a
+        header cell: unlike a name, without what does not show and with
+        one space for a run), `loose` 5 (the letters and digits by which
+        a column is almost one that is read). `raven_files` 28 less the
+        14 that left `read_raven`: the rule for the recording of a row
+        with its docstring, and the name that another row gives a path.
+        The head of the module 6: the powers of ten of the ranges and the
+        pattern of a number, each with its comment. `table_rows` 5: the
+        refusal of a column that is almost one that is read. `number` 3:
+        the range in place of the rule for a cell that a float holds as
+        zero. `analyze` 7: the type of `format` before a message is made
+        of it, the range of `source_files`, a message for each limit, the
+        byte order mark for every format, and the branch that keeps a csv
+        result from being split into lines. `read_birdnet` 1: the range
+        of `Confidence` is not that of a time. The test of an end against
+        the largest float (3 lines) is gone. Before that 321: 7
+        lines from the
         third external review: the comparison of `Begin File` and
         `Begin Path` in both directions took 5 (one loop over the two
         columns in place of a dictionary of paths by name), and the
@@ -1861,7 +2289,8 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
       (429 tests pass on Python 3.11.18 and on 3.13.18; 471 after the last
       review round, when the tests of each skill had moved to a module of
       their own; 496 after the fixes for the external review; 514 after
-      those for the second external review; 524 after those for the third)
+      those for the second external review; 524 after those for the third;
+      606 after those for the fourth)
 
 ### Task 14: [Final] Update documentation and open the pull request
 
@@ -1880,7 +2309,10 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
       skill, and no fixture was added. Tests run every command of the guide
       and check the numbers the scenario states, against the helpers and,
       since the review, against the text of the guide. The contract states
-      that a `sh` block of the guide holds only helper commands)
+      that a `sh` block of the guide holds only helper commands and, since
+      the fourth external review, that the guide has no other kind of code
+      block: a fence of tildes, an indented one or one in a list fails the
+      suite, where the tests passed it over before)
 - [x] list in the pull request description every skill that ships as
       `sources-pending` and which source is missing
       (written to
@@ -1888,16 +2320,18 @@ The rule is in `docs/skill-contract.md` and is the same for every helper:
       for the orchestrator, from the `status` of each skill and the `no` rows
       of each `references/sources.md`: nine skills, 39 rows; 46 rows after
       the review, 47 after its second round, 50 after the last one, 55
-      after the external review, 56 after the second and 60 after the
-      third, and the file was brought up to date with the review fixes
-      each time)
+      after the external review, 56 after the second, 60 after the
+      third and 94 after the fourth, when `recorder-clock-alignment` became
+      the tenth skill with a row marked `no`, and the file was brought up
+      to date with the review fixes each time)
 - [x] move this plan to `docs/plans/completed/`
       (done by the orchestrator after the review phases)
 - [x] run the full suite once more after the documentation edits
       (433 tests pass on Python 3.11.18 and on 3.13.18, and
       `python3 tools/catalog.py` leaves both generated files unchanged; 496
       tests after the fixes for the external review, 514 after those for
-      the second and 524 after those for the third)
+      the second, 524 after those for the third and 606 after those for the
+      fourth)
 - [x] push `stage1b-input-check-skills` and open a pull request against `main`
       (done by the orchestrator after the review phases)
 

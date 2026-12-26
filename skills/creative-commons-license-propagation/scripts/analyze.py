@@ -3,6 +3,7 @@
 import json
 import re
 import sys
+import unicodedata
 from collections import Counter, namedtuple
 from functools import partial
 from pathlib import Path
@@ -35,10 +36,14 @@ CONDITIONS = {
 # A recognized licence: its name as reported, such as CC BY-NC 4.0, the code of
 # its row in the chart and its version.
 License = namedtuple("License", "name code version")
+# The parts of a licence code or of a language after the first. The *+ gives
+# nothing back: a long text that is no licence would cost up to 100 bytes a
+# character while the group is tried again with one part less each time.
+PARTS = r"(?:-[a-z]+)*+"
 SITE = r"(?:https?:)?//(?:www\.)?creativecommons\.org/"
-PAGE = r"(?:/(?P<version>[0-9.]+))?(?:/(?:deed|legalcode)(?:\.[a-z]+(?:-[a-z]+)*)?)?/?"
+PAGE = rf"(?:/(?P<version>[0-9.]+))?(?:/(?:deed|legalcode)(?:\.[a-z]+{PARTS})?)?/?"
 URL = re.compile(SITE + r"(?:licenses/(?P<code>[a-z-]+)|publicdomain/zero)" + PAGE)
-NAME = re.compile(r"cc(?:0|[ -](?P<code>by(?:-[a-z]+)*))(?:[ -](?P<version>[0-9.]+))?")
+NAME = re.compile(rf"cc(?:0|[ -](?P<code>by{PARTS}))(?:[ -](?P<version>[0-9.]+))?")
 show = partial(json.dumps, ensure_ascii=False)  # A value as it is written in JSON.
 WHY = {  # What a conflict says; {} is the share of the records it holds for.
     "commercial-use": "non-commercial: {} may not be used for a commercial purpose",
@@ -51,6 +56,7 @@ WHY = {  # What a conflict says; {} is the share of the records it holds for.
     "licence fit no single outbound licence",
     "missing-recordist": "attribution: {} have no recordist to credit",
 }
+ID_ERROR = "id must be non-empty text or a whole number from 0 to 1e15"
 UNCHECKED = (
     "outbound licence: not declared, so {} of {} records were not checked against one"
 )
@@ -61,9 +67,13 @@ def check(ok, message):
         raise ValueError(message)
 
 
+def visible(value):
+    """Say whether a value is text with a printable character other than a space."""
+    return isinstance(value, str) and any(c.isprintable() and c != " " for c in value)
+
+
 def optional_text(value, name):
-    ok = value is None or (isinstance(value, str) and value.strip())
-    check(ok, f"{name} must be non-empty text, or null")
+    check(value is None or visible(value), f"{name} must be non-empty text, or null")
     return value
 
 
@@ -71,7 +81,10 @@ def read(value):
     """Return a License and None, or None and what is wrong with the value."""
     if value is None:
         return None, "missing"
-    folded = " ".join(value.split()).casefold()
+    # Each run of white space is one space. The letters of a licence are
+    # ASCII: a long s or a Kelvin sign that lower case turns into s or k is not.
+    spaced = " ".join(value.split())
+    folded = spaced.lower() if spaced.isascii() else ""
     found = URL.fullmatch(folded) or NAME.fullmatch(folded)
     code, version = (found["code"] or "cc0", found["version"]) if found else ("", "")
     if code in ADAPTER and version in (("1.0",) if code == "cc0" else VERSIONS):
@@ -110,10 +123,12 @@ def read_records(records):
         where = f"records {number}"
         check(isinstance(row, dict), f"{where} must be an object")
         ident, licence, recordist = row["id"], row["license"], row["recordist"]
-        ok = type(ident) is int or (isinstance(ident, str) and ident.strip())
-        check(ok, f"{where}: id must be non-empty text or a whole number")
-        check(ident not in seen, f"{where}: id {show(ident)} is listed twice")
-        seen.add(ident)
+        whole = type(ident) is int and 0 <= ident <= 10**15  # Exact in a float.
+        check(whole or visible(ident), f"{where}: {ID_ERROR}")
+        # Two spellings that Unicode defines as the same text are one id.
+        same = ident if whole else unicodedata.normalize("NFC", ident)
+        check(same not in seen, f"{where}: id {show(ident)} is listed twice")
+        seen.add(same)
         optional_text(recordist, f"{where}: recordist")
         found, problem = read(optional_text(licence, f"{where}: license"))
         if problem:
@@ -178,7 +193,7 @@ def analyze(d):
     for kind in ("missing", "not recognized", "without a version"):
         if strings := odd.get(kind):
             share_of = f"{sum(strings.values())} of {total} records"
-            reasons.append(f"licence {kind}: {share_of}: {', '.join(strings)}")
+            reasons.append(f"licence {kind}: {share_of}: {', '.join(sorted(strings))}")
     if declared is None and unchecked:
         reasons.append(UNCHECKED.format(unchecked, total))
     elif share and declared is not None and out_problem:

@@ -6,8 +6,12 @@ tests/test_input_checks.py.
 """
 
 import json
+import random
+import sys
+import tracemalloc
+import unicodedata
 from collections import Counter
-from itertools import product
+from itertools import permutations, product
 
 from test_input_checks import InputCheckTests, example_input, example_output, load, run
 
@@ -848,8 +852,9 @@ class CreativeCommonsLicensePropagationTests(InputCheckTests):
                 )
                 self.assertEqual(output["license_counts"], {"CC BY 4.0": 1})
                 self.assertEqual(output["unrecognized_records"], 1)
-        # Each string is named once, as it was first written.
-        output = self.audit(["GPL-3.0", "CC BY 4.0", "unknown", "GPL-3.0"])
+        # Each string is named once, and the strings are in the order of
+        # their code points, not in that of the records: G is before u.
+        output = self.audit(["unknown", "CC BY 4.0", "GPL-3.0", "unknown"])
         self.assertEqual(
             output["reasons"],
             ['licence not recognized: 3 of 4 records: "GPL-3.0", "unknown"'],
@@ -1099,6 +1104,325 @@ class CreativeCommonsLicensePropagationTests(InputCheckTests):
                     cases += 1
         # 25 licences, 8 uses, 25 outbound licences and none.
         self.assertEqual(cases, 25 * 8 * 26)
+
+    # The 25 characters with the property White_Space in PropList.txt of the
+    # Unicode Character Database, and the four separators U+001C to U+001F
+    # that Python counts as white space too.
+    WHITE_SPACE = (
+        "\t\n\x0b\x0c\r \x85\xa0\u1680\u2000\u2001\u2002\u2003\u2004\u2005"
+        "\u2006\u2007\u2008\u2009\u200a\u2028\u2029\u202f\u205f\u3000"
+    )
+    SEPARATORS = "\x1c\x1d\x1e\x1f"
+    # A name and an address of each kind that the helper reads, in lower case.
+    SPELLINGS = (
+        "cc by-nc-sa 4.0",
+        "cc-by-nd-2.5",
+        "cc0 1.0",
+        "https://www.creativecommons.org/licenses/by-sa/3.0/legalcode.zh-hans",
+        "//creativecommons.org/publicdomain/zero/1.0/deed.en",
+    )
+
+    def read(self, value):
+        """Return what the helper reads a licence as: its name, or None."""
+        if not hasattr(type(self), "reader"):
+            reader = load(self.NAME).__globals__["read"]
+            type(self).reader = staticmethod(reader)
+        found, problem = self.reader(value)
+        self.assertEqual(found is None, problem is not None)
+        return found and found.name
+
+    def test_white_space_of_every_kind_in_a_licence(self):
+        self.assertEqual(len(self.WHITE_SPACE), 25)
+        spaces = self.WHITE_SPACE + self.SEPARATORS
+        # Python has no other white space: the helper splits on this set.
+        every = (chr(point) for point in range(sys.maxunicode + 1))
+        found = "".join(char for char in every if char.isspace())
+        self.assertEqual(found, "".join(sorted(spaces)))
+        for space in spaces:
+            with self.subTest(space=space):
+                # By hand: one white space or a run of it is one space, and
+                # white space at the ends is not part of the licence.
+                for written, name in (
+                    (f"CC{space}BY-NC-SA{space}4.0", "CC BY-NC-SA 4.0"),
+                    (f"{space}{space}cc{space} {space}by 4.0{space}", "CC BY 4.0"),
+                    (f"CC0{space}1.0", "CC0 1.0"),
+                    (f"CC-BY-ND{space}{space}2.5", "CC BY-ND 2.5"),
+                    (
+                        f"{space}//creativecommons.org/licenses/by/3.0/{space}",
+                        "CC BY 3.0",
+                    ),
+                ):
+                    self.assertEqual(self.read(written), name, repr(written))
+                # White space is not a hyphen, and none is inside an address,
+                # a version or the letters CC.
+                for written in (
+                    f"CC BY-NC{space}SA 4.0",
+                    f"C{space}C BY 4.0",
+                    f"CC BY 4.{space}0",
+                    f"CC0{space}",
+                    f"//creativecommons.org/licenses/{space}by/3.0/",
+                    f"//creativecommons.org/licenses/by/3.0/{space}deed.en",
+                ):
+                    self.assertIsNone(self.read(written), repr(written))
+                output = self.audit([f"CC{space}BY{space}4.0", f"{space}CC0 1.0"])
+                self.assert_outcome(output, "pass")
+                self.assertEqual(
+                    output["license_counts"], {"CC BY 4.0": 1, "CC0 1.0": 1}
+                )
+        # A character that shows nothing and is not white space is not a
+        # space: zero-width space, word joiner, byte-order mark, soft hyphen.
+        for hidden in "\u200b\u2060\ufeff\u00ad\u180e":
+            self.assertFalse(hidden.isspace())
+            for written in (
+                f"CC{hidden}BY 4.0",
+                f"CC BY 4.0{hidden}",
+                f"CC {hidden}BY 4.0",
+            ):
+                with self.subTest(written=written):
+                    self.assertIsNone(self.read(written))
+                    output = self.audit([written, "CC BY 4.0"])
+                    self.assert_outcome(output, "undetermined")
+                    self.assertEqual(output["unrecognized_records"], 1)
+
+    def test_a_licence_is_written_in_ascii(self):
+        # The spellings are read as their licences. By hand, from the name or
+        # the address of each.
+        names = "CC BY-NC-SA 4.0,CC BY-ND 2.5,CC0 1.0,CC BY-SA 3.0,CC0 1.0"
+        read = [self.read(text) for text in self.SPELLINGS]
+        self.assertEqual(read, names.split(","))
+        # Property: a spelling in which one or more characters are replaced
+        # by a character outside ASCII that is not white space names no
+        # licence, whatever lower case, upper case, case folding or a
+        # compatibility form (NFKC) makes of that character. Every code point
+        # that one of these turns into ASCII text is put in each place where
+        # that text stands: the long s for s, a letter of full width, a
+        # ligature, a digit of another script. The ASCII letters around it
+        # are tried in capitals too.
+        def capitals(text):
+            return "".join(c.upper() if c.isascii() else c for c in text)
+
+        tried = Counter()
+        for point in range(128, sys.maxunicode + 1):
+            char = chr(point)
+            if char.isspace() or 0xD800 <= point <= 0xDFFF:
+                continue
+            compatible = unicodedata.normalize("NFKC", char)
+            alike = {char.lower(), char.upper(), char.casefold(), compatible}
+            alike |= {compatible.lower(), compatible.casefold()}
+            if char.isdecimal():
+                alike.add(str(unicodedata.decimal(char)))
+            alike = sorted(text.lower() for text in alike if text.isascii())
+            for ascii_text in alike:
+                for spelling in self.SPELLINGS:
+                    start = spelling.find(ascii_text)
+                    while ascii_text and start >= 0:
+                        end = start + len(ascii_text)
+                        written = spelling[:start] + char + spelling[end:]
+                        self.assertIsNone(self.read(written), ascii(written))
+                        self.assertIsNone(self.read(capitals(written)))
+                        tried[ascii_text] += 1
+                        start = spelling.find(ascii_text, start + 1)
+        # The long s (U+017F) folds to s, and s is in every spelling but one.
+        self.assertIsNone(self.read("CC BY-NC-\u017fA 4.0"))
+        self.assertIsNone(self.read("//creativecommon\u017f.org/licenses/by/4.0/"))
+        self.assertGreater(tried["s"], 10)
+        self.assertGreater(tried["4"], 50)
+        self.assertGreater(sum(tried.values()), 5000)
+        # A character outside ASCII that is put in at any place, or that
+        # replaces any character, does the same: 20000 seeded draws.
+        rng = random.Random(81)
+        draws = 0
+        while draws < 20000:
+            char = chr(rng.randrange(128, sys.maxunicode + 1))
+            if char.isspace() or 0xD800 <= ord(char) <= 0xDFFF:
+                continue
+            spelling = rng.choice(self.SPELLINGS)
+            place = rng.randrange(len(spelling) + 1)
+            keep = place + rng.randrange(2)
+            written = spelling[:place] + char + spelling[keep:]
+            self.assertIsNone(self.read(written), ascii(written))
+            draws += 1
+        # Through the whole helper: the record is counted as unrecognized and
+        # echoed as it was written, and it is no outbound licence either.
+        written = "CC BY-NC-\u017fA 4.0"
+        output = self.audit([written, "CC BY 4.0"])
+        self.assert_outcome(output, "undetermined")
+        self.assertEqual(
+            output["reasons"],
+            ['licence not recognized: 1 of 2 records: "CC BY-NC-\u017fA 4.0"'],
+        )
+        output = self.audit(["CC BY-NC-SA 4.0"], self.ADAPT, outbound_license=written)
+        self.assert_outcome(output, "undetermined")
+        self.assertIn("is not recognized", output["reasons"][0])
+
+    def test_text_that_shows_nothing_is_blank(self):
+        # A no-break space, a zero-width space, a byte-order mark, a word
+        # joiner, a soft hyphen, a line separator and a control character
+        # print nothing: a licence, a recordist or an identifier of them is
+        # blank. A recordist of them would otherwise count as a name to credit.
+        good = self.records(["CC BY 4.0"])[0]
+        blanks = ("\u00a0", "\u200b", "\ufeff", "\u2060", "\u00ad", "\u2028")
+        blanks += ("\x00", "\u3000", " \u200b\t\u00a0 ", "\u200e\u200f", "\x1c")
+        for blank in blanks:
+            self.assertFalse(any(c.isprintable() and c != " " for c in blank))
+            for key in ("id", "license", "recordist"):
+                with self.subTest(key=key, blank=blank):
+                    with self.assertRaises(ValueError):
+                        run(
+                            self.NAME,
+                            records=[{**good, key: blank}],
+                            intended_use=dict(self.PRIVATE),
+                        )
+            with self.subTest(outbound=blank):
+                with self.assertRaises(ValueError):
+                    self.audit(["CC BY 4.0"], self.ADAPT, outbound_license=blank)
+        # By hand: shared material under CC BY needs a name to credit, and
+        # a recordist of one printable character is one.
+        output = self.audit(["CC BY 4.0"], self.COLLECT, recordist="\u200bA")
+        self.assert_outcome(output, "pass")
+
+    def test_identifiers_that_are_the_same(self):
+        good = self.records(["CC BY 4.0"])[0]
+        use = dict(self.PRIVATE)
+
+        def audit(*idents):
+            rows = [{**good, "id": ident} for ident in idents]
+            return run(self.NAME, records=rows, intended_use=use)
+
+        # By the Unicode Character Database: U+00E3 is the letter a followed
+        # by the combining tilde U+0303, so the two texts are one identifier.
+        composed, decomposed = "IBA-S\u00e3o-1", "IBA-Sa\u0303o-1"
+        self.assertEqual(unicodedata.normalize("NFC", decomposed), composed)
+        for first, second in ((composed, decomposed), (decomposed, composed)):
+            with self.assertRaisesRegex(ValueError, "records 2: id .* listed twice"):
+                audit(first, second)
+        # U+212B, the angstrom sign, is the letter U+00C5 in NFC.
+        with self.assertRaisesRegex(ValueError, "listed twice"):
+            audit("\u212b-1", "\u00c5-1")
+        # Everything else is another identifier: a capital, a space, an
+        # accent, a letter of full width, a number against its digits.
+        idents = ["IBA-1", "iba-1", "IBA-1 ", " IBA-1", "IBA\u00a01", "IB\u00c1-1"]
+        idents += ["IBA-\uff11", 1, "1", "01", 0, "0"]
+        output = audit(*idents)
+        self.assert_outcome(output, "pass")
+        # By hand: twelve rows under CC BY 4.0.
+        self.assertEqual(output["license_counts"], {"CC BY 4.0": 12})
+        # The message echoes the identifier as the row wrote it.
+        self.assert_command_rejects(
+            {"records": [{**good, "id": 7}, {**good, "id": 7}], "intended_use": use},
+            "records 2: id 7 is listed twice",
+        )
+
+    def test_range_of_a_whole_number_identifier(self):
+        # The range that SKILL.md states: a whole number from 0 to 1e15.
+        good = self.records(["CC BY 4.0"])[0]
+        use = dict(self.PRIVATE)
+        rows = [{**good, "id": ident} for ident in (0, 1, 694038, 10**15 - 1, 10**15)]
+        output = run(self.NAME, records=rows, intended_use=use)
+        self.assert_outcome(output, "pass")
+        self.assertEqual(output["license_counts"], {"CC BY 4.0": 5})
+        for ident in (-1, 10**15 + 1, -(10**15), 2**63, 10**400, -(10**400)):
+            with self.subTest(id=ident):
+                with self.assertRaisesRegex(ValueError, "from 0 to 1e15"):
+                    run(self.NAME, records=[{**good, "id": ident}], intended_use=use)
+        # The command reports it without a traceback. JSON holds a whole
+        # number of any length.
+        self.assert_command_rejects(
+            {"records": [{**good, "id": 10**400}], "intended_use": use},
+            "records 1: id must be non-empty text or a whole number from 0 to 1e15",
+        )
+
+    def test_output_in_every_order_of_the_records(self):
+        # Property: the whole output is the same for every order of the
+        # records. Six records: two licences with a conflict, one of them
+        # twice and once without a recordist, a null licence and two strings
+        # that are not recognized. All 720 orders are run.
+        rows = self.records(
+            ["CC BY-NC 4.0", "CC BY-ND 3.0", "CC BY-NC 4.0", None, "zzz", "GPL-3.0"]
+        )
+        rows[2]["recordist"] = None
+        use = {"commercial": True, "modify": True, "redistribute": True}
+        first = run(self.NAME, records=rows, intended_use=use)
+        self.assert_outcome(first, "finding")
+        # By hand: commercial use of the 2 NC records, a modified copy of the
+        # ND record, and one BY-NC record with no name to credit. No outbound
+        # licence is declared, which leaves the 2 BY-NC records unchecked.
+        self.assertEqual(
+            [(c["rule"], c["license"], c["records"]) for c in first["conflicts"]],
+            [
+                ("commercial-use", "CC BY-NC 4.0", 2),
+                ("missing-recordist", "CC BY-NC 4.0", 1),
+                ("modified-sharing", "CC BY-ND 3.0", 1),
+            ],
+        )
+        self.assertEqual(
+            first["reasons"][3:],
+            [
+                "licence missing: 1 of 6 records: null",
+                'licence not recognized: 2 of 6 records: "GPL-3.0", "zzz"',
+                self.NOT_DECLARED.format(2, 6),
+            ],
+        )
+        for order in permutations(rows):
+            output = run(self.NAME, records=list(order), intended_use=use)
+            self.assertEqual(output, first)
+        # A row that is malformed is malformed wherever it stands, and so is
+        # an identifier that two rows share, wherever the two are.
+        for bad in ({**rows[0], "id": ""}, {**rows[0], "license": 4}, rows[4]):
+            for place in range(len(rows) + 1):
+                with self.subTest(place=place, bad=bad):
+                    with self.assertRaises(ValueError):
+                        listed = rows[:place] + [bad] + rows[place:]
+                        run(self.NAME, records=listed, intended_use=use)
+
+    def test_generated_manifests_in_random_orders(self):
+        # Property, on 60 invented manifests in 6 random orders each: the
+        # whole output is the same in every order.
+        rng = random.Random(82)
+        pool = [cc_name(*licence) for licence in cc_licenses()]
+        pool += [None, "GPL-3.0", "CC BY", "all rights reserved", "cc by 4.0"]
+        for _ in range(60):
+            rows = self.records([rng.choice(pool) for _ in range(rng.randint(1, 12))])
+            for row in rows:
+                row["recordist"] = rng.choice(["A. Invented", None])
+            use = {key: rng.random() < 0.5 for key in self.PRIVATE}
+            out = rng.choice([None, None, "CC BY-SA 4.0", "CC0 1.0", "CC BY-NC 3.0"])
+            use["outbound_license"] = out
+            first = run(self.NAME, records=rows, intended_use=use)
+            for _ in range(6):
+                rng.shuffle(rows)
+                again = run(self.NAME, records=rows, intended_use=use)
+                self.assertEqual(again, first, (rows, use))
+
+    def test_long_text_that_is_no_licence_takes_little_memory(self):
+        # A pattern that gives back what it matched keeps a place for every
+        # character: 100 bytes for each character of the first text and 34
+        # for each of the second, measured before the patterns were changed.
+        # The texts end in a character that no licence has, so each pattern
+        # reads to the end and then fails. Copies of the text, of which the
+        # helper makes a few, are a byte for each character.
+        size = 60000
+        texts = {
+            "language": "//creativecommons.org/licenses/by/4.0/deed." + "a-" * size,
+            "elements": "cc by" + "-a" * size + "!",
+            "code": "//creativecommons.org/licenses/" + "a-" * size + "!",
+            "versions": "cc by 4" + ".0" * size + "!",
+        }
+        analyze = load(self.NAME)
+        for label, text in texts.items():
+            data = {
+                "records": self.records([text, "CC BY 4.0"]),
+                "intended_use": dict(self.PRIVATE),
+            }
+            tracemalloc.start()
+            try:
+                output = analyze(data)
+                peak = tracemalloc.get_traced_memory()[1]
+            finally:
+                tracemalloc.stop()
+            with self.subTest(label):
+                self.assertEqual(output["unrecognized_records"], 1)
+                self.assertLess(peak, 12 * len(text))
 
     def test_malformed_records(self):
         good = self.records(["CC BY 4.0"])[0]

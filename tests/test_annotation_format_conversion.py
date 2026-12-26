@@ -7,17 +7,21 @@ tests/test_input_checks.py.
 
 import csv
 import io
+import itertools
 import math
 import random
 import re
 import sys
 import tracemalloc
+import unicodedata
+from pathlib import Path
 
 from test_input_checks import (
     EVENT_KEYS,
     InputCheckTests,
     example_input,
     example_output,
+    load,
     run,
 )
 
@@ -335,9 +339,11 @@ class AnnotationFormatConversionTests(InputCheckTests):
                 self.assert_events(output, expected, spare)
 
     def test_byte_order_mark(self):
-        # In front of a header row the mark is dropped, so the first column is
-        # still found. A label file has no header: its first time is then not
-        # a number, and the error names line 1.
+        # At the start of a table the mark is dropped in each format, so the
+        # first column of a header and the first time of a label file are
+        # still read. Anywhere else it is a character of the cell it is in:
+        # one that does not show, so it counts inside a cell and not at an
+        # end of it.
         output = run(self.NAME, **self.case(table="\ufeff" + self.table()))
         self.assert_outcome(output, "pass")
         self.assert_events(
@@ -352,9 +358,21 @@ class AnnotationFormatConversionTests(InputCheckTests):
         self.assert_outcome(output, "pass")
         expected = [self.event(2, 0.0, 3.0, None, None, "Parus major", 0.5, "a.wav")]
         self.assert_events(output, expected, ["Common name"])
-        with self.assertRaises(ValueError) as caught:
-            self.convert("audacity", "\ufeff1\t2\tsong\n")
-        self.assertIn("row 1:", str(caught.exception))
+        # By hand: the label of line 1 starts at 1 s and ends at 2 s.
+        output = self.convert("audacity", "\ufeff1\t2\tsong\n")
+        self.assert_outcome(output, "pass")
+        self.assert_events(output, [self.event(1, 1.0, 2.0, label="song")])
+        # By hand: the mark in front of line 2 stands at the end of a cell,
+        # and the label of that line starts at 3 s. Inside the end time of
+        # line 1 it is part of the cell, which is then not a number.
+        output = self.convert("audacity", "1\t2\tsong\n\ufeff3\t4\tcall\n")
+        self.assert_outcome(output, "pass")
+        expected = [self.event(1, 1.0, 2.0, label="song")]
+        expected.append(self.event(2, 3.0, 4.0, label="call"))
+        self.assert_events(output, expected)
+        wrong = "^row 1: a time is not a number: " + re.escape(repr("2\ufeff5")) + "$"
+        with self.assertRaisesRegex(ValueError, wrong):
+            self.convert("audacity", "1\t2\ufeff5\tsong\n")
 
     def test_raven_rows_of_another_channel_are_not_collapsed(self):
         # Selection 1 is listed for two views on each of two channels: four
@@ -955,30 +973,142 @@ class AnnotationFormatConversionTests(InputCheckTests):
         output = self.convert("raven", table)
         self.assert_events(output, [self.event(2, 10.25, 12.75, recording="a.wav")])
 
-    def test_cell_below_every_float_is_malformed(self):
-        # By hand: each cell is above 0 by less than the smallest float, about
-        # 4.9e-324, so a float holds it as 0 although it is not zero. Like a
-        # cell beyond the largest float, it is not read. The first would take
-        # a number of a billion digits to add exactly.
-        header = (*self.TIMES, "Begin File", "File Offset (s)")
-        for begin in ("1e-999999999", "0." + "0" * 900 + "1", "1e-400", "-1E-400"):
-            with self.subTest(begin=begin[:12]):
-                self.assertEqual(float(begin), 0.0)
-                table = self.tsv(header, (begin, "2.5", "a.wav", "10.25"))
-                wrong = "^row 2: Begin Time .s. is not a number: "
-                with self.assertRaisesRegex(ValueError, wrong):
-                    self.convert("raven", table)
-        # The smallest float itself is read. By hand: 5e-324 is that float,
-        # and the label starts there and ends at 2 s.
-        self.assertGreater(float("5e-324"), 0.0)
-        output = self.convert("audacity", "5e-324\t2\tsong\n")
+    def test_every_number_of_a_table_has_a_range(self):
+        # SKILL.md, "Input contract": a time is 0, or from 1e-300 s to 1e10
+        # s in size; a frequency is 0, or from 1e-300 Hz to 1e9 Hz in size;
+        # a score is 0, or from 1e-300 to 1e12 in size. By hand: `inside`
+        # holds the last number of the range at each end, in several
+        # spellings, several spellings of zero, and 1e-38, which is a score
+        # that a classifier can write; `outside` holds the first numbers
+        # past each end and numbers as far out as a cell can write. The
+        # fraction of 1e999999999 would have a billion digits, the float of
+        # 1e-400 is 0, and 1e-901 takes 903 characters.
+        def cells(power):
+            top = "1" + "0" * power
+            inside = [f"1e{power}", f"-1e{power}", top, f"+1E+{power}", f"{top}.000"]
+            inside += ["1e-300", "-1e-300", "0." + "0" * 299 + "1", "1E-300"]
+            inside += ["10e-301", "1e-38"]
+            inside += ["0", "-0.0", "0e999999999", "0e-999999999", ".0", "0."]
+            outside = [f"{top}.000000000001", f"1.0000000000000000001e{power}"]
+            outside += [f"-{top}.5", f"1e{power + 1}", "1e308", "-1e308"]
+            outside += ["1e999999999", "0." + "0" * 300 + "9" * 17, "1e-301"]
+            outside += ["-1e-301"]
+            outside += ["1e-400", "-1E-400", "1e-999999999", "0." + "0" * 900 + "1"]
+            return inside, outside
+
+        analyze = load(self.NAME)
+        raven, one = (*self.TIMES, "Low Freq (Hz)", "High Freq (Hz)"), ("1", "2")
+        high = (*one, "", "{}")
+        offset = self.tsv((*self.TIMES, "File Offset (s)"), ("1", "1", "{}"))
+        csv_header = self.BIRDNET_HEADER + "\n"
+        # The format, the name in the error, the largest size as a power of
+        # ten, the table with {} for the cell, its line and its event key.
+        # By hand: the row with the file offset begins and ends at 1 s, so
+        # its event ends at the offset plus 1 less 1, which is the offset.
+        places = [
+            ("raven", "Begin Time (s)", 10, self.tsv(raven, ("{}", "2")), 2, "start_s"),
+            ("raven", "End Time (s)", 10, self.tsv(raven, ("1", "{}")), 2, "end_s"),
+            ("raven", "Low Freq (Hz)", 9, self.tsv(raven, (*one, "{}")), 2, "low_hz"),
+            ("raven", "High Freq (Hz)", 9, self.tsv(raven, high), 2, "high_hz"),
+            ("raven", "File Offset (s)", 10, offset, 2, "end_s"),
+            ("audacity", "a time", 10, "{}\t2\tsong\n", 1, "start_s"),
+            ("audacity", "a time", 10, "1\t{}\tsong\n", 1, "end_s"),
+            ("audacity", "a frequency", 9, "1\t2\tsong\n\\\t{}\t4\n", 2, "low_hz"),
+            ("audacity", "a frequency", 9, "1\t2\tsong\n\\\t3\t{}\n", 2, "high_hz"),
+            ("birdnet", "Start (s)", 10, csv_header + "{},3,a,b,0.5,c\n", 2, "start_s"),
+            ("birdnet", "End (s)", 10, csv_header + "0,{},a,b,0.5,c\n", 2, "end_s"),
+            ("birdnet", "Confidence", 12, csv_header + "0,3,a,b,{},c\n", 2, "score"),
+        ]
+        tried = 0
+        for fmt, name, power, table, line, key in places:
+            inside, outside = cells(power)
+            for cell in inside:
+                with self.subTest(format=fmt, name=name, key=key, inside=cell):
+                    data = {"format": fmt, "table": table.format(cell)}
+                    output = analyze(dict(data, source_files=1))
+                    # The float that Python reads the cell as.
+                    self.assertEqual(output["events"][0][key], float(cell))
+                    tried += 1
+            for cell in outside:
+                with self.subTest(format=fmt, name=name, key=key, outside=cell[:30]):
+                    data = {"format": fmt, "table": table.format(cell)}
+                    wrong = f"^row {line}: {re.escape(name)} must be 0 or from "
+                    wrong += f"1e-300 to 1e{power} in size: {re.escape(repr(cell))}$"
+                    with self.assertRaisesRegex(ValueError, wrong):
+                        analyze(dict(data, source_files=1))
+                    tried += 1
+        # By hand: 12 places with 17 cells inside and 14 cells outside each.
+        self.assertEqual(tried, 12 * 31)
+        # The end in its file is the file offset plus the end less the
+        # begin. By hand: at the ends of the range that is 1e10 + 1e10 +
+        # 1e10 = 3e10 s and -3e10 s, far inside what a float holds, so no
+        # sum of three cells has to be refused.
+        header = (*self.TIMES, "File Offset (s)")
+        for row, start, end in [
+            (("-1e10", "1e10", "1e10"), 1e10, 3e10),
+            (("1e10", "-1e10", "-1e10"), -1e10, -3e10),
+        ]:
+            with self.subTest(row=row):
+                output = self.convert("raven", self.tsv(header, row))
+                self.assert_events(output, [self.event(2, start, end)])
+        # By hand: the smallest time that is not zero is after 0 s, so a
+        # label from 0 s to 1e-300 s has an extent.
+        output = self.convert("audacity", "0\t1e-300\tsong\n")
         self.assert_outcome(output, "pass")
-        self.assert_events(output, [self.event(1, 5e-324, 2.0, label="song")])
-        with self.assertRaisesRegex(ValueError, "^row 1: a time is not a number"):
-            self.convert("audacity", "1e-400\t2\tsong\n")
-        table = self.BIRDNET_HEADER + "\n0.0,3.0,Parus major,Great Tit,1e-400,a.wav\n"
-        with self.assertRaisesRegex(ValueError, "^row 2: Confidence is not a number"):
-            self.convert("birdnet", table)
+        self.assert_events(output, [self.event(1, 0.0, 1e-300, label="song")])
+
+    def test_every_number_of_the_declaration_has_a_range(self):
+        # SKILL.md, "Input contract": source_files is a whole number from 1
+        # to 1e15. By hand: a csv result of one file passes with either end.
+        table = self.BIRDNET_HEADER + self.DETECTION
+        for files in (1, 10**15):
+            with self.subTest(source_files=files):
+                output = self.convert("birdnet", table, source_files=files)
+                self.assert_outcome(output, "pass")
+        wrong = "^source_files must be a whole number from 1 to 1e15$"
+        for files in (0, -1, 10**15 + 1, 10**400, 1.0, 2.5, 1e15, True, "1", [1]):
+            with self.subTest(source_files=files):
+                with self.assertRaisesRegex(ValueError, wrong):
+                    self.convert("birdnet", table, source_files=files)
+        # recording.duration_s is above 0 and at most 1e10. By hand: a label
+        # that ends at 1e10 s is not past the largest duration, written as
+        # a float or as a whole number, and a label that ends at 1e-300 s is
+        # past the smallest float.
+        label = "1\t1e10\tsong\n"
+        for duration in (1e10, 10**10):
+            with self.subTest(duration_s=duration):
+                recording = {"duration_s": duration}
+                output = self.convert("audacity", label, recording=recording)
+                self.assert_outcome(output, "pass")
+        recording = {"duration_s": 5e-324}
+        output = self.convert("audacity", "0\t1e-300\tsong\n", recording=recording)
+        self.assert_outcome(output, "finding", "row 1: end 0.000000000 s is past")
+        wrong = r"^recording\.duration_s must be above 0 and at most 1e10$"
+        above = math.nextafter(1e10, math.inf)  # The first float after 1e10.
+        outside = [0, 0.0, -1, -1e-300, above, 10**10 + 1, 1e11, math.inf]
+        outside += [-math.inf, math.nan, 10**400, True, "60", [60]]
+        for duration in outside:
+            with self.subTest(duration_s=duration):
+                recording = {"duration_s": duration}
+                with self.assertRaisesRegex(ValueError, wrong):
+                    self.convert("audacity", "1\t2\tsong\n", recording=recording)
+        # recording.sample_rate_hz is above 0 and at most 1e9. By hand: half
+        # of the largest rate is 5e8 Hz. A frequency of 5e8 Hz is not above
+        # it, and one of 500000000.000000001 Hz is.
+        for rate in (1e9, 10**9):
+            for high, outcome in (("5e8", "pass"), ("500000000.000000001", "finding")):
+                with self.subTest(sample_rate_hz=rate, high=high):
+                    table = f"1\t2\tsong\n\\\t100\t{high}\n"
+                    recording = {"duration_s": 60, "sample_rate_hz": rate}
+                    output = self.convert("audacity", table, recording=recording)
+                    self.assert_outcome(output, outcome)
+        wrong = r"^recording\.sample_rate_hz must be above 0 and at most 1e9$"
+        above = math.nextafter(1e9, math.inf)
+        for rate in (0, -48000, above, 10**9 + 1, 1e10, math.inf, math.nan, 10**400):
+            with self.subTest(sample_rate_hz=rate):
+                recording = {"duration_s": 60, "sample_rate_hz": rate}
+                with self.assertRaisesRegex(ValueError, wrong):
+                    self.convert("audacity", "1\t2\tsong\n", recording=recording)
 
     def test_checks_are_made_on_the_digits_of_the_cells(self):
         # By hand: each pair of cells below differs after more digits than a
@@ -1024,8 +1154,8 @@ class AnnotationFormatConversionTests(InputCheckTests):
                 self.assert_outcome(output, "pass")
                 event = self.event(1, 1.0, 2.0, None, 500.0, "song")
                 self.assert_events(output, [event])
-        # A start before 0 s by 1e-30 s.
-        output = self.convert("audacity", "-1e-30\t2\tsong\n")
+        # A start before 0 s by 1e-300 s, the smallest time that a cell holds.
+        output = self.convert("audacity", "-1e-300\t2\tsong\n")
         self.assert_outcome(output, "finding", "row 1: start -0.000000000 s is before")
         # The one check on the floats of the event: a start and an end that
         # share a float leave an event without extent, whatever digits follow.
@@ -1164,7 +1294,7 @@ class AnnotationFormatConversionTests(InputCheckTests):
             + self.DETECTION
             + "3.0,6.0,Parus major,Great Tit,0.5,b.wav\n"
         )
-        named = "the table names 2 recordings, more than source_files, which is 1"
+        named = "the rows are of 2 recordings, more than source_files, which is 1"
         long = {"duration_s": 3600}
         for fmt, table in [("raven", raven), ("birdnet", birdnet)]:
             with self.subTest(fmt):
@@ -1179,14 +1309,45 @@ class AnnotationFormatConversionTests(InputCheckTests):
                     )
                     self.assert_outcome(output, "pass")
         # One file named in several rows, with and without spaces around the
-        # name, is one recording, and a blank file cell names none.
+        # name, is one recording.
         table = self.BIRDNET_HEADER + self.DETECTION
         table += "3.0,6.0,Parus major,Great Tit,0.5, a.wav \n"
-        table += "6.0,9.0,Parus major,Great Tit,0.5,\n"
         output = self.convert("birdnet", table)
         self.assert_outcome(output, "pass")
         files = [event["recording"] for event in output["events"]]
-        self.assertEqual(files, ["a.wav", "a.wav", None])
+        self.assertEqual(files, ["a.wav", "a.wav"])
+        # SKILL.md, "The recording of a row": a row that names no file is of
+        # the recording that recording.name names, or of one recording
+        # without a name. By hand: line 4 has a blank file cell, so the rows
+        # are of two recordings unless the caller names a.wav.
+        table += "6.0,9.0,Parus major,Great Tit,0.5,\n"
+        long = {"duration_s": 3600}
+        for name, last, count in [
+            (None, None, 2),
+            ("meadow-01.wav", "meadow-01.wav", 2),
+            ("a.wav", "a.wav", 1),
+            (" a.wav ", " a.wav ", 1),  # Carried as given, compared trimmed.
+        ]:
+            with self.subTest(name=name):
+                recording = dict(long, name=name)
+                output = self.convert("birdnet", table, recording=recording)
+                files = [event["recording"] for event in output["events"]]
+                self.assertEqual(files, ["a.wav", "a.wav", last])
+                if count == 1:
+                    self.assert_outcome(output, "pass")
+                else:
+                    self.assert_outcome(output, "finding")
+                    self.assertEqual(output["reasons"], [named])
+                output = self.convert(
+                    "birdnet", table, source_files=2, recording=recording
+                )
+                self.assert_outcome(output, "pass")
+        # Rows that all name no file are of one recording.
+        table = self.BIRDNET_HEADER + "\n0,3,Parus major,Great Tit,0.5,\n" * 2
+        output = self.convert("birdnet", table, recording=long)
+        self.assert_outcome(output, "pass")
+        files = [event["recording"] for event in output["events"]]
+        self.assertEqual(files, [None, None])
 
     def test_undetermined_for_a_raven_table_of_two_files_without_an_offset(self):
         # By hand: the table names a.wav on line 2 and b.wav on line 3 and has
@@ -1199,10 +1360,8 @@ class AnnotationFormatConversionTests(InputCheckTests):
         long = {"duration_s": 7200}
         output = self.convert("raven", table, recording=long)
         self.assert_not_read(output)
-        self.assertEqual(
-            output["reasons"],
-            ["Begin File names 2 files and the table has no File Offset (s)"],
-        )
+        without = "the rows are of 2 recordings and there is no File Offset (s)"
+        self.assertEqual(output["reasons"], [without])
         output = self.convert("raven", table, source_files=2)
         self.assert_not_read(output)
         self.assertEqual(
@@ -1211,16 +1370,30 @@ class AnnotationFormatConversionTests(InputCheckTests):
         )
         # The same with the file in Begin Path, which is then the column named.
         output = self.convert("raven", table.replace("Begin File", "Begin Path"))
-        self.assert_not_read(output, "Begin Path names 2 files")
-        # One file named in every row, or blank file cells beside one name, is
-        # a table of one file: its times are the times in that file.
-        one_file = [("a.wav", "a.wav"), ("a.wav", " a.wav "), ("a.wav", ""), ("", "")]
-        for cells in one_file:
+        self.assert_not_read(output)
+        self.assertEqual(output["reasons"], [without])
+        # One file named in every row, or no file named in any, is a table
+        # of one recording: its times are the times in that file.
+        for cells in [("a.wav", "a.wav"), ("a.wav", " a.wav "), ("", "")]:
             with self.subTest(cells=cells):
                 table = self.tsv(header, (*first, cells[0]), (*second, cells[1]))
                 output = self.convert("raven", table, recording=long)
                 self.assert_outcome(output, "pass")
                 self.assertEqual(output["events"][1]["start_s"], 3700.0)
+        # By hand: a row with a blank file cell is of the recording that the
+        # caller names, or of one without a name. Beside a row of a.wav
+        # that is a second recording, unless the caller names a.wav.
+        table = self.tsv(header, (*first, "a.wav"), (*second, ""))
+        output = self.convert("raven", table, recording=long)
+        self.assert_not_read(output)
+        self.assertEqual(output["reasons"], [without])
+        output = self.convert("raven", table, recording=dict(long, name="b.wav"))
+        self.assert_not_read(output)
+        self.assertEqual(output["reasons"], [without])
+        output = self.convert("raven", table, recording=dict(long, name="a.wav"))
+        self.assert_outcome(output, "pass")
+        names = [event["recording"] for event in output["events"]]
+        self.assertEqual(names, ["a.wav", "a.wav"])
 
     def test_undetermined_for_a_header_that_names_a_column_twice(self):
         # By hand: of two columns with one name only one could be read, and the
@@ -1337,36 +1510,40 @@ class AnnotationFormatConversionTests(InputCheckTests):
         self.assertEqual(names, ["/A/01.wav", "/B/01.wav", "/A/01.wav", "/A/02.wav"])
 
     def test_begin_file_and_begin_path_stand_one_to_one(self):
-        # By hand, on two rows that share the selection number, the times and
-        # the file offset, in a table that declares two source files. The
-        # header is line 1, so the rows are lines 2 and 3. Rows are taken
-        # for two views of one selection when they share the cell of Begin
-        # File, blank or not: the second is then left out. A name that stands
-        # with two paths, and a path that stands with two names, is a
-        # finding; a blank name counts as a name, and a blank path is not
-        # compared. Each case holds the two pairs of file and path, the
-        # recordings of the events, and what the reason says.
+        # SKILL.md, "The recording of a row". By hand, on two rows that
+        # share the selection number, the times and the file offset, in a
+        # table that declares two source files and a recording named
+        # meadow-01.wav. The header is line 1, so the rows are lines 2 and
+        # 3. A row is of the recording in its Begin File cell; without one,
+        # of the name that another row has beside its path; without that,
+        # of its path; and with neither cell, of the recording that the
+        # caller names. Rows of one selection number and one recording are
+        # two views, and the second is left out. A name with two paths and
+        # a path with two names is a finding, and a blank cell is neither a
+        # name nor a path. Each case holds the two pairs of file and path,
+        # the recording of each row, and what the reason says.
         one_name = "Begin File {!r} has 2 paths in Begin Path"
         one_path = "Begin Path {!r} has 2 names in Begin File"
-        a, b = "/A/01.wav", "/B/01.wav"
+        a, b, given = "/A/01.wav", "/B/01.wav", "meadow-01.wav"
         cases = [
-            (("01.wav", a), ("01.wav", a), ["01.wav"], None),
-            (("01.wav", a), ("01.wav", b), ["01.wav"], one_name.format("01.wav")),
+            (("01.wav", a), ("01.wav", a), ["01.wav", "01.wav"], None),
+            (("01.wav", a), ("01.wav", b), ["01.wav"] * 2, one_name.format("01.wav")),
             (("01.wav", a), ("02.wav", a), ["01.wav", "02.wav"], one_path.format(a)),
             (("01.wav", a), ("02.wav", b), ["01.wav", "02.wav"], None),
-            (("01.wav", a), ("01.wav", ""), ["01.wav"], None),
-            (("01.wav", ""), ("01.wav", a), ["01.wav"], None),
-            (("01.wav", a), ("", a), ["01.wav", None], one_path.format(a)),
-            (("", a), ("01.wav", a), [None, "01.wav"], one_path.format(a)),
-            (("01.wav", a), ("", b), ["01.wav", None], None),
-            (("", a), ("", a), [None], None),
+            (("01.wav", a), ("01.wav", ""), ["01.wav", "01.wav"], None),
+            (("01.wav", ""), ("01.wav", a), ["01.wav", "01.wav"], None),
+            # A blank name beside the path of 01.wav is 01.wav.
+            (("01.wav", a), ("", a), ["01.wav", "01.wav"], None),
+            (("", a), ("01.wav", a), ["01.wav", "01.wav"], None),
+            (("01.wav", a), ("", b), ["01.wav", b], None),
+            (("", a), ("", a), [a, a], None),
             # Two files without a name are not one selection in two views.
-            (("", a), ("", b), [None], one_name.format("")),
-            (("", a), ("", ""), [None], None),
-            (("", ""), ("", ""), [None], None),
-            (("01.wav", ""), ("", ""), ["01.wav", None], None),
+            (("", a), ("", b), [a, b], None),
+            (("", a), ("", ""), [a, given], None),
+            (("", ""), ("", ""), [given, given], None),
+            (("01.wav", ""), ("", ""), ["01.wav", given], None),
             (("01.wav", ""), ("02.wav", ""), ["01.wav", "02.wav"], None),
-            (("01.wav", ""), ("", a), ["01.wav", None], None),
+            (("01.wav", ""), ("", a), ["01.wav", a], None),
         ]
         header = (*self.TIMES, "File Offset (s)", "Begin File", "Begin Path")
         for first, second, recordings, reason in cases:
@@ -1377,10 +1554,11 @@ class AnnotationFormatConversionTests(InputCheckTests):
                     if selection is None:
                         # Without a selection number no row is left out.
                         table = self.tsv(header, *rows)
-                        names = [first[0] or None, second[0] or None]
                     else:
                         rows = [(selection, *row) for row in rows]
                         table = self.tsv(("Selection", *header), *rows)
+                        if names[0] == names[1]:
+                            del names[1]
                     output = self.convert("raven", table, source_files=2)
                     if reason is None:
                         self.assert_outcome(output, "pass")
@@ -1395,13 +1573,16 @@ class AnnotationFormatConversionTests(InputCheckTests):
                     self.assert_events(
                         output, expected, ["Begin Path"], collapsed=2 - len(names)
                     )
-        # By hand: one path under two names and under a blank cell has three
-        # names, and the reason names the first two rows, lines 2 and 3.
+        # By hand: one path under two names and twice under a blank cell has
+        # two names, on lines 2 and 4. Each blank cell takes the first of
+        # them, so the rows are of two recordings.
         rows = [("1", "2", "1", name, a) for name in ("01.wav", "", "02.wav", "")]
         output = self.convert("raven", self.tsv(header, *rows), source_files=2)
-        reason = f"rows 2 and 3: Begin Path {a!r} has 3 names in Begin File"
+        reason = f"rows 2 and 4: Begin Path {a!r} has 2 names in Begin File"
         self.assert_outcome(output, "finding", reason)
         self.assertEqual(len(output["reasons"]), 1)
+        names = [event["recording"] for event in output["events"]]
+        self.assertEqual(names, ["01.wav", "01.wav", "02.wav", "01.wav"])
         # Without Begin File the path is the name: two rows of one selection
         # number and two paths are two events of two recordings.
         short = ("Selection", *header[:3], "Begin Path")
@@ -1411,26 +1592,139 @@ class AnnotationFormatConversionTests(InputCheckTests):
         expected = [self.event(2, 1.0, 2.0, recording=a)]
         expected.append(self.event(3, 1.0, 2.0, recording=b))
         self.assert_events(output, expected)
+        # The fourth external review. By hand: line 2 has no name and the
+        # path /A/1.wav, line 3 the name 2.wav and the path /B/2.wav. No row
+        # says that /A/1.wav is 2.wav, so the rows are of two recordings.
+        # Without File Offset (s) the times of the second count from the
+        # start of the first, and the table is not converted. With it, two
+        # recordings are more than the one source file that is declared.
+        header = ("Selection", *self.TIMES, "Begin File", "Begin Path")
+        rows = [("1", "1", "2", "", "/A/1.wav"), ("2", "3", "4", "2.wav", "/B/2.wav")]
+        output = self.convert("raven", self.tsv(header, *rows))
+        self.assert_not_read(output)
+        without = "the rows are of 2 recordings and there is no File Offset (s)"
+        self.assertEqual(output["reasons"], [without])
+        table = self.tsv((*header, "File Offset (s)"), (*rows[0], "1"), (*rows[1], "3"))
+        output = self.convert("raven", table)
+        self.assert_outcome(output, "finding")
+        many = "the rows are of 2 recordings, more than source_files, which is 1"
+        self.assertEqual(output["reasons"], [many])
+        names = [event["recording"] for event in output["events"]]
+        self.assertEqual(names, ["/A/1.wav", "2.wav"])
+        self.assert_outcome(self.convert("raven", table, source_files=2), "pass")
+
+    def test_one_rule_says_which_recording_a_raven_row_is_of(self):
+        # SKILL.md, "The recording of a row", written out a second time as
+        # an independent calculation: the count of recordings, the rows
+        # that are merged, the need for File Offset (s) and the recording
+        # of each event all follow from `recording` below. Every pair of
+        # rows with a blank or a given name and a blank or a given path,
+        # alike or not, is tried with each of the two columns present or
+        # absent, with and without File Offset (s), for one and for two
+        # source files, with and without a name from the caller, and with
+        # and without a selection number. An absent column is a column of
+        # blank cells. The header is line 1 and the rows are lines 2 and 3.
+        # Each row begins at 1 s and ends at 2 s, with a file offset of 1 s.
+        analyze = load(self.NAME)
+        cells = [(n, p) for n in ("", "01.wav", "02.wav") for p in ("", "/A/1", "/B/1")]
+        tried = outcomes = 0
+        choices = itertools.product(
+            cells,
+            cells,
+            [(True, True), (True, False), (False, True), (False, False)],
+            (True, False),
+            (1, 2),
+            (None, "01.wav", "other.wav"),
+            (True, False),
+        )
+        columns = ("Begin File", "Begin Path")
+        for first, second, present, offset, files, given, selection in choices:
+            rows = [
+                tuple(cell if there else "" for cell, there in zip(row, present))
+                for row in (first, second)
+            ]
+
+            def recording(row):
+                file, path = row
+                if file:
+                    return file
+                if path:
+                    beside = [f for f, p in rows if f and p == path]
+                    return beside[0] if beside else path
+                return given
+
+            recordings = [recording(row) for row in rows]
+            count = len(set(recordings))
+            both = {row for row in rows if all(row)}
+            reasons = []
+            if len(both) == 2 and rows[0][0] == rows[1][0]:
+                reasons.append(f"rows 2 and 3: Begin File {rows[0][0]!r} has 2 paths")
+            if len(both) == 2 and rows[0][1] == rows[1][1]:
+                reasons.append(f"rows 2 and 3: Begin Path {rows[0][1]!r} has 2 names")
+            if count > files:
+                reasons.append(f"the rows are of {count} recordings, more than")
+            refused = None
+            if files > 1 and not (any(present) and offset):
+                refused = "source_files is above 1 without Begin File and File Offset"
+            elif count > 1 and not offset:
+                refused = f"the rows are of {count} recordings and there is no"
+            header = ["Selection"] * selection + [*self.TIMES]
+            header += ["File Offset (s)"] * offset
+            header += [c for c, there in zip(columns, present) if there]
+            lines = [
+                ["1"] * selection
+                + ["1", "2"]
+                + ["1"] * offset
+                + [cell for cell, there in zip(row, present) if there]
+                for row in (first, second)
+            ]
+            data = {"format": "raven", "table": self.tsv(header, *lines)}
+            data.update(source_files=files, recording={"name": given, "duration_s": 60})
+            case = dict(first=first, second=second, present=present, offset=offset)
+            with self.subTest(**case, files=files, given=given, selection=selection):
+                output = analyze(data)
+                tried += 1
+                if refused:
+                    self.assert_not_read(output, refused)
+                    self.assertEqual(len(output["reasons"]), 1)
+                    continue
+                outcomes += 1
+                merged = selection and recordings[0] == recordings[1]
+                self.assert_outcome(output, "finding" if reasons else "pass", *reasons)
+                self.assertEqual(len(output["reasons"]), len(reasons))
+                names = [event["recording"] for event in output["events"]]
+                self.assertEqual(names, recordings[: 2 - merged])
+                self.assertEqual(output["rows_collapsed"], int(merged))
+                not_carried = ["Begin Path"] if all(present) else []
+                self.assertEqual(output["columns_not_carried"], not_carried)
+        # By hand: 9 * 9 pairs of rows, 4 sets of columns, 2 * 2 * 3 * 2
+        # other choices. The loop must not pass because every table was
+        # refused: with File Offset (s) and one source file none is.
+        self.assertEqual(tried, 81 * 4 * 24)
+        self.assertGreaterEqual(outcomes, 81 * 4 * 6)
 
     def test_cells_are_read_without_the_spaces_around_them(self):
         # By hand, a Raven table with spaces around its header cells and its
         # cells. Lines 2 and 3 are two views of selection 1 in a.wav: one
         # event, one row collapsed. Line 4 has a label and a file cell of
-        # spaces only, which are null like blank ones, and so is its low
-        # frequency.
+        # spaces only, which are blank: its label and its low frequency are
+        # null, and it is of the recording that the caller names. Each file
+        # offset equals the begin time, so each event ends at its end time.
         header = ("Selection ", " Begin Time (s)", "End Time (s) ", " Begin File ")
-        header += (" Low Freq (Hz)", " Call type ")
+        header += (" Low Freq (Hz)", " Call type ", " File Offset (s) ")
         table = self.tsv(
             header,
-            ("1", "1", "2", "a.wav", "100", "song"),
-            (" 1 ", " 1 ", "2 ", " a.wav ", " 100 ", " song "),
-            ("2", "3", "4", "   ", "  ", "   "),
+            ("1", "1", "2", "a.wav", "100", "song", "1"),
+            (" 1 ", " 1 ", "2 ", " a.wav ", " 100 ", " song ", " 1 "),
+            ("2", "3", "4", "   ", "  ", "   ", "3"),
         )
-        output = self.convert("raven", table, label_column="Call type")
+        output = self.convert(
+            "raven", table, label_column="Call type", source_files=2
+        )
         self.assert_outcome(output, "pass")
         expected = [
             self.event(2, 1.0, 2.0, 100.0, None, "song", recording="a.wav"),
-            self.event(4, 3.0, 4.0, recording=None),
+            self.event(4, 3.0, 4.0, recording="meadow-01.wav"),
         ]
         self.assert_events(output, expected, collapsed=1)
         # A label file: spaces around the backslash and the label, and a label
@@ -1450,11 +1744,11 @@ class AnnotationFormatConversionTests(InputCheckTests):
             "0.0,3.0, Parus major ,Great Tit,0.5, a.wav \n"
             "3.0,6.0,  ,Great Tit,0.25,   \n"
         )
-        output = self.convert("birdnet", table)
+        output = self.convert("birdnet", table, source_files=2)
         self.assert_outcome(output, "pass")
         expected = [
             self.event(2, 0.0, 3.0, None, None, "Parus major", 0.5, "a.wav"),
-            self.event(3, 3.0, 6.0, None, None, None, 0.25, None),
+            self.event(3, 3.0, 6.0, None, None, None, 0.25, "meadow-01.wav"),
         ]
         self.assert_events(output, expected, ["Common name"])
 
@@ -1721,18 +2015,20 @@ class AnnotationFormatConversionTests(InputCheckTests):
             ("a blank file offset", offset, ""),
         ]:
             with self.subTest(label):
+                # The error shows the cell without the white space around it.
                 wrong = f"^row 3: {re.escape(header[place])} is not a number: "
-                with self.assertRaisesRegex(ValueError, wrong + re.escape(repr(cell))):
+                wrong += re.escape(repr(cell.strip())) + "$"
+                with self.assertRaisesRegex(ValueError, wrong):
                     self.convert("raven", self.with_cell(place, cell))
         # A row that ends early has blank cells from there on: here the end.
         with self.assertRaisesRegex(ValueError, "^row 3: End Time .s. is not a number"):
             self.convert("raven", self.tsv(header, self.CELLS, ("3",)))
 
     def test_raven_channel_is_a_whole_number(self):
-        for cell in ("1.5", "0.9", "-1.5"):
+        whole = "^row 3: Channel must be a whole number from 0 to 1e15$"
+        for cell in ("1.5", "0.9", "-1.5", "-1", "1e-12", "1e-300"):
             with self.subTest(channel=cell):
-                wrong = f"^row 3: Channel is not a whole number: '{cell}'$"
-                with self.assertRaisesRegex(ValueError, wrong):
+                with self.assertRaisesRegex(ValueError, whole):
                     self.convert("raven", self.with_cell(self.CHANNEL, cell))
         # By hand: it may be written as 2.0, and the event then has channel 2.
         # Line 2 is on channel 1 and line 3 on channel 2. Each starts at its
@@ -1749,37 +2045,26 @@ class AnnotationFormatConversionTests(InputCheckTests):
             ("1.00000000000000001", 1.0),
             ("2.0000000000000000000000001", 2.0),
             ("0.99999999999999999999", 1.0),
-            ("9007199254740992.5", 9007199254740992.0),
+            ("999999999999999.01", 999999999999999.0),
         ]:
             with self.subTest(channel=cell):
                 self.assertEqual(float(cell), near)
-                wrong = f"^row 3: Channel is not a whole number: '{cell}'$"
-                with self.assertRaisesRegex(ValueError, wrong):
+                with self.assertRaisesRegex(ValueError, whole):
                     self.convert("raven", self.with_cell(self.CHANNEL, cell))
-
-    def test_raven_end_beyond_a_float(self):
-        # The end in the file is the file offset plus the end less the begin.
-        # By hand: each cell below is a number that a float holds, and the
-        # three ends are 0 + 1e308 + 1e308 = 2e308, 1e308 + 1e308 - 0 = 2e308
-        # and -1e308 - 1e308 - 1e308 = -3e308, all beyond the largest float.
-        header, good = self.CELLS_HEADER, self.CELLS
-        self.assertLess(sys.float_info.max, 2e308)
-        for label, times, file_offset in [
-            ("an end far after the begin", ("-1e308", "1e308"), "0"),
-            ("a large end and a large offset", ("0", "1e308"), "1e308"),
-            ("an end and an offset far below zero", ("1e308", "-1e308"), "-1e308"),
-        ]:
-            with self.subTest(label):
-                bad = (*times, "100", "1", file_offset)
-                wrong = "^row 3: the end is too large to report$"
-                with self.assertRaisesRegex(ValueError, wrong):
-                    self.convert("raven", self.tsv(header, good, bad))
-        # By hand: 0 + 8e307 + 8e307 = 1.6e308, which a float still holds, so
-        # the row is converted. It ends long after the recording.
-        table = self.tsv(header, ("-8e307", "8e307", "100", "1", "0"))
-        output = self.convert("raven", table)
-        self.assert_outcome(output, "finding", "row 2: end ")
-        self.assert_events(output, [self.event(2, 0.0, 1.6e308, 100.0, channel=1)])
+        # SKILL.md, "Input contract": a channel is a whole number from 0 to
+        # 1e15. By hand: 0 and 1e15 are the two ends, and the event of line
+        # 3 has that channel; the next whole number after 1e15 is outside.
+        top = 10**15
+        for cell, channel in [("0", 0), ("-0", 0), ("1e15", top), (str(top), top)]:
+            with self.subTest(channel=cell):
+                output = self.convert("raven", self.with_cell(self.CHANNEL, cell))
+                self.assertEqual(output["events"][1]["channel"], channel)
+                self.assertIs(type(output["events"][1]["channel"]), int)
+        for cell in ("1000000000000001", "1e16", "-1e16", "1000000000000000.5"):
+            with self.subTest(channel=cell):
+                wrong = "^row 3: Channel must be 0 or from 1e-300 to 1e15 in size: "
+                with self.assertRaisesRegex(ValueError, wrong + repr(cell) + "$"):
+                    self.convert("raven", self.with_cell(self.CHANNEL, cell))
 
     def test_malformed_audacity_lines_name_the_row(self):
         # By hand: a label file has no header, and the error names the line
@@ -1951,6 +2236,615 @@ class AnnotationFormatConversionTests(InputCheckTests):
                 self.assert_outcome(output, "pass")
                 expected = [self.event(2, 0.0, 3.0, None, None, label, 0.5, "a.wav")]
                 self.assert_events(output, expected, ["Common name"])
+
+    def outcome_of(self, analyze, data):
+        """Return the outcome of a table, or the class of the error it raises."""
+        try:
+            return analyze(data)["outcome"]
+        except (ValueError, KeyError) as error:
+            return type(error)
+
+    def test_outcome_does_not_depend_on_the_order_of_the_rows(self):
+        # docs/skill-contract.md, "Order". By hand, for a Raven table of two
+        # source files: a and b are two views of selection 1 in a.wav that
+        # agree; c is a view of it that ends later; d is a selection that
+        # starts after it ends; e is selection 1 of b.wav; f has a word as
+        # its end time and g an end time outside its range. Views that
+        # agree pass, a view that disagrees and a start after the end are
+        # findings, and a cell that is not read is an error wherever its
+        # row stands: before the fourth external review a second view was
+        # left out before its cells were all read.
+        analyze = load(self.NAME)
+        header = ("Selection", *self.TIMES, "File Offset (s)", "Begin File")
+        a = b = ("1", "1", "2", "1", "a.wav")
+        c = ("1", "1", "3", "1", "a.wav")
+        d = ("2", "5", "4", "5", "a.wav")
+        e = ("1", "1", "2", "1", "b.wav")
+        f = ("1", "1", "soon", "1", "a.wav")
+        g = ("1", "1", "1e11", "1", "a.wav")
+        low = ("1", "1", "2", "1", "a.wav", "x")  # A word as a low frequency.
+        cases = [
+            ((a, b), "pass"),
+            ((a, b, e), "pass"),
+            ((a, c), "finding"),
+            ((a, b, c), "finding"),
+            ((a, d), "finding"),
+            ((a, b, d, e), "finding"),
+            ((a, b, c, d, e), "finding"),
+            ((a, f), ValueError),
+            ((a, g), ValueError),
+            ((a, b, f), ValueError),
+            ((a, c, f), ValueError),
+            ((d, e, g), ValueError),
+            ((a, b, c, d, f), ValueError),
+            ((a, low), ValueError),
+        ]
+        for rows, want in cases:
+            width = max(map(len, rows))
+            columns = (*header, "Low Freq (Hz)")[:width]
+            for order in itertools.permutations(rows):
+                with self.subTest(rows=rows, order=order):
+                    data = {"format": "raven", "table": self.tsv(columns, *order)}
+                    data.update(source_files=2, recording={"duration_s": 60})
+                    self.assertEqual(self.outcome_of(analyze, data), want)
+        # A table that is not converted is not read, in any order. By hand:
+        # two recordings without File Offset (s), and a word as an end time.
+        header = ("Selection", *self.TIMES, "Begin File")
+        rows = [("1", "1", "2", "a.wav"), ("1", "1", "2", "b.wav")]
+        rows.append(("1", "1", "soon", "a.wav"))
+        for order in itertools.permutations(rows):
+            with self.subTest(order=order):
+                data = {"format": "raven", "table": self.tsv(header, *order)}
+                data.update(source_files=1, recording={"duration_s": 60})
+                self.assertEqual(self.outcome_of(analyze, data), "undetermined")
+        # A label file is read by line, and a frequency line belongs to the
+        # label line above it, so the two move together. By hand: a label
+        # with its frequencies, a label without, a label that starts where
+        # it ends, and a label with a word as its end time.
+        good = ["1\t2\tsong\n\\\t100\t200\n", "3\t4\tcall\n"]
+        point, word = "5\t5\tsong\n", "7\tsoon\tsong\n"
+        for units, want in [
+            (good, "pass"),
+            ([*good, point], "finding"),
+            ([*good, word], ValueError),
+            ([*good, point, word], ValueError),
+        ]:
+            for order in itertools.permutations(units):
+                with self.subTest(units=units, order=order):
+                    data = {"format": "audacity", "table": "".join(order)}
+                    data.update(source_files=1, recording=dict(self.RECORDING))
+                    self.assertEqual(self.outcome_of(analyze, data), want)
+        # A csv result. By hand: two detections of a.wav, one of b.wav,
+        # which is a second recording where one source file is declared,
+        # one that ends before it starts, and one with a score of nan.
+        good = ["0,3,Parus major,b,0.5,a.wav", "3,6,Parus major,b,0.9,a.wav"]
+        other = "0,3,Parus major,b,0.5,b.wav"
+        back, bad = "9,6,Parus major,b,0.5,a.wav", "6,9,Parus major,b,nan,a.wav"
+        for rows, want in [
+            (good, "pass"),
+            ([*good, other], "finding"),
+            ([*good, back], "finding"),
+            ([*good, bad], ValueError),
+            ([*good, other, back, bad], ValueError),
+        ]:
+            for order in itertools.permutations(rows):
+                with self.subTest(rows=rows, order=order):
+                    table = "\n".join((self.BIRDNET_HEADER, *order)) + "\n"
+                    data = {"format": "birdnet", "table": table}
+                    data.update(source_files=1, recording={"duration_s": 60})
+                    self.assertEqual(self.outcome_of(analyze, data), want)
+
+    def test_a_row_without_a_name_takes_the_same_name_in_every_order(self):
+        # SKILL.md, "The recording of a row", step 2. By hand: the path /x
+        # has the names a.wav and b.wav, which is a finding, and the row
+        # without a name takes a.wav, which sorts first, wherever it stands.
+        # It is then a second view of selection 1 of a.wav: two events, one
+        # row collapsed and two recordings, which two source files allow.
+        # With the name of the row that stands first it would be selection
+        # 1 of b.wav in two of the six orders, and a third event.
+        analyze = load(self.NAME)
+        header = ("Selection", *self.TIMES, "File Offset (s)")
+        header += ("Begin File", "Begin Path")
+        rows = [
+            ("1", "1", "2", "1", "a.wav", "/x"),
+            ("2", "1", "2", "1", "b.wav", "/x"),
+            ("1", "1", "2", "1", "", "/x"),
+        ]
+        for order in itertools.permutations(rows):
+            with self.subTest(order=[row[4] for row in order]):
+                data = {"format": "raven", "table": self.tsv(header, *order)}
+                data.update(source_files=2, recording={"duration_s": 9})
+                output = analyze(data)
+                names = "Begin Path '/x' has 2 names in Begin File"
+                self.assert_outcome(output, "finding", names)
+                self.assertEqual(len(output["reasons"]), 1)
+                found = sorted(e["recording"] for e in output["events"])
+                self.assertEqual(found, ["a.wav", "b.wav"])
+                self.assertEqual(output["rows_collapsed"], 1)
+
+    def test_a_long_table_in_random_orders(self):
+        # By hand: selections 1 to 4 of a.wav in two views each, which
+        # agree, three rows without a selection number, and selection 9,
+        # which starts after it ends. In any order that is 4 + 3 + 1 = 8
+        # events, 4 rows collapsed and one finding. With one more row that
+        # has a word as its begin time the table is not read in any order.
+        analyze = load(self.NAME)
+        header = ("Selection", *self.TIMES, "Begin File", "File Offset (s)")
+        rows = []
+        for k in range(1, 5):
+            rows += [(str(k), str(k), str(k + 1), "a.wav", str(k))] * 2
+        rows += [("", "10", "11", "a.wav", "10")] * 3
+        rows.append(("9", "20", "19", "a.wav", "20"))
+        bad = ("5", "soon", "31", "a.wav", "30")
+        shuffled = random.Random(20261226)
+        seen = set()
+        for _ in range(300):
+            order = shuffled.sample(rows, len(rows))
+            seen.add(tuple(order))
+            data = {"format": "raven", "table": self.tsv(header, *order)}
+            data.update(source_files=1, recording={"duration_s": 60})
+            output = analyze(data)
+            self.assert_outcome(output, "finding", "start 20.000000000 s is not before")
+            self.assertEqual(len(output["reasons"]), 1)
+            self.assertEqual(len(output["events"]), 8)
+            self.assertEqual(output["rows_collapsed"], 4)
+            at = shuffled.randrange(len(order) + 1)
+            data["table"] = self.tsv(header, *order[:at], bad, *order[at:])
+            with self.assertRaisesRegex(ValueError, "Begin Time .s. is not a number"):
+                analyze(data)
+        # The loop must not pass because it tried one order 300 times.
+        self.assertGreater(len(seen), 290)
+
+    # Every character that Python takes for white space, and characters that
+    # do not show: format characters, among them the byte order mark and
+    # the zero-width space, and two control characters.
+    WHITE = [chr(code) for code in range(sys.maxunicode + 1) if chr(code).isspace()]
+    UNSEEN = ["\ufeff", "\u200b", "\u2060", "\u200e", "\u200d", "\u00ad", "\x00"]
+    UNSEEN.append("\x7f")
+    # Letters with and without marks, letters whose case folding is longer
+    # than the letter, combining marks, digits and punctuation.
+    LETTERS = list("aAeEkKs(/.-_1") + ["\u00e9", "\u00c5", "\u212b", "\u2126", "\u01c6"]
+    LETTERS += ["\u00df", "\u1e9e", "\u0130", "\ufb01", "\u1fb3", "\u03b9", "\u1e69"]
+    LETTERS += ["\u0301", "\u0308", "\u0323", "\u0345", "\u0327", "\uff28"]
+
+    def texts(self, count, alphabet):
+        """Return generated texts of up to twelve characters of an alphabet."""
+        generated = random.Random(20261226)
+        return [
+            "".join(generated.choices(alphabet, k=generated.randrange(13)))
+            for _ in range(count)
+        ]
+
+    def test_header_cells_are_compared_in_one_form(self):
+        # docs/skill-contract.md, "Text". By property, on generated texts
+        # that mix letters, combining marks, every kind of white space and
+        # characters that do not show: the form of a header cell is a fixed
+        # point, is the same for the NFC and the NFD spelling, has one
+        # space for a run of white space and none at its ends, and does not
+        # change when white space or a character that does not show is put
+        # at either end, or a character that does not show anywhere.
+        self.assertGreaterEqual(len(self.WHITE), 25)
+        for known in "\t\n\x0b\x0c\x1c\x85\u00a0\u2028\u3000":
+            self.assertIn(known, self.WHITE)
+        column = load(self.NAME).__globals__["column"]
+        generated = random.Random(4)
+        around = self.WHITE + self.UNSEEN
+        for text in self.texts(3000, self.LETTERS + self.WHITE + self.UNSEEN):
+            with self.subTest(text=text):
+                form = column(text)
+                self.assertEqual(column(form), form)
+                for spelling in ("NFC", "NFD"):
+                    other = unicodedata.normalize(spelling, text)
+                    self.assertEqual(column(other), form)
+                self.assertEqual(" ".join(form.split()), form)
+                self.assertFalse(any(c.isspace() and c != " " for c in form))
+                self.assertFalse(any(c in self.UNSEEN for c in form))
+                ends = generated.choice(around), generated.choice(around)
+                self.assertEqual(column(ends[0] + text + ends[1]), form)
+                at = generated.randrange(len(text) + 1)
+                unseen = generated.choice(self.UNSEEN)
+                self.assertEqual(column(text[:at] + unseen + text[at:]), form)
+        # By hand: case, letters and punctuation are kept.
+        written = " \ufeffHigh\u00a0\u3000Freq\t(Hz)\u200b "
+        self.assertEqual(column(written), "High Freq (Hz)")
+        self.assertEqual(column("high freq (hz)"), "high freq (hz)")
+        self.assertEqual(column("e\u0301"), "\u00e9")
+        self.assertEqual(column("\u200b \x00"), "")
+
+    def test_a_header_is_found_whatever_white_space_it_is_written_with(self):
+        # The fourth external review: a no-break space after High Freq (Hz)
+        # left the column out, and its check with it. By hand: 26000 Hz is
+        # above half of 48000 Hz, which is the one finding of line 2, and
+        # every column is carried. Each kind of white space stands at
+        # either end of the name and in place of the space inside it, and
+        # each character that does not show at either end and inside a
+        # word. A tab and the two line ends cannot stand in a cell of a
+        # tab-separated line.
+        analyze = load(self.NAME)
+        reason = "row 2: 26000.000000 Hz is above half the sample rate 48000.000000 Hz"
+        raven = (*self.TIMES, "Low Freq (Hz)")
+        in_a_line = [w for w in self.WHITE if w not in "\t\n\r"]
+        name = "High Freq (Hz)"
+        spellings = [name + "\u00a0"]
+        for w in in_a_line:
+            spellings += [name + w, w + name, name.replace(" ", w, 1)]
+            spellings += [f"{w} High {w}{w}Freq{w}(Hz) {w}"]
+        for u in self.UNSEEN:
+            spellings += [name + u, u + name, f"Hi{u}gh Freq (Hz)"]
+        for name in spellings:
+            with self.subTest(name=name):
+                table = self.tsv((*raven, name), ("1", "2", "100", "26000"))
+                data = {"format": "raven", "table": table, "source_files": 1}
+                data["recording"] = dict(self.RECORDING)
+                output = analyze(data)
+                self.assert_outcome(output, "finding")
+                self.assertEqual(output["reasons"], [reason])
+                self.assert_events(output, [self.event(2, 1.0, 2.0, 100.0, 26000.0)])
+        # A csv header in quotes may hold a tab and a line end as well. By
+        # hand: the score of the detection on the line after the header is
+        # 0.5; the header takes two lines where it holds a line end.
+        for w in self.WHITE + self.UNSEEN:
+            with self.subTest(confidence=w):
+                quoted = f'"{w}Confidence{w}"'
+                header = self.BIRDNET_HEADER.replace("Confidence", quoted)
+                data = {"format": "birdnet", "table": header + self.DETECTION}
+                data.update(source_files=1, recording=dict(self.RECORDING))
+                output = analyze(data)
+                self.assert_outcome(output, "pass")
+                self.assertEqual([e["score"] for e in output["events"]], [0.5])
+                self.assertEqual(output["columns_not_carried"], ["Common name"])
+        # label_column is compared in the same form as the header cells.
+        header = (*self.TIMES, "Call\u00a0 type\u200b", "Espe\u0301ce")
+        table = self.tsv(header, ("1", "2", "song", "tit"))
+        for label, text in [
+            ("Call type", "song"),
+            ("\ufeff Call\u3000type ", "song"),
+            ("Esp\u00e9ce", "tit"),
+            ("Espe\u0301ce\u00a0", "tit"),
+        ]:
+            with self.subTest(label_column=label):
+                output = self.convert("raven", table, label_column=label)
+                self.assert_outcome(output, "pass")
+                self.assertEqual([e["label"] for e in output["events"]], [text])
+
+    def test_a_column_named_in_another_case_is_not_left_out_in_silence(self):
+        # SKILL.md, "Text": the case of a header counts. A column whose
+        # name is one of those read but for its case, its spaces or its
+        # punctuation is not read, and the table is then not converted: the
+        # column would be left out, and the check on it with it. By hand:
+        # each name below has the letters and digits of High Freq (Hz).
+        raven = (*self.TIMES, "Low Freq (Hz)")
+        for name, form in [
+            ("high freq (hz)", "high freq (hz)"),
+            ("HIGH FREQ (HZ)", "HIGH FREQ (HZ)"),
+            ("High Freq(Hz)", "High Freq(Hz)"),
+            ("High_Freq_(Hz)", "High_Freq_(Hz)"),
+            ("HighFreq (Hz)", "HighFreq (Hz)"),
+            ("High\u200bFreq (Hz)", "HighFreq (Hz)"),
+            ("\uff28igh Freq (Hz)", "\uff28igh Freq (Hz)"),  # A fullwidth H.
+        ]:
+            with self.subTest(name=name):
+                table = self.tsv((*raven, name), ("1", "2", "100", "26000"))
+                output = self.convert("raven", table)
+                self.assert_not_read(output)
+                near = f"column {form!r} is not read: it is not 'High Freq (Hz)'"
+                self.assertEqual(output["reasons"], [near])
+        # A required column in another case is missing as well.
+        table = self.tsv(("begin time (s)", "End Time (s)"), ("1", "2"))
+        output = self.convert("raven", table)
+        self.assert_not_read(output)
+        reasons = ["missing column 'Begin Time (s)'"]
+        near = "column 'begin time (s)' is not read: it is not 'Begin Time (s)'"
+        reasons.append(near)
+        self.assertEqual(output["reasons"], reasons)
+        # So are a column of a csv result and the column that label_column
+        # names.
+        header = self.BIRDNET_HEADER.replace("File", "file")
+        output = self.convert("birdnet", header + self.DETECTION)
+        self.assert_not_read(output)
+        reasons = ["missing column 'File'"]
+        reasons.append("column 'file' is not read: it is not 'File'")
+        self.assertEqual(output["reasons"], reasons)
+        output = run(self.NAME, **self.case(label_column="call type"))
+        self.assert_not_read(output)
+        reasons = ["missing column 'call type'"]
+        reasons.append("column 'Call type' is not read: it is not 'call type'")
+        self.assertEqual(output["reasons"], reasons)
+        # A column with other letters is a column that is not carried. By
+        # hand: the row then has no high frequency, and 100 Hz passes.
+        for name in ("High Freq (kHz)", "Highest Freq (Hz)", "Peak Freq (Hz)", "", "?"):
+            with self.subTest(name=name):
+                row = ("1", "2", "100", "26000", "x")
+                output = self.convert("raven", self.tsv((*raven, name, "Note"), row))
+                self.assert_outcome(output, "pass")
+                self.assert_events(
+                    output, [self.event(2, 1.0, 2.0, 100.0)], [name, "Note"]
+                )
+        # A label column without a letter or a digit has no such form, and
+        # a blank header cell or another sign is not taken for it.
+        table = self.tsv((*self.TIMES, "#", "", "?"), ("1", "2", "song", "x", "y"))
+        output = self.convert("raven", table, label_column="#")
+        self.assert_outcome(output, "pass")
+        self.assert_events(output, [self.event(2, 1.0, 2.0, label="song")], ["", "?"])
+
+    def test_names_are_compared_in_one_form(self):
+        # docs/skill-contract.md, "Text". By property, on the same kind of
+        # generated texts: a text is read from its first character that
+        # shows to its last, and is blank when none does, where a character
+        # shows when it is printable and not a space. The form of a name is
+        # a fixed point, is the same for the NFC and the NFD spelling, and
+        # does not change with white space or a character that does not
+        # show at either end.
+        helper = load(self.NAME).__globals__
+        same, shown = helper["same"], helper["shown"]
+        generated = random.Random(5)
+        around = self.WHITE + self.UNSEEN
+        for text in self.texts(3000, self.LETTERS + around):
+            with self.subTest(text=text):
+                # Written out a second time: the places of what shows.
+                places = [
+                    at
+                    for at, c in enumerate(text)
+                    if c.isprintable() and c != " "
+                ]
+                core = text[places[0] : places[-1] + 1] if places else None
+                self.assertEqual(shown(text), core)
+                form = same(text)
+                self.assertEqual(same(form), form)
+                self.assertEqual(form is None, core is None)
+                for spelling in ("NFC", "NFD"):
+                    other = unicodedata.normalize(spelling, text)
+                    self.assertEqual(same(other), form)
+                ends = generated.choice(around), generated.choice(around)
+                self.assertEqual(same(ends[0] + text + ends[1]), form)
+                self.assertEqual(shown(ends[0] + text + ends[1]), core)
+        for text in self.texts(500, around):
+            with self.subTest(blank=text):
+                self.assertIsNone(shown(text))
+                self.assertIsNone(same(text))
+                at = generated.randrange(len(text) + 1)
+                self.assertEqual(shown(text[:at] + "a" + text[at:]), "a")
+        # By hand: case and every character between the two ends are part of
+        # a name, also one that does not show.
+        self.assertEqual(same(" cafe\u0301.wav\u3000"), "caf\u00e9.wav")
+        self.assertEqual(same("\ufeff a.wav\u200b\u00a0\u200b"), "a.wav")
+        self.assertNotEqual(same("A.wav"), same("a.wav"))
+        self.assertNotEqual(same("a\u200b.wav"), same("a.wav"))
+        self.assertIsNone(same(None))
+        self.assertEqual(shown("\u00a0a\u200b b\u200b \u2003"), "a\u200b b")
+        for blank in ("", " ", "\u00a0", "\u200b", "\ufeff", "\x00", "\u2060 \t"):
+            self.assertIsNone(shown(blank))
+
+    def test_a_cell_is_read_from_its_first_character_that_shows_to_its_last(self):
+        # SKILL.md, "How text is compared". By hand: line 3 is line 2 with
+        # white space or a character that does not show at both ends of
+        # every cell, so the two lines are two views of selection 7 that
+        # agree: one event with the cells of line 2 and one row collapsed.
+        # Every kind of white space that a tab-separated line can hold is
+        # tried, and every character of UNSEEN.
+        analyze = load(self.NAME)
+        around = [w for w in self.WHITE if w not in "\t\n\r"] + self.UNSEEN
+        self.assertGreaterEqual(len(around), 30)
+        header = ("Selection", *self.TIMES, "Low Freq (Hz)", "Channel")
+        header += ("Begin File", "Call")
+        plain = ("7", "1", "2", "100", "3", "a.wav", "song")
+        event = self.event(2, 1.0, 2.0, 100.0, None, "song", None, "a.wav", 3)
+        labels = "1\t2\tsong\n\\\t100\t200\n"
+        label = self.event(1, 1.0, 2.0, 100.0, 200.0, "song")
+        detection = ("0", "3", "Parus major", "b", "0.5", "a.wav")
+        found = self.event(2, 0.0, 3.0, None, None, "Parus major", 0.5, "a.wav")
+        for w in around:
+            with self.subTest(around=w):
+                data = {"source_files": 1, "recording": dict(self.RECORDING)}
+                row = [f"{w}{cell}{w} {w}" for cell in plain]
+                table = self.tsv(header, plain, row)
+                output = analyze(
+                    dict(data, format="raven", table=table, label_column="Call")
+                )
+                self.assert_outcome(output, "pass")
+                self.assert_events(output, [event], collapsed=1)
+                # A label file, with its frequency line, and a csv result.
+                table = "\n".join(
+                    "\t".join(f"{w} {cell}{w}" for cell in line.split("\t"))
+                    for line in labels.splitlines()
+                )
+                output = analyze(dict(data, format="audacity", table=table))
+                self.assert_outcome(output, "pass")
+                self.assert_events(output, [label])
+                table = ",".join(f"{w}{cell} {w}" for cell in detection)
+                table = self.BIRDNET_HEADER + "\n" + table
+                output = analyze(dict(data, format="birdnet", table=table))
+                self.assert_outcome(output, "pass")
+                self.assert_events(output, [found], ["Common name"])
+                # Inside a number it is part of the cell, which is then not
+                # a number: here in the begin time, the frequency and the
+                # channel of line 2.
+                for place in (1, 3, 4):
+                    bad = list(plain)
+                    bad[place] = f"1{w}0"
+                    wrong = f"^row 2: {re.escape(header[place])} is not a number: "
+                    with self.assertRaisesRegex(ValueError, wrong):
+                        analyze(dict(data, format="raven", table=self.tsv(header, bad)))
+
+    def test_an_error_shows_the_cell_and_not_what_stands_around_it(self):
+        # docs/skill-contract.md, "Cost". By hand: the cell is read from its
+        # first character that shows to its last, and that is what the error
+        # shows. The 100000 characters around it would be 600000 in the
+        # message, where a zero-width space is written as six characters.
+        analyze = load(self.NAME)
+        around = "\u200b" * 50000, "\u00a0\u200b" * 25000
+        for cell, wrong in [
+            ("1,5", "row 2: Begin Time (s) is not a number: '1,5'"),
+            (
+                "1e11",
+                "row 2: Begin Time (s) must be 0 or from 1e-300 to 1e10 in size: "
+                "'1e11'",
+            ),
+        ]:
+            with self.subTest(cell=cell):
+                table = self.tsv(self.TIMES, (cell.join(around), "2"))
+                with self.assertRaises(ValueError) as caught:
+                    analyze({"format": "raven", "table": table, "source_files": 1})
+                self.assertEqual(str(caught.exception), wrong)
+
+    def test_skill_md_counts_the_rows_that_no_source_states(self):
+        # The first gotcha of SKILL.md gives the number of rows of
+        # references/sources.md that are marked `no`, and how many of them
+        # are rules of this helper: all but the one on the decimal comma.
+        # The rows are counted here in the table itself.
+        skill = Path(__file__).resolve().parents[1] / "skills" / self.NAME
+        table = (skill / "references/sources.md").read_text(encoding="utf-8")
+        rows = [line.split("|") for line in table.splitlines() if line[:2] == "| "]
+        marks = [row[-2].strip() for row in rows[2:]]  # After the two head lines.
+        self.assertEqual({mark.split(":")[0] for mark in marks}, {"yes", "no"})
+        without = sum(mark.startswith("no") for mark in marks)
+        words = "sixteen seventeen eighteen nineteen twenty twenty-one".split()
+        count, rules = words[without - 16], words[without - 17]
+        text = (skill / "SKILL.md").read_text(encoding="utf-8")
+        said = f"- {count.capitalize()} rows of `references/sources.md` are marked"
+        self.assertIn(said + " `no`.", text)
+        self.assertIn(f"The other {rules} are rules of this helper", text)
+
+    def test_names_and_labels_in_two_spellings_are_one(self):
+        # By hand: lines 2 and 3 are two views of selection 1. The file and
+        # the label are written with one letter in NFC on line 2 and in NFD
+        # with white space around them on line 3: one recording, one
+        # event, one row collapsed and no disagreement. The event carries
+        # the cells of line 2.
+        header = ("Selection", *self.TIMES, "Begin File", "Call")
+        table = self.tsv(
+            header,
+            ("1", "1", "2", "caf\u00e9.wav", "aigu\u00eb"),
+            ("1\u2003", "1", "2", "\u3000cafe\u0301.wav\u00a0", " aigue\u0308\u2009"),
+        )
+        output = self.convert("raven", table, label_column="Call")
+        self.assert_outcome(output, "pass")
+        event = self.event(2, 1.0, 2.0, label="aigu\u00eb", recording="caf\u00e9.wav")
+        self.assert_events(output, [event], collapsed=1)
+        # A csv result of one source file: the two spellings are one
+        # recording, with white space or a zero-width space at an end as
+        # well. By hand: a name in another case, or with a zero-width space
+        # inside it, is another name, and two recordings are a finding.
+        many = "the rows are of 2 recordings, more than source_files, which is 1"
+        for second, count in [
+            ("cafe\u0301.wav", 1),
+            ("\u2003cafe\u0301.wav\u00a0", 1),
+            ("\u200bcaf\u00e9.wav\ufeff \u200b", 1),
+            ("Caf\u00e9.wav", 2),
+            ("caf\u200b\u00e9.wav", 2),
+        ]:
+            with self.subTest(second=second):
+                table = self.BIRDNET_HEADER + "\n0,3,a,b,0.5,caf\u00e9.wav\n"
+                table += f"3,6,a,b,0.5,{second}\n"
+                output = self.convert("birdnet", table)
+                if count == 1:
+                    self.assert_outcome(output, "pass")
+                else:
+                    self.assert_outcome(output, "finding")
+                    self.assertEqual(output["reasons"], [many])
+        # A name with two paths is found whatever spelling the name has. By
+        # hand: lines 2 and 3 name one file in NFC and in NFD, under the
+        # folders /A and /B.
+        paths = (*self.TIMES, "File Offset (s)", "Begin File", "Begin Path")
+        first = ("1", "2", "1", "caf\u00e9.wav", "/A/cafe\u0301.wav")
+        second = ("3", "4", "3", "cafe\u0301.wav", "/B/caf\u00e9.wav")
+        output = self.convert("raven", self.tsv(paths, first, second))
+        reason = "rows 2 and 3: Begin File 'caf\u00e9.wav' has 2 paths in Begin Path"
+        self.assert_outcome(output, "finding")
+        self.assertEqual(output["reasons"], [reason])
+        # One path in two spellings is one path, and a row without a name
+        # takes the name that stands beside its path in the other spelling.
+        # By hand: lines 2 and 3 write that one name in two spellings, and
+        # the row takes the one that sorts first, whatever line holds it:
+        # e, U+0065, is before the one letter U+00E9, so it is the spelling
+        # of line 2, which stands beside the path as line 4 spells it, and
+        # then that of line 3 when the two names change places.
+        low, high = "cafe\u0301.wav", "caf\u00e9.wav"
+        third = ("5", "6", "5", "", " /A/cafe\u0301.wav\u00a0")
+        for names in ((low, high), (high, low)):
+            with self.subTest(names=names):
+                first = ("1", "2", "1", names[0], "/A/cafe\u0301.wav")
+                second = ("3", "4", "3", names[1], "/A/caf\u00e9.wav")
+                output = self.convert("raven", self.tsv(paths, first, second, third))
+                self.assert_outcome(output, "pass")
+                found = [event["recording"] for event in output["events"]]
+                self.assertEqual(found, [*names, low])
+        # recording.name is compared in the same form. By hand: the second
+        # row names no file and is of the recording that the caller names.
+        table = self.BIRDNET_HEADER + "\n0,3,a,b,0.5,caf\u00e9.wav\n3,6,a,b,0.5,\n"
+        recording = {"name": " cafe\u0301.wav", "duration_s": 60}
+        output = self.convert("birdnet", table, recording=recording)
+        self.assert_outcome(output, "pass")
+        # A text of characters that do not show is blank wherever it stands.
+        for blank in ("\u200b", "\ufeff", "\u00a0", "\u2060\u200e", "\x00"):
+            with self.subTest(blank=blank):
+                table = self.tsv(header, ("1", "1", "2", blank, blank))
+                output = self.convert("raven", table, label_column="Call")
+                self.assert_outcome(output, "pass")
+                self.assert_events(output, [self.event(2, 1.0, 2.0)])
+                for changes in (
+                    {"label_column": blank},
+                    {"recording": {"name": blank}},
+                    {"table": blank},
+                    {"table": f"{blank}\n {blank}\n"},
+                ):
+                    with self.assertRaises(ValueError):
+                        run(self.NAME, **self.case(**changes))
+
+    def test_the_header_is_not_searched_for_each_row(self):
+        # docs/skill-contract.md, "Cost", and the fourth external review: a
+        # membership test on the header for each row made a table of wide
+        # header and short rows cost rows times columns. By construction:
+        # the header that the reader gets counts each `in` on it. By hand:
+        # it is asked for Begin File, Begin Path and File Offset (s), three
+        # times in all, however many rows the table has.
+        counts = []
+        for rows in (10, 1000):
+            helper = load(self.NAME).__globals__
+
+            class Header(list):
+                asked = 0
+
+                def __contains__(self, name):
+                    Header.asked += 1
+                    return super().__contains__(name)
+
+            def counted(*arguments, inner=helper["table_rows"]):
+                header, *rest = inner(*arguments)
+                return (Header(header), *rest)
+
+            helper["table_rows"] = counted
+            spare = [f"c{k}" for k in range(50)]
+            table = self.tsv((*self.TIMES, *spare), *[("1", "2")] * rows)
+            data = {"format": "raven", "table": table, "source_files": 1}
+            output = helper["analyze"](dict(data, recording={"duration_s": 60}))
+            self.assert_outcome(output, "pass")
+            self.assertEqual(len(output["events"]), rows)
+            counts.append(Header.asked)
+        self.assertEqual(counts, [3, 3])
+
+    def test_a_csv_field_of_many_lines_takes_no_memory_for_its_lines(self):
+        # By construction: the scientific name of line 2 is in quotes and
+        # holds 100000 line ends, so the record ends on line 100002 and the
+        # next one is line 100003. The table has about 200000 characters.
+        # A list of its lines, which a csv result has no use for, took 50
+        # bytes a line more: the limit here is 20 bytes a character.
+        name = "a\n" * 100000
+        table = f'{self.BIRDNET_HEADER}\n0.0,3.0,"{name}",b,0.5,a.wav\n'
+        table += "3.0,6.0,Parus major,b,0.5,a.wav\n"
+        tracemalloc.start()
+        try:
+            output = self.convert("birdnet", table)
+            peak = tracemalloc.get_traced_memory()[1]
+        finally:
+            tracemalloc.stop()
+        self.assertLess(peak, 4_000_000)
+        self.assert_outcome(output, "pass")
+        expected = [
+            self.event(2, 0.0, 3.0, None, None, name.strip(), 0.5, "a.wav"),
+            self.event(100003, 3.0, 6.0, None, None, "Parus major", 0.5, "a.wav"),
+        ]
+        self.assert_events(output, expected, ["Common name"])
 
     def test_missing_required_keys(self):
         self.assert_requires("format", "table", "source_files")

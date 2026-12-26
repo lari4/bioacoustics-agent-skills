@@ -22,8 +22,17 @@ item is whatever was labelled, such as one call, one clip or one segment, and it
 was fixed before the raters saw it.
 
 A rating is the label as text, or `null` where that rater gave the item no
-label. Labels are compared as written, so `song`, `Song` and `song` followed by
-a space are three labels. Bring the spelling into line first.
+label. Two labels are the same when they are the same text once both are in
+the Unicode form NFC: an accented letter written as one character and the
+same letter written with a combining mark are one label, and the output gives
+every label in NFC. Nothing else is brought into line, so `song`, `Song` and
+`song` followed by a space are three labels, and a letter of full width is
+another label than the plain letter. Bring the spelling into line first.
+
+One item carries at most 50 different labels. `disagreeing_pairs` has a row
+for each two labels that meet on an item, so one item adds at most 1225 rows,
+which is at most 24.5 for each of its ratings. The numbers of raters, of
+items and of labels in the whole table have no limit.
 
 Optionally supply `minimum_alpha`, the lowest alpha you accept, above 0 and at
 most 1. Leave it out or give `null` if you have not chosen one. The outcome is
@@ -31,10 +40,12 @@ then `undetermined`. The helper has no limit of its own.
 
 `labels` is required and may not be `null`. These are malformed: fewer than two
 raters; lists of unequal length; lists with no item; a rating that is neither
-text nor `null`; a label that is empty or blank; a `minimum_alpha` that is not a
-number, is 0 or less, or is above 1. Alpha cannot exceed 1, so a higher limit
-could never be met. Chance gives 0, so a limit of 0 or less would ask for
-nothing.
+text nor `null`; a label that is empty or blank; an item with more than 50
+different labels; a `minimum_alpha` that is not a number, is 0 or less, or is
+above 1. Alpha cannot exceed 1, so a higher limit could never be met. Chance
+gives 0, so a limit of 0 or less would ask for nothing. A label is blank when
+it holds no printable character other than a space: a no-break space, a tab,
+a zero-width space or a byte-order mark alone is no label.
 
 A rater with no rating at all is well formed, and so is an item that nobody
 rated.
@@ -97,7 +108,9 @@ when no item is used. The outcomes are:
 - `finding`: `alpha` is below `minimum_alpha`. The value compared is the
   number in the result, which is the float nearest to the exact alpha. A
   minimum copied from a result, such as 0.3888888888888889 for an alpha of
-  7/18, is therefore met by that result.
+  7/18, is therefore met by that result. The reason gives both numbers to six
+  decimal places, where two numbers that differ further on read alike: take
+  the numbers from `alpha` and from your input.
 - `undetermined`: no item has two or more ratings; the ratings of the items
   used all carry one label, so that agreement beyond chance is undefined; or
   `minimum_alpha` is not declared.
@@ -136,13 +149,14 @@ cannot show that the raters tell the labels apart.
 
 ## Gotchas
 
-- Five rows of `references/sources.md` are marked `no`. Cohen (1960), the paper
-  that defines kappa, could not be opened, so the kappa formula rests on a
-  peer-reviewed survey that presents it. That alpha and kappa have no value
+- Eight rows of `references/sources.md` are marked `no`. Cohen (1960), the
+  paper that defines kappa, could not be opened, so the kappa formula rests on
+  a peer-reviewed survey that presents it. That alpha and kappa have no value
   when only one label occurs follows from the formulas and was not read in a
   source. The plain count in `disagreeing_pairs` is this helper's own, and so
-  is the rule that alpha is compared with its minimum as the number in the
-  result.
+  are the rule that alpha is compared with its minimum as the number in the
+  result, the rule that two labels are the same in NFC and in nothing else,
+  the limit of 50 different labels on one item, and which label is blank.
 - Kappa and alpha can be low while the raters agree on nearly every item. This
   happens when one label dominates: chance alone then makes them agree on most
   items, and what is left measures agreement on the rare label. Two raters who

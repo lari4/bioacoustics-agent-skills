@@ -7,6 +7,7 @@ tests/test_input_checks.py.
 
 import math
 import random
+import unicodedata
 from collections import Counter
 from fractions import Fraction
 from itertools import permutations
@@ -641,7 +642,7 @@ class InterAnnotatorAgreementTests(InputCheckTests):
         self.assertEqual(again, output)
         self.assertEqual(len(added), 0)
 
-    def test_labels_are_compared_as_written(self):
+    def test_case_and_spaces_make_another_label(self):
         # A capital letter or a space makes another label. By hand: the ratings
         # of items 1 and 3 differ, one pair each, and those of item 2 match:
         # 2 matching ratings of 6, an observed agreement of 1/3.
@@ -651,6 +652,194 @@ class InterAnnotatorAgreementTests(InputCheckTests):
             output["disagreeing_pairs"], [["Song", "song", 1], ["call", "call ", 1]]
         )
         self.assertEqual(output["observed_agreement"], 1 / 3)
+
+    def test_two_unicode_spellings_are_one_label(self):
+        # By the Unicode Character Database: the letter a with a tilde is the
+        # code point U+00E3, or the letter a followed by the combining tilde
+        # U+0303, and the two are the same text. By hand: the raters then
+        # agree on both clips, so no pair differs, the observed agreement is
+        # 1, and with two labels in equal numbers alpha and kappa are 1.
+        composed, decomposed = "S\u00e3o", "Sa\u0303o"
+        self.assertNotEqual(composed, decomposed)
+        self.assertEqual(unicodedata.normalize("NFC", decomposed), composed)
+        labels = {"x": [composed, "call"], "y": [decomposed, "call"]}
+        output = run(self.NAME, labels=labels, minimum_alpha=1)
+        self.assert_outcome(output, "pass")
+        self.assertEqual((output["alpha"], output["cohen_kappa"]), (1.0, 1.0))
+        self.assertEqual(output["disagreeing_pairs"], [])
+        # A label is reported in NFC, whichever spelling the raters used. By
+        # hand: one clip, two ratings that differ, one pair.
+        for first in (composed, decomposed):
+            output = run(self.NAME, labels={"x": [first], "y": ["call"]})
+            self.assertEqual(output["disagreeing_pairs"], [["S\u00e3o", "call", 1]])
+        # The accent itself makes another label, and so does a capital.
+        labels = {"x": [composed, "Sao"], "y": ["Sao", "sao"]}
+        output = run(self.NAME, labels=labels)
+        self.assertEqual(
+            output["disagreeing_pairs"], [["Sao", "S\u00e3o", 1], ["Sao", "sao", 1]]
+        )
+        # Only what Unicode defines as the same text is one label. A letter
+        # of full width and a ligature are other code points with a look of
+        # their own, so they are other labels than A and fi.
+        labels = {"x": ["\uff21", "\ufb01"], "y": ["A", "fi"]}
+        output = run(self.NAME, labels=labels)
+        self.assertEqual(
+            output["disagreeing_pairs"], [["A", "\uff21", 1], ["fi", "\ufb01", 1]]
+        )
+
+    def test_generated_labels_in_either_unicode_form(self):
+        # Property, on 150 invented tables: the result is the same whether
+        # the labels are written in NFC, in NFD or each rating in one of the
+        # two at random, and alpha is the one that exact_alpha gives for the
+        # NFC labels, pair by pair and without the helper.
+        rng = random.Random(61)
+        marks = "\u0301\u0303\u0308\u0323\u0327\u0345\u031b"
+        letters = "aeoAE\u03b1\u00e9\u00c5\u212b\uac01\u1fb3\u01f0"
+
+        def label():
+            text = ""
+            for _ in range(rng.randint(1, 3)):
+                text += rng.choice(letters)
+                text += "".join(rng.choices(marks, k=rng.randint(0, 2)))
+            return unicodedata.normalize("NFC", text)
+
+        both = 0
+        for _ in range(150):
+            pool = [label() for _ in range(rng.randint(2, 4))]
+            raters, items = rng.randint(2, 4), rng.randint(2, 7)
+            table = {
+                f"r{r}": [rng.choice(pool + [None]) for _ in range(items)]
+                for r in range(raters)
+            }
+            want, agreement, used = exact_alpha(table)
+            first = run(self.NAME, labels=table)
+            self.assertEqual(first["items_used"], used)
+            self.assertEqual(first["alpha"], None if want is None else float(want))
+            got = None if agreement is None else float(agreement)
+            self.assertEqual(first["observed_agreement"], got)
+            for form in ("NFD", "mixed"):
+                other = {
+                    rater: [
+                        x
+                        and unicodedata.normalize(
+                            "NFD" if form == "NFD" or rng.random() < 0.5 else "NFC", x
+                        )
+                        for x in row
+                    ]
+                    for rater, row in table.items()
+                }
+                both += other != table
+                self.assertEqual(run(self.NAME, labels=other), first, (form, table))
+        # Most tables were written in two ways that differ.
+        self.assertGreater(both, 150)
+
+    def test_a_rating_that_shows_nothing_is_blank(self):
+        # A no-break space, a zero-width space, a byte-order mark, a word
+        # joiner, a soft hyphen, a line separator and a control character
+        # print nothing, so a rating of them is blank, like one of spaces.
+        good = ["song", "call"]
+        for blank in (
+            *("\u00a0", "\u200b", "\ufeff", "\u2060", "\u00ad", "\u2028", "\x00"),
+            *("\u3000", " \u200b\t\u00a0 ", "\u200e\u200f"),
+        ):
+            self.assertFalse(any(c.isprintable() and c != " " for c in blank))
+            with self.subTest(blank=blank):
+                with self.assertRaises(ValueError):
+                    run(self.NAME, labels={"x": good, "y": ["song", blank]})
+        # With one printable character it is a label, kept as it was written.
+        output = run(self.NAME, labels={"x": ["a"], "y": ["\u200ba"]})
+        self.assertEqual(output["disagreeing_pairs"], [["a", "\u200ba", 1]])
+
+    def test_most_different_labels_on_one_item(self):
+        # The limit that SKILL.md states: 50 different labels on one item.
+        # By hand, for 50 raters who each give clip 1 a label of their own
+        # and all give clip 2 the label x: clip 1 has no pair of ratings
+        # that agrees and clip 2 only such pairs, which is 50 of the 100
+        # ratings, so the observed agreement is 1/2. Each two labels of clip
+        # 1 are one pair: 50 * 49 / 2 = 1225 pairs, each counted once. Among
+        # all 100 ratings the ordered pairs that agree are the 50 * 49 of x,
+        # so chance agreement is 2450 / (100 * 99) = 49/198 and
+        # alpha = (1/2 - 49/198) / (1 - 49/198) = (50/198) / (149/198) = 50/149.
+        def table(count, shared=0):
+            raters = {f"r{n:02d}": [f"l{n:02d}", "x"] for n in range(count)}
+            for n in range(shared):  # More raters who repeat a label of clip 1.
+                raters[f"s{n:02d}"] = [f"l{n:02d}", "x"]
+            return raters
+
+        output = run(self.NAME, labels=table(50), minimum_alpha=0.5)
+        self.assert_outcome(output, "finding")
+        self.assertEqual(output["observed_agreement"], 0.5)
+        self.assertEqual(output["alpha"], 50 / 149)
+        pairs = output["disagreeing_pairs"]
+        self.assertEqual(len(pairs), 1225)
+        self.assertEqual({count for _, _, count in pairs}, {1})
+        self.assertEqual(len({(a, b) for a, b, _ in pairs}), 1225)
+        # One label more on that clip is malformed, wherever the clip stands.
+        with self.assertRaisesRegex(ValueError, "item 1 has more than 50 different"):
+            run(self.NAME, labels=table(51))
+        swapped = {rater: row[::-1] for rater, row in table(51).items()}
+        with self.assertRaisesRegex(ValueError, "item 2 has more than 50 different"):
+            run(self.NAME, labels=swapped)
+        # The limit is on the labels of one item, not on the raters: 60
+        # raters with 50 labels are accepted, and so are 51 raters of whom
+        # two wrote one label in two Unicode forms, and a missing rating.
+        self.assertEqual(run(self.NAME, labels=table(50, 10))["items_used"], 2)
+        forms = table(51)
+        forms["r00"][0], forms["r50"][0] = "S\u00e3o", "Sa\u0303o"
+        self.assertEqual(run(self.NAME, labels=forms)["items_used"], 2)
+        missing = table(51)
+        missing["r50"][0] = None
+        self.assertEqual(run(self.NAME, labels=missing)["items_used"], 2)
+        self.assert_command_rejects(
+            {"labels": table(51)}, "item 1 has more than 50 different labels"
+        )
+
+    def test_ends_of_the_range_of_the_minimum(self):
+        # The range that SKILL.md states: above 0 and at most 1. By hand, in
+        # FOUR_FIFTHS: alpha is 0.8, so it meets the smallest minimum a float
+        # holds and fails a minimum of 1.
+        labels = self.FOUR_FIFTHS
+        for minimum, outcome in ((5e-324, "pass"), (1, "finding"), (1.0, "finding")):
+            with self.subTest(minimum=minimum):
+                output = run(self.NAME, labels=labels, minimum_alpha=minimum)
+                self.assert_outcome(output, outcome)
+        for minimum in (0, 0.0, -0.0, -5e-324, 1.0000000000000002, 2):
+            with self.subTest(minimum=minimum):
+                with self.assertRaisesRegex(ValueError, "above 0 and at most 1"):
+                    run(self.NAME, labels=labels, minimum_alpha=minimum)
+
+    def test_generated_tables_in_random_orders(self):
+        # Property, on 60 invented tables in 6 random orders each: the whole
+        # result is the same for every order of the raters and of the items.
+        # With two raters and no missing rating kappa is there as well.
+        rng = random.Random(62)
+        kappas = 0
+        for _ in range(60):
+            raters, items = rng.randint(2, 5), rng.randint(1, 9)
+            pool = ["song", "call", "noise", "Song", None][: rng.randint(2, 5)]
+            table = {
+                f"r{r}": [rng.choice(pool) for _ in range(items)] for r in range(raters)
+            }
+            first = run(self.NAME, labels=table, minimum_alpha=0.5)
+            kappas += first["cohen_kappa"] is not None
+            for _ in range(6):
+                names = list(table)
+                order = list(range(items))
+                rng.shuffle(names)
+                rng.shuffle(order)
+                other = {name: [table[name][n] for n in order] for name in names}
+                again = run(self.NAME, labels=other, minimum_alpha=0.5)
+                self.assertEqual(again, first, (table, other))
+        self.assertGreater(kappas, 5)
+        # A rating that is malformed is malformed wherever it stands.
+        good = {"x": ["song", "call", "song"], "y": ["song", "song", "call"]}
+        for rater in good:
+            for place in range(3):
+                bad = {name: list(row) for name, row in good.items()}
+                bad[rater][place] = 7
+                with self.subTest(rater=rater, place=place):
+                    with self.assertRaises(ValueError):
+                        run(self.NAME, labels=bad)
 
     def test_malformed_labels(self):
         good = ["song", "call"]

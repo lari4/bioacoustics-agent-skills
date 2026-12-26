@@ -7,6 +7,15 @@ from fractions import Fraction
 from pathlib import Path
 
 
+# A time is 0 or from 1e-12 s to 1e10 s in size, and so is the limit. A float
+# is written with at most 17 significant digits, so every time is a whole
+# multiple of 1e-28 s. For n pairs the slope is then at most 2e38 * n in
+# size, and a residual that is not 0 is at least 2.5e-105 / n**3 s. Up to
+# 1e14 pairs no number of the output is beyond a float, and the variance of
+# the residuals is 0 or a float with all its digits.
+RANGE = "0, or from 1e-12 to 1e10 in size"
+
+
 def check(ok, message):
     if not ok:
         raise ValueError(message)
@@ -20,17 +29,9 @@ def exact(x, name):
     written as 0.2. str() gives the shortest decimal that reads back as the same
     float.
     """
-    # The largest float is the bound, so an integer beyond a float fails too.
-    ok = type(x) in (float, int) and abs(x) <= sys.float_info.max
-    check(ok, f"{name} must be a finite number")
+    ok = type(x) in (float, int) and (x == 0 or 1e-12 <= abs(x) <= 1e10)
+    check(ok, f"{name} must be a number that is {RANGE}")
     return Fraction(str(x))
-
-
-def as_float(value):
-    try:
-        return float(value)
-    except OverflowError:
-        raise ValueError("the times are too far apart to report") from None
 
 
 def fit(xs, ys):
@@ -76,10 +77,10 @@ def analyze(d):
     else:
         # xs is 0 at the first event, so the intercept is the offset there.
         intercept, slope, residuals = fit(xs, ys)
-        offset = as_float(intercept)
+        offset = float(intercept)
         # Rounded as a fraction: the drift that is judged is the one reported.
         ppm = round((slope - 1) * 10**6, 6)
-        drift = as_float(ppm)
+        drift = float(ppm)
         if ppm <= -(10**6):
             # The rate, 1 + drift_ppm / 1e6, is the divisor of a conversion.
             still = "the other clock does not advance, so no time can be converted"
@@ -87,28 +88,24 @@ def analyze(d):
         if len(pairs) == 2:
             unknown.append("2 pairs fix the line and leave no residual to check")
         else:
-            each = [as_float(r) for r in residuals]
+            each = [float(r) for r in residuals]
             worst_exact = max(abs(r) for r in residuals)
-            worst = as_float(worst_exact)
+            worst = float(worst_exact)
             # The divisor is the number of pairs less the two fitted parameters.
             variance = sum(r * r for r in residuals) / (len(pairs) - 2)
-            # A float may hold the root of a variance that it does not hold.
-            # The root is taken of the variance times a power of 4, near 1.
-            bits = variance.denominator.bit_length() - variance.numerator.bit_length()
-            scaled = Fraction(math.sqrt(variance * Fraction(4) ** (bits // 2)))
-            deviation = as_float(scaled / Fraction(2) ** (bits // 2))
+            deviation = math.sqrt(variance)  # Of the float nearest to it.
     if worst is not None and limit is not None and worst_exact > limit:
         # Nine decimals: a residual of less than a microsecond is still told
         # apart from its limit.
         findings.append(
-            f"worst residual {worst:.9f} s exceeds max_residual_s {as_float(limit):.9f}"
+            f"worst residual {worst:.9f} s exceeds max_residual_s {float(limit):.9f}"
         )
     if limit is None:
         unknown.append("max_residual_s is not declared, so no residual was judged")
     return dict(
         outcome="finding" if findings else "undetermined" if unknown else "pass",
         reasons=findings + unknown,
-        span_s=as_float(span),
+        span_s=float(span),
         offset_at_first_event_s=offset,
         drift_ppm=drift,
         residuals_s=each,

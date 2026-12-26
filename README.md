@@ -137,7 +137,7 @@ missing or you declared no limit. It is a result, and it is not a pass.
 
 | Skill | What it does |
 | --- | --- |
-| [recorder-clock-alignment](skills/recorder-clock-alignment/SKILL.md) | Estimate the offset and drift between two recorder clocks from shared sync events. |
+| [recorder-clock-alignment](skills/recorder-clock-alignment/SKILL.md) (sources pending) | Estimate the offset and drift between two recorder clocks from shared sync events. |
 | [tdoa-localization](skills/tdoa-localization/SKILL.md) (sources pending) | Locate a sound source from arrival times at several sensors and check that the time differences are physically possible. |
 | [acoustic-units-and-calibration](skills/acoustic-units-and-calibration/SKILL.md) (sources pending) | Convert digital full-scale levels to calibrated sound levels with explicit references, or name the missing calibration constant. |
 | [annotation-format-conversion](skills/annotation-format-conversion/SKILL.md) (sources pending) | Convert Raven, Audacity or BirdNET annotation tables to one event format and flag rows that cannot be right. |

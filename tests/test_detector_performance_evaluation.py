@@ -5,8 +5,10 @@ published example, or an independent calculation. The scaffold is in
 tests/test_input_checks.py.
 """
 
+import itertools
 import math
 import random
+import unicodedata
 from collections import Counter
 from fractions import Fraction
 
@@ -16,6 +18,7 @@ from test_input_checks import (
     InputCheckTests,
     example_input,
     example_output,
+    load,
     run,
 )
 
@@ -513,35 +516,71 @@ class DetectorPerformanceEvaluationTests(InputCheckTests):
         detections = [event(1, 4, score=0.9), event(2, 4, score=0.8)]
         output = self.evaluate(reference, detections, match=match)
         self.assertEqual(self.counts(output["pooled"]), [1, 1, 1])
-        # The detection 1-3 has IoU 1/3 with both events and takes the one
-        # that is listed first. The detection 0-2 then finds its event taken.
+        # By hand: the detection 1-3 has IoU 1/3 with both events and takes
+        # the one that starts earlier, 0-2, wherever it is listed. The
+        # detection 0-2 then finds its event taken and shares no time with
+        # the other: 1 true, 1 false, 1 missed. Taking the event that is
+        # listed first would give 2 true with the event 2-4 listed first.
         detections = [event(1, 3, score=0.9), event(0, 2, score=0.8)]
-        output = self.evaluate(reference, detections, match=match)
-        self.assertEqual(self.counts(output["pooled"]), [1, 1, 1])
-        # By hand: with the event 2-4 listed first the detection 1-3 takes that
-        # one, and the detection 0-2 finds its own event free: 2 true.
-        output = self.evaluate(reference[::-1], detections, match=match)
-        self.assertEqual(self.counts(output["pooled"]), [2, 0, 0])
+        for listed in (reference, reference[::-1]):
+            with self.subTest("equal overlaps, starts differ", listed=listed):
+                output = self.evaluate(listed, detections, match=match)
+                self.assertEqual(self.counts(output["pooled"]), [1, 1, 1])
+        # By hand: the events 0-2 and 0-8 start together. The detection 0-4
+        # has IoU 2/4 with the first and 4/8 with the second, 1/2 both, and
+        # takes the one that ends earlier, 0-2. A second detection on 0-8
+        # then finds that event free: 2 true. A second detection on 0-2
+        # finds its event taken and has IoU 2/8 with the other, below the
+        # threshold of 0.3: 1 true, 1 false, 1 missed.
+        match = {"method": "iou", "threshold": 0.3}
+        reference = [event(0, 2), event(0, 8)]
+        first = event(0, 4, score=0.9)
+        for second, want in [(event(0, 8), [2, 0, 0]), (event(0, 2), [1, 1, 1])]:
+            for listed in (reference, reference[::-1]):
+                with self.subTest("equal overlaps and starts", second=second):
+                    detections = [first, dict(second, score=0.8)]
+                    output = self.evaluate(listed, detections, match=match)
+                    self.assertEqual(self.counts(output["pooled"]), want)
 
-    def test_equal_scores_are_taken_in_input_order(self):
+    def test_equal_scores_are_taken_by_start_and_then_by_end(self):
         event = self.event
         match = {"method": "iou", "threshold": 0.2}
         reference = [event(0, 2), event(2, 4)]
+
+        def pooled(*detections):
+            output = self.evaluate(reference, list(detections), match=match)
+            return self.counts(output["pooled"])
+
         # By hand: the wide detection 0.5-3 has IoU 1.5 / 3 = 1/2 with the
         # event 0-2 and 1 / 3.5 = 2/7 with the event 2-4. The narrow one
-        # fits the event 0-2 alone. If the wide one goes first it takes the
-        # event 0-2 and the narrow one is false. If the narrow one goes
-        # first, the wide one takes the event 2-4.
+        # fits the event 0-2 alone. With one score the narrow one goes first,
+        # because it starts earlier: it takes the event 0-2 and the wide one
+        # takes the event 2-4, 2 true, in either order of the input. Taking
+        # them in input order gives 1 true with the wide one listed first.
         wide, narrow = event(0.5, 3, score=0.7), event(0, 2, score=0.7)
-        output = self.evaluate(reference, [wide, narrow], match=match)
-        self.assertEqual(self.counts(output["pooled"]), [1, 1, 1])
-        output = self.evaluate(reference, [narrow, wide], match=match)
-        self.assertEqual(self.counts(output["pooled"]), [2, 0, 0])
-        # A higher score goes first wherever it is in the input.
+        self.assertEqual(pooled(wide, narrow), [2, 0, 0])
+        self.assertEqual(pooled(narrow, wide), [2, 0, 0])
+        # By hand: a wide detection from -0.5 to 3 starts before the narrow
+        # one and goes first. Its IoU is 2 / 3.5 = 4/7 with the event 0-2 and
+        # 1 / 4.5 = 2/9 with the event 2-4, so it takes the event 0-2. The
+        # narrow one finds that event taken and shares no time with the
+        # other: 1 true, 1 false, 1 missed, in either order.
+        early = event(-0.5, 3, score=0.7)
+        self.assertEqual(pooled(early, narrow), [1, 1, 1])
+        self.assertEqual(pooled(narrow, early), [1, 1, 1])
+        # By hand: two detections start at 0 with one score, and the one that
+        # ends earlier goes first. The detection 0-2 takes the event 0-2, and
+        # the detection 0-5 takes the event 2-4 with IoU 2/5: 2 true. With
+        # the long one first it would have IoU 2/5 with both events, take the
+        # event 0-2, and leave the short one without an event.
+        long = event(0, 5, score=0.7)
+        self.assertEqual(pooled(long, narrow), [2, 0, 0])
+        self.assertEqual(pooled(narrow, long), [2, 0, 0])
+        # A higher score goes first wherever it is in the input. By hand: the
+        # wide detection takes the event 0-2, and the narrow one has none.
         wide = event(0.5, 3, score=0.8)
-        for detections in ([wide, narrow], [narrow, wide]):
-            output = self.evaluate(reference, detections, match=match)
-            self.assertEqual(self.counts(output["pooled"]), [1, 1, 1])
+        self.assertEqual(pooled(wide, narrow), [1, 1, 1])
+        self.assertEqual(pooled(narrow, wide), [1, 1, 1])
 
     def test_other_recordings_and_labels_never_match(self):
         event = self.event
@@ -755,15 +794,435 @@ class DetectorPerformanceEvaluationTests(InputCheckTests):
         self.assertGreater(sum(defined), 60)
         self.assertLess(sum(defined), len(defined))
 
-    def test_order_of_the_input_does_not_matter_without_ties(self):
-        # Property: the worked example has no equal scores and no equal
-        # overlaps, so the order of the events changes nothing.
-        want = run(self.NAME, **self.case())
-        data = self.case()
-        reordered = self.case(
-            reference=data["reference"][::-1], detections=data["detections"][::-1]
+    def test_the_order_of_the_input_never_matters(self):
+        analyze = load(self.NAME)
+        event = self.event
+        rules = [
+            {"method": "iou", "threshold": 0.2},
+            {"method": "onset_offset", "onset_tolerance_s": 1, "offset_tolerance_s": 4},
+        ]
+        # Property: every order of the two lists gives the same output. The
+        # events hold each kind of tie: detections with one score, with one
+        # score and one start, and two that are equal; reference events with
+        # the same IoU for one detection, and two that are equal.
+        reference = [event(0, 2), event(2, 4), event(0, 8), event(2, 4)]
+        detections = [
+            event(1, 3, score=0.7),
+            event(0, 4, score=0.7),
+            event(0, 2, score=0.7),
+            event(1, 3, score=0.7),
+        ]
+        for rule in rules:
+            data = self.case(reference=reference, detections=detections, match=rule)
+            want = analyze(data)
+            for first in itertools.permutations(reference):
+                for second in itertools.permutations(detections):
+                    data.update(reference=list(first), detections=list(second))
+                    self.assertEqual(analyze(data), want, (first, second))
+        # The same on random events of whole seconds, where ties are common,
+        # in five random orders each.
+        rng = random.Random(14)
+        for number in range(300):
+            rows = [
+                [
+                    event(
+                        start := rng.randint(0, 5),
+                        start + rng.randint(1, 3),
+                        rng.choice(["song", "song", "call"]),
+                        rng.choice([0.5, 0.7]) if scored else None,
+                        rng.choice(["a.wav", "a.wav", "b.wav"]),
+                    )
+                    for _ in range(rng.randint(0, 7))
+                ]
+                for scored in (False, True)
+            ]
+            data = self.case(match=rng.choice(rules))
+            data.update(reference=rows[0], detections=rows[1])
+            want = analyze(data)
+            for _ in range(5):
+                shuffled = [rng.sample(row, len(row)) for row in rows]
+                data.update(reference=shuffled[0], detections=shuffled[1])
+                self.assertEqual(analyze(data), want, (number, shuffled))
+
+    def test_a_malformed_event_is_malformed_wherever_it_stands(self):
+        event = self.event
+        good = event(1, 2, score=0.9)
+        for label, bad in [
+            ("a time outside its range", dict(good, end_s=1e11)),
+            ("a start at the end", dict(good, start_s=2)),
+            ("a blank label", dict(good, label="\u00a0")),
+            ("a score outside its range", dict(good, score=-1e13)),
+            ("a channel below zero", dict(good, channel=-1)),
+        ]:
+            for key in ("reference", "detections"):
+                for place in range(5):
+                    with self.subTest(label, key=key, place=place):
+                        rows = [dict(good, start_s=n / 10) for n in range(4)]
+                        rows.insert(place, bad)
+                        data = self.case(**{key: rows})
+                        text = f"^{key} {place + 1}: "
+                        with self.assertRaisesRegex(ValueError, text):
+                            run(self.NAME, **data)
+
+    def test_both_ends_of_each_range(self):
+        # The ranges are those of the Input contract in SKILL.md. For each,
+        # the last number inside is accepted and the first one outside is
+        # malformed, with a message that names the key and the range.
+        analyze = load(self.NAME)
+        after, event = math.nextafter, self.event
+        good = event(1, 2, score=0.9)
+        tolerances = {"onset_tolerance_s": 1, "offset_tolerance_s": 1}
+
+        def in_event(key):
+            return lambda value: {"detections": [good, dict(good, **{key: value})]}
+
+        def in_match(key):
+            if key == "threshold":
+                return lambda value: {"match": {"method": "iou", "threshold": value}}
+            return lambda value: {
+                "match": {"method": "onset_offset", **tolerances, key: value}
+            }
+
+        def setting(key):
+            return lambda value: {key: value}
+
+        seconds, score, hertz = (
+            f"must be a number, at most {size} in size$"
+            for size in ("1e10", "1e12", "1e9")
         )
-        self.assertEqual(run(self.NAME, **reordered), want)
+        tolerance = "must be a number, from 0 to 1e10$"
+        unit = "must be a number, above 0 and at most 1$"
+        whole = "must be a whole number from 0 to 1e15$"
+        beyond = {size: after(size, math.inf) for size in (1e9, 1e10, 1e12)}
+        for name, build, inside, outside, message in [
+            (
+                "detections 2: start_s",
+                in_event("start_s"),
+                [-1e10, -(10**10)],
+                [-beyond[1e10], -(10**10) - 1, -1e308, -(10**400)],
+                seconds,
+            ),
+            (
+                "detections 2: end_s",
+                in_event("end_s"),
+                [1e10, 10**10],
+                [beyond[1e10], 10**10 + 1, 1e308, 10**400],
+                seconds,
+            ),
+            (
+                "detections 2: score",
+                in_event("score"),
+                [-1e12, 1e12, -(10**12), 10**12],
+                [-beyond[1e12], beyond[1e12], 10**12 + 1, -(10**12) - 1, 10**400],
+                score,
+            ),
+            (
+                "score_threshold",
+                setting("score_threshold"),
+                [-1e12, 1e12, 10**12],
+                [-beyond[1e12], beyond[1e12], 10**12 + 1, -(10**400)],
+                score,
+            ),
+            (
+                "detections 2: low_hz",
+                in_event("low_hz"),
+                [-1e9, 1e9, 10**9],
+                [-beyond[1e9], beyond[1e9], 10**9 + 1],
+                hertz,
+            ),
+            (
+                "detections 2: high_hz",
+                in_event("high_hz"),
+                [-1e9, 1e9, -(10**9)],
+                [-beyond[1e9], beyond[1e9], -(10**9) - 1],
+                hertz,
+            ),
+            (
+                "detections 2: channel",
+                in_event("channel"),
+                [0, 10**15],
+                [-1, 10**15 + 1, 10**400],
+                whole,
+            ),
+            (
+                "detections 2: source_row",
+                in_event("source_row"),
+                [0, 10**15],
+                [-1, 10**15 + 1],
+                whole,
+            ),
+            (
+                "match.onset_tolerance_s",
+                in_match("onset_tolerance_s"),
+                [0, 0.0, 1e10, 10**10],
+                [-5e-324, beyond[1e10], 10**10 + 1],
+                tolerance,
+            ),
+            (
+                "match.offset_tolerance_s",
+                in_match("offset_tolerance_s"),
+                [0, 5e-324, 1e10],
+                [-5e-324, -1, beyond[1e10]],
+                tolerance,
+            ),
+            (
+                "match.threshold",
+                in_match("threshold"),
+                [5e-324, 1, 1.0],
+                [0, 0.0, -5e-324, after(1, 2), 2],
+                unit,
+            ),
+            (
+                "confidence_level",
+                setting("confidence_level"),
+                [5e-324, after(1, 0)],
+                [0, 0.0, 1, 1.0, after(1, 2)],
+                "must be a number, above 0 and below 1$",
+            ),
+            (
+                "minimum_precision",
+                setting("minimum_precision"),
+                [5e-324, 1, 1.0],
+                [0, 0.0, after(1, 2)],
+                unit,
+            ),
+            (
+                "minimum_recall",
+                setting("minimum_recall"),
+                [5e-324, 1],
+                [0, -5e-324, after(1, 2), 2],
+                unit,
+            ),
+        ]:
+            for value in inside:
+                with self.subTest(name, inside=value):
+                    self.assert_form(analyze(self.case(**build(value))))
+            for value in outside:
+                with self.subTest(name, outside=value):
+                    with self.assertRaisesRegex(ValueError, f"^{name} {message}"):
+                        analyze(self.case(**build(value)))
+        # By hand: an event as long as the range of a time, found by a
+        # detection with the same bounds: 1 true.
+        whole_range = event(-1e10, 1e10)
+        output = self.evaluate([whole_range], [dict(whole_range, score=0.9)])
+        self.assertEqual(self.counts(output["pooled"]), [1, 0, 0])
+
+    def test_times_that_differ_in_the_last_digit_are_different(self):
+        # The ranges have no smallest size. By hand, with an IoU threshold of
+        # 1 only a detection with the bounds of the reference event matches.
+        # 0.30000000000000004 is the float of 0.1 + 0.2, and 5.5e-17 is the
+        # kind of residue that such a sum leaves at zero.
+        event = self.event
+        reference = [event(0, 0.3)]
+        for start, end, want in [
+            (0, 0.3, [1, 0, 0]),
+            (0, 0.30000000000000004, [0, 1, 1]),
+            (5.5e-17, 0.3, [0, 1, 1]),
+            (-5e-324, 0.3, [0, 1, 1]),
+        ]:
+            with self.subTest(start=start, end=end):
+                output = self.evaluate(
+                    reference,
+                    [event(start, end, score=0.9)],
+                    match={"method": "iou", "threshold": 1},
+                )
+                self.assertEqual(self.counts(output["pooled"]), want)
+        # By hand, under the other rule: an onset that is 5.5e-17 s late is
+        # outside a tolerance of 0 and of 5.4e-17 s, and inside one of
+        # 5.5e-17 s.
+        for onset, want in [(0, [0, 1, 1]), (5.4e-17, [0, 1, 1]), (5.5e-17, [1, 0, 0])]:
+            with self.subTest(onset=onset):
+                rule = {"onset_tolerance_s": onset, "offset_tolerance_s": 0}
+                output = self.evaluate(
+                    reference,
+                    [event(5.5e-17, 0.3, score=0.9)],
+                    match=dict(rule, method="onset_offset"),
+                )
+                self.assertEqual(self.counts(output["pooled"]), want)
+
+    def test_two_unicode_spellings_are_one_name(self):
+        analyze = load(self.NAME)
+        event = self.event
+        nfc, nfd = (
+            lambda text, form=form: unicodedata.normalize(form, text)
+            for form in ("NFC", "NFD")
+        )
+        # Property, on generated names: an event named in NFD and a detection
+        # named in NFC are in one recording and have one label, so the
+        # detection is true, and both names are reported once, in NFC. The
+        # names mix letters with and without a composed form, letters whose
+        # case folding is longer than the letter, combining marks in any
+        # order, and spaces of several kinds.
+        letters = "aeoAO\u00e9\u00c5\u01c6\u1e9b\u212b\u2126\u00df\u0149\ufb01\u0390"
+        marks = "\u0301\u0308\u0323\u0345\u0327\u031b"
+        spaces = " \u00a0\u2003\u3000\t\u200b"
+        rng = random.Random(15)
+        differing = 0
+        for number in range(300):
+            kinds = [letters, letters, marks, marks, spaces]
+            name = "x" + "".join(
+                rng.choice(rng.choice(kinds)) for _ in range(rng.randint(1, 8))
+            )
+            differing += nfc(name) != nfd(name)
+            # The form is a fixed point.
+            self.assertEqual(nfc(nfc(name)), nfc(name))
+            data = self.case(
+                reference=[event(1, 2, nfd(name), recording=nfd(name))],
+                detections=[event(1, 2, nfc(name), 0.9, nfc(name))],
+            )
+            with self.subTest(number, name=name):
+                output = analyze(data)
+                self.assertEqual(self.counts(output["pooled"]), [1, 0, 0])
+                self.assertEqual(list(output["labels"]), [nfc(name)])
+                self.assertEqual(list(output["recordings"]), [nfc(name)])
+                # The name as it was generated, in neither form, is the same
+                # name again.
+                data["detections"][0].update(label=name, recording=name)
+                self.assertEqual(analyze(data), output)
+        # The loop must not pass because the two forms were the same.
+        self.assertGreater(differing, 100)
+        # Case and spaces are kept, and so is a letter that only looks the
+        # same. By construction: nine labels on one second, and a detection
+        # of the first one alone: nine labels, 1 true and 8 missed.
+        names = ["song", "Song", "SONG", "song ", " song", "so ng"]
+        names += ["so\u00a0ng", "\u017fong", "\uff53ong"]
+        output = self.evaluate(
+            [event(1, 2, name) for name in names], [event(1, 2, "song", 0.9)]
+        )
+        self.assertEqual(sorted(output["labels"]), sorted(names))
+        self.assertEqual(self.counts(output["pooled"]), [1, 0, 8])
+        self.assertEqual(self.counts(output["labels"]["song"]), [1, 0, 0])
+
+    def test_a_name_without_a_printable_character_is_blank(self):
+        analyze = load(self.NAME)
+        good = self.event(1, 2, score=0.9)
+        # Spaces of every kind, control and format characters, a character
+        # for private use and half of a surrogate pair: none is printable.
+        unseen = " \t\n\r\u00a0\u2003\u3000\u2028\u200b\ufeff\u00ad"
+        unseen += "\x00\x1f\x7f\ue000\ud800"
+        for ch in unseen:
+            self.assertTrue(ch == " " or not ch.isprintable(), repr(ch))
+        rng = random.Random(16)
+        for number in range(100):
+            blank = "".join(rng.choice(unseen) for _ in range(rng.randint(0, 6)))
+            place = rng.randint(0, len(blank))
+            for key in ("recording", "label"):
+                for rows in ("reference", "detections"):
+                    with self.subTest(number, blank=blank, key=key, rows=rows):
+                        data = self.case(**{rows: [good, dict(good, **{key: blank})]})
+                        text = f"^{rows} 2: {key} must be non-empty text$"
+                        with self.assertRaisesRegex(ValueError, text):
+                            analyze(data)
+                        # One printable character anywhere makes it a name.
+                        name = blank[:place] + "x" + blank[place:]
+                        data[rows][1][key] = name
+                        self.assert_form(analyze(data))
+
+    def test_the_work_does_not_grow_with_one_long_event(self):
+        # The comparisons of a detection with a reference event are counted,
+        # not timed. By construction: n events ten seconds apart, each with a
+        # detection of its own, so each detection shares time with one event.
+        # An event or a detection as long as the recording shares time with
+        # all of them. Each case allows three comparisons for a detection,
+        # where a search that widens with the longest event makes about
+        # n * n / 2, which is 80000 for n = 400.
+        analyze = load(self.NAME)
+        calls = Counter()
+        real = analyze.__globals__["iou"]
+
+        def counted(a, b):
+            calls["iou"] += 1
+            return real(a, b)
+
+        analyze.__globals__["iou"] = counted
+        event = self.event
+        for n in (200, 400):
+            short = [event(10 * i, 10 * i + 1) for i in range(n)]
+            found = [dict(e, score=0.5 + i / (2 * n)) for i, e in enumerate(short)]
+            long = event(0, 10 * n)
+            for label, reference, detections, threshold, true in [
+                ("short events alone", short, found, 0.5, n),
+                ("a long reference event", [long] + short, found, 0.5, n),
+                ("a long reference event, low IoU", short + [long], found, 1e-9, n),
+                # The long detection has the highest score. Its IoU with an
+                # event is 1 / (10 n), below 0.5: it takes none.
+                ("a long detection", short, [dict(long, score=2)] + found, 0.5, n),
+                # With a low threshold it takes the first event, and the
+                # detection of that event takes the long reference event.
+                (
+                    "both, low IoU",
+                    [long] + short,
+                    found + [dict(long, score=2)],
+                    1e-9,
+                    n + 1,
+                ),
+            ]:
+                with self.subTest(label, n=n):
+                    calls.clear()
+                    data = self.case(reference=reference, detections=detections)
+                    data["match"] = {"method": "iou", "threshold": threshold}
+                    output = analyze(data)
+                    self.assertEqual(output["pooled"]["true_positives"], true)
+                    self.assertLessEqual(calls["iou"], 3 * len(detections))
+                    self.assertGreaterEqual(calls["iou"], n)
+
+    def test_the_most_pairs_of_events_within_reach(self):
+        # By hand: 1000 detections and 1000 reference events on the same
+        # second are 1000 * 1000 = 1000000 pairs within reach, the most that
+        # is read. Every pair has an IoU of 1, so each detection takes a
+        # reference event of its own: 1000 hits, and nothing is left over.
+        # One more reference event makes 1001000 pairs, which is malformed
+        # input, wherever the event stands and whichever list comes reversed.
+        analyze = load(self.NAME)
+        event = self.event
+        reference = [event(0, 1) for _ in range(1000)]
+        detections = [event(0, 1, score=0.5 + n / 2000) for n in range(1000)]
+        data = self.case(reference=reference, detections=detections)
+        pooled = analyze(data)["pooled"]
+        counts = [pooled[key] for key in self.COUNT_KEYS]
+        self.assertEqual(counts, [1000, 0, 0])
+        message = "more than 1000000 pairs of events are within reach"
+        for label, more, found in [
+            ("one more event at the end", reference + [event(0.5, 2)], detections),
+            ("one more at the start", [event(0.5, 2)] + reference, detections[::-1]),
+        ]:
+            with self.subTest(label):
+                data = self.case(reference=more, detections=found)
+                with self.assertRaisesRegex(ValueError, message):
+                    analyze(data)
+        # Reach is by recording and by label: the same events, half of them
+        # under another label, are 2 * 500 * 500 = 500000 pairs.
+        halves = [dict(e, label="call") for e in reference[:500]] + reference[500:]
+        found = [dict(e, label="call") for e in detections[:500]] + detections[500:]
+        pooled = analyze(self.case(reference=halves, detections=found))["pooled"]
+        self.assertEqual([pooled[key] for key in self.COUNT_KEYS], [1000, 0, 0])
+
+    def test_average_precision_of_a_long_ranking_is_the_exact_sum(self):
+        # Independent calculation in fractions, from the definition: 300
+        # detections with 300 scores, the one at rank k true or false at
+        # random, and 7 more reference events that no detection finds. Each
+        # true detection adds 1 / total of recall at the precision
+        # (true so far) / k. The exact sum has a denominator of several
+        # hundred binary digits. The helper cuts each term off after 256
+        # binary places, and the float it returns is still that of the sum.
+        event = self.event
+        for seed in range(5):
+            rng = random.Random(seed)
+            hits = [rng.random() < 0.5 for _ in range(300)]
+            total = sum(hits) + 7
+            places = [k for k in range(307) if k >= 300 or hits[k]]
+            reference = [event(10 * k, 10 * k + 1) for k in places]
+            detections = [event(10 * k, 10 * k + 1, score=300 - k) for k in range(300)]
+            exact, true = Fraction(0), 0
+            for k, hit in enumerate(hits, 1):
+                true += hit
+                exact += Fraction(hit, total) * Fraction(true, k)
+            self.assertGreater(exact.denominator.bit_length(), 256)
+            with self.subTest(seed=seed):
+                output = self.evaluate(reference, detections)
+                self.assertEqual(output["pooled"]["average_precision"], float(exact))
+                got = output["labels"]["song"]["average_precision"]
+                self.assertEqual(got, float(exact))
 
     def test_events_from_the_converter(self):
         # The events that annotation-format-conversion writes have nine keys.
@@ -802,13 +1261,17 @@ class DetectorPerformanceEvaluationTests(InputCheckTests):
             score_threshold=-2,
         )
         self.assertEqual(self.counts(output["pooled"]), [1, 0, 0])
-        # A whole number too large for a float is still a number. By hand: the
-        # score equals the threshold and the bounds are the same: 1 true.
-        huge = 10**400
-        output = self.evaluate(
-            [event(1, huge)], [event(1, huge, score=huge)], score_threshold=huge
-        )
-        self.assertEqual(self.counts(output["pooled"]), [1, 0, 0])
+        # A whole number at the end of its range is read exactly. By hand:
+        # the score 10^12 equals the threshold and the bounds are the same,
+        # 1 true. A score one lower is below the threshold: the event is
+        # missed.
+        most, far = 10**12, 10**10
+        for score, want in [(most, [1, 0, 0]), (most - 1, [0, 0, 1])]:
+            with self.subTest(score=score):
+                output = self.evaluate(
+                    [event(1, far)], [event(1, far, score=score)], score_threshold=most
+                )
+                self.assertEqual(self.counts(output["pooled"]), want)
 
     def test_pass(self):
         # By hand: 4 true, 1 false, 1 missed: precision 4/5 and recall 4/5.

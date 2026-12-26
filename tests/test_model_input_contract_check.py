@@ -7,9 +7,12 @@ tests/test_input_checks.py.
 
 import json
 import math
+import random
+import runpy
 import subprocess
 import sys
 import tempfile
+import unicodedata
 from datetime import date, timedelta
 
 from test_input_checks import (
@@ -331,29 +334,40 @@ class ModelInputContractCheckTests(InputCheckTests):
                     self.assert_outcome(output, "pass")
                     self.assertEqual(output["reasons"], [])
                     self.assertEqual(output["licenses"][key]["value"], value)
-        # A note of the entry is echoed with its licence.
+        # A note of the entry is echoed with its licence, and a note that is
+        # null is echoed as null.
+        for note in ("two pages disagree", "", None):
+            with self.subTest(note=note):
+                entry = self.entry()
+                entry["licenses"]["weights"]["note"] = note
+                output = self.compare(registry=self.registry(entry))
+                self.assert_outcome(output, "pass")
+                want = {**self.cell(*self.TERMS["weights"]), "note": note}
+                self.assertEqual(output["licenses"]["weights"], want)
+        # Of a licence the four keys value, source, checked and note are
+        # echoed, each text, and no other key. So the output holds nothing
+        # that JSON cannot hold and nothing that is nested: a note that is
+        # not text is malformed, in a licence and in a contract field, and
+        # NaN or a list under another key is not read.
+        for group, fields in (("licenses", self.LICENSES), ("contract", self.FIELDS)):
+            for field in fields:
+                for note in (math.nan, math.inf, 1, True, ["a"], {"pages": ["a", 2]}):
+                    with self.subTest(field=field, note=note):
+                        entry = self.entry()
+                        entry[group][field]["note"] = note
+                        wrong = f"^registry model 1 {group}.{field}.note must be text$"
+                        with self.assertRaisesRegex(ValueError, wrong):
+                            self.compare(registry=self.registry(entry))
         entry = self.entry()
-        entry["licenses"]["weights"]["note"] = "two pages disagree"
-        output = self.compare(registry=self.registry(entry))
-        self.assertEqual(output["licenses"]["weights"]["note"], "two pages disagree")
-        # A licence is echoed whole, so every value in it has to be one that
-        # JSON can hold. NaN and Infinity are not, at any depth, although the
-        # Python reader accepts them: the entry is malformed.
         for key in self.LICENSES:
-            for extra in (math.nan, math.inf, [1, {"x": -math.inf}]):
-                with self.subTest(key=key, extra=extra):
-                    entry = self.entry()
-                    entry["licenses"][key]["note"] = extra
-                    wrong = "^registry licenses must hold JSON values only$"
-                    with self.assertRaisesRegex(ValueError, wrong):
-                        self.compare(registry=self.registry(entry))
-        # A value that JSON can hold is echoed, whatever its kind.
-        entry = self.entry()
-        note = {"pages": ["a", 2, None, 0.5]}
-        entry["licenses"]["code"]["note"] = note
+            entry["licenses"][key]["pages"] = [math.nan, {"x": -math.inf}]
+        entry["contract"]["window_s"]["pages"] = math.nan
         output = self.compare(registry=self.registry(entry))
         self.assert_outcome(output, "pass")
-        self.assertEqual(output["licenses"]["code"]["note"], note)
+        self.assertEqual(
+            output["licenses"],
+            {key: self.cell(*pair) for key, pair in self.TERMS.items()},
+        )
         json.dumps(output, allow_nan=False)
         # The licences are echoed when a comparison fails or is skipped too.
         output = self.compare(window_s=2.0, channels=None)
@@ -401,11 +415,10 @@ class ModelInputContractCheckTests(InputCheckTests):
         # has no tolerance of its own.
         output = self.compare(window_s=3.0000001)
         self.assert_outcome(output, "finding", "window_s: declared 3.0000001")
-        # A whole number too large for a float is still a number. The helper
-        # does no arithmetic on a declared value, so it is compared as it is.
-        # By hand: 10**400 is not 256, and it is written as 1 and 400 zeros.
-        output = self.compare(embedding_size=10**400)
-        shown = "embedding_size: declared 1" + "0" * 400 + ", the registry has 256"
+        # The largest count, 10**15, is compared as it is. By hand: it is not
+        # 256, and it is written as 1 and 15 zeros.
+        output = self.compare(embedding_size=10**15)
+        shown = "embedding_size: declared 1" + "0" * 15 + ", the registry has 256"
         self.assertEqual(output["reasons"], [shown])
 
     def test_text_is_compared_without_case_and_spacing(self):
@@ -747,12 +760,376 @@ class ModelInputContractCheckTests(InputCheckTests):
         self.assert_outcome(output, "pass")
         self.assertEqual(output["model"], self.MODEL)
 
-    def test_only_the_entry_that_is_looked_up_is_validated(self):
-        broken = {"name": "Invented Toad Net", "version": "0.9"}
-        registry = self.registry(broken, self.entry())
-        self.assert_outcome(self.compare(registry=registry), "pass")
-        with self.assertRaises(KeyError):
-            self.compare(model=broken, registry=registry)
+    def test_every_entry_is_validated_whichever_is_looked_up(self):
+        # A registry with an entry that is malformed is malformed, wherever
+        # that entry stands and whichever model is looked up: the entry
+        # itself, another one, a model that is not held, a family name.
+        toad = {**self.entry("0.9"), "name": "Invented Toad Net"}
+        models = [
+            self.MODEL,
+            {"name": "Invented Toad Net", "version": "0.9"},
+            {"name": "Invented Newt Net", "version": "1"},
+            {"name": "Invented Toad Net"},
+        ]
+
+        def broken(change):
+            entry = json.loads(json.dumps(toad))
+            change(entry)
+            return entry
+
+        cases = [
+            ("no contract", KeyError, lambda e: e.pop("contract")),
+            ("no licences", KeyError, lambda e: e.pop("licenses")),
+            ("no window", KeyError, lambda e: e["contract"].pop("window_s")),
+            ("no source", KeyError, lambda e: e["licenses"]["code"].pop("source")),
+            (
+                "a rate of 0",
+                ValueError,
+                lambda e: e["contract"][self.RATE].update(value=0),
+            ),
+            (
+                "a blank date",
+                ValueError,
+                lambda e: e["licenses"]["code"].update(checked=" "),
+            ),
+            (
+                "a note of 1",
+                ValueError,
+                lambda e: e["contract"]["channels"].update(note=1),
+            ),
+        ]
+        for label, error, change in cases:
+            for first in (True, False):
+                entries = [broken(change), self.entry()]
+                registry = self.registry(*(entries if first else entries[::-1]))
+                for model in models:
+                    with self.subTest(label, first=first, model=model):
+                        with self.assertRaises(error):
+                            self.compare(model=model, registry=registry)
+        # The error names the entry by its place in the list.
+        registry = self.registry(self.entry(), broken(cases[4][2]))
+        wrong = f"^registry model 2 contract.{self.RATE}.value must be a positive"
+        with self.assertRaisesRegex(ValueError, wrong):
+            self.compare(registry=registry)
+        # With the entry whole, each of the four models gets its outcome. By
+        # hand: both entries state what is declared, so the two models that
+        # are held pass; the third is not held and the fourth has no version.
+        registry = self.registry(toad, self.entry())
+        outcomes = [self.compare(model=m, registry=registry)["outcome"] for m in models]
+        self.assertEqual(outcomes, ["pass", "pass", "undetermined", "undetermined"])
+
+    def test_numbers_have_a_range(self):
+        # SKILL.md states the range of each number: a sample rate is above 0
+        # and at most 1e9 Hz, a window above 0 and at most 1e10 s, and the
+        # two counts are whole numbers from 1 to 1e15. The last number inside
+        # each range is read, declared and in the registry, and the first
+        # one outside is malformed. math.nextafter gives the float next to
+        # the limit; a whole number is written as it is.
+        most = {self.RATE: 10**9, "window_s": 10**10}
+        for field, limit in most.items():
+            inside = [limit, float(limit), math.nextafter(limit, 0), 5e-324]
+            outside = [limit + 1, math.nextafter(limit, math.inf), 10**400, 1e300]
+            outside += [0, 0.0, -0.0, -5e-324, -1]
+            for value in inside:
+                with self.subTest(field=field, inside=value):
+                    registry = self.registry(**{field: value})
+                    output = self.compare(registry=registry, **{field: value})
+                    self.assert_outcome(output, "pass")
+            for value in outside:
+                with self.subTest(field=field, outside=value):
+                    wrong = (
+                        f"{field}(.value)? must be a positive number, at most {limit}$"
+                    )
+                    with self.assertRaisesRegex(ValueError, "^declared." + wrong):
+                        self.compare(**{field: value})
+                    with self.assertRaisesRegex(
+                        ValueError, "^registry model 1 contract." + wrong
+                    ):
+                        self.compare(registry=self.registry(**{field: value}))
+        for field in ("channels", "embedding_size"):
+            for value in (1, 10**15):
+                with self.subTest(field=field, inside=value):
+                    registry = self.registry(**{field: value})
+                    output = self.compare(registry=registry, **{field: value})
+                    self.assert_outcome(output, "pass")
+            for value in (10**15 + 1, 2**53 + 1, 10**400, 0, -1):
+                with self.subTest(field=field, outside=value):
+                    wrong = (
+                        f"{field}(.value)? must be a positive integer, at most 1"
+                        + "0" * 15
+                    )
+                    with self.assertRaisesRegex(ValueError, "^declared." + wrong):
+                        self.compare(**{field: value})
+                    with self.assertRaisesRegex(
+                        ValueError, "^registry model 1 contract." + wrong
+                    ):
+                        self.compare(registry=self.registry(**{field: value}))
+        # The rate of the recordings has the range of a rate.
+        output = self.compare(recording_sample_rate_hz=10**9)
+        self.assertIn(
+            "recording_sample_rate_hz 1000000000 differs", output["resampling_note"]
+        )
+        for value in (10**9 + 1, math.nextafter(1e9, math.inf), 1e300, 10**400):
+            with self.subTest(recording=value):
+                wrong = "^recording_sample_rate_hz must be a positive number, at most 1000000000$"
+                with self.assertRaisesRegex(ValueError, wrong):
+                    self.compare(recording_sample_rate_hz=value)
+        # Inside the range two numbers are equal or not, with no tolerance
+        # and no rounding: the float next to 1e9 below it is another rate.
+        output = self.compare(
+            registry=self.registry(**{self.RATE: 10**9}),
+            **{self.RATE: math.nextafter(1e9, 0)},
+        )
+        self.assert_outcome(
+            output, "finding", f"{self.RATE}: declared 999999999.9999999"
+        )
+
+    # Characters for the generated texts of the property tests: letters with
+    # and without case, among them letters whose case folding is longer than
+    # the letter (sharp s, dotted capital I, j with caron, the fi ligature,
+    # Greek letters with the mark U+0345 written in), precomposed letters,
+    # Hangul, and symbols that decompose into a symbol and a mark.
+    LETTERS = list("abAB19zZ") + [
+        chr(c)
+        for c in (0xDF, 0x130, 0x131, 0x1F0, 0x3B1, 0x391, 0x1FB3, 0x1F80, 0x1FB4)
+        + (0xE9, 0xC9, 0xFB01, 0x212B, 0x3C2, 0x3A3, 0x1E9E, 0xFF21, 0x149, 0x390)
+        + (0x587, 0x1E96, 0xAC00, 0x1100, 0x1161, 0x11A8, 0x385, 0x1FEE, 0x2126)
+    ]
+    # Combining marks of several classes, U+0345 among them.
+    MARKS = [chr(c) for c in (0x301, 0x302, 0x323, 0x345, 0x308, 0x327, 0x342, 0x334)]
+
+    def generated_texts(self, count, seed):
+        """Yield texts of letters, marks, white space and format characters."""
+        spaces = [chr(c) for c in range(sys.maxunicode + 1) if chr(c).isspace()]
+        # Format characters, and the control characters that are no white
+        # space, such as U+0000 and U+007F.
+        formats = [
+            chr(c)
+            for c in range(sys.maxunicode + 1)
+            if unicodedata.category(chr(c)) in ("Cc", "Cf") and not chr(c).isspace()
+        ]
+        # By the Unicode Character Database: 25 or more white-space
+        # characters, the no-break space among them, and the zero-width
+        # space and the byte-order mark among the format characters.
+        self.assertGreaterEqual(len(spaces), 25)
+        self.assertIn("\u00a0", spaces)
+        hidden = {"\u200b", "\ufeff", "\u2060", "\u00ad", "\x00", "\x7f"}
+        self.assertLessEqual(hidden, set(formats))
+        self.assertFalse(set(formats) & set(spaces))
+        rng = random.Random(seed)
+        kinds = [self.LETTERS, self.LETTERS, self.MARKS, self.MARKS, spaces, formats]
+        for _ in range(count):
+            length = rng.randint(1, 9)
+            text = "".join(rng.choice(rng.choice(kinds)) for _ in range(length))
+            yield text, rng, spaces, formats
+
+    def test_the_form_that_text_is_compared_in_is_a_fixed_point(self):
+        # Properties of fold, the one function that gives the form in which
+        # names, versions, label schemes and checkpoint versions are
+        # compared. They are stated in SKILL.md and need no expected value:
+        # the form of a form is itself; the two Unicode forms of a text, NFC
+        # and NFD, have one form; a format character put in anywhere changes
+        # nothing, nor does a control character that is no white space, nor
+        # does white space of any kind at the ends, nor the
+        # kind and the number of the white-space characters between words.
+        fold = runpy.run_path(str(SKILLS / self.NAME / "scripts/analyze.py"))["fold"]
+        tried = 0
+        for text, rng, spaces, formats in self.generated_texts(20000, 4):
+            form = fold(text)
+            self.assertEqual(fold(form), form, ascii(text))
+            for name in ("NFC", "NFD"):
+                other = unicodedata.normalize(name, text)
+                self.assertEqual(fold(other), form, ascii(text))
+            at = rng.randint(0, len(text))
+            other = text[:at] + rng.choice(formats) + text[at:]
+            self.assertEqual(fold(other), form, ascii(other))
+            space = rng.choice(spaces)
+            self.assertEqual(fold(space + text + space), form, ascii(text))
+            words = text.split()
+            if len(words) > 1:
+                other = (space + rng.choice(spaces)).join(words)
+                self.assertEqual(fold(other), form, ascii(other))
+            tried += 1
+        self.assertEqual(tried, 20000)
+        # Every code point by itself and between two letters, so that no
+        # character is left to chance.
+        for code in range(sys.maxunicode + 1):
+            for text in (chr(code), "a" + chr(code) + "\u0301"):
+                form = fold(text)
+                if fold(form) != form:
+                    self.fail(f"not a fixed point: {ascii(text)}")
+        # A number is compared as it is.
+        self.assertEqual((fold(3), fold(2.5)), (3, 2.5))
+
+    def test_text_that_differs_in_what_is_not_shown_is_the_same_text(self):
+        # By the Unicode Character Database: U+200B (zero-width space),
+        # U+FEFF (byte-order mark), U+2060 (word joiner) and U+00AD (soft
+        # hyphen) are format characters, category Cf; U+0000 and U+007F
+        # are control characters, category Cc; U+00A0 (no-break space),
+        # U+2003 (em space), U+3000 (ideographic space) and the control
+        # characters tab, line feed, U+001F and U+0085 are white space. A
+        # name, a version, a label
+        # scheme and a checkpoint version that differ only in these match.
+        stated = "Invented Frog List 2024"
+        for scheme in (
+            "Invented\u00a0Frog List 2024",
+            "Invented\u2003Frog\u3000List  2024\u00a0",
+            "\ufeffInvented Frog List 2024",
+            "Inven\u200bted Frog List\u2060 2024",
+            "Invented Frog Lis\u00adt 2024",
+            "Invented\tFrog\nList\x1f2024\x85",
+            "Inv\x00ented Frog List\x7f 2024",
+        ):
+            with self.subTest(scheme=ascii(scheme)):
+                self.assertNotEqual(scheme, stated)
+                self.assert_outcome(self.compare(label_scheme=scheme), "pass")
+        model = {"name": "\ufeffInvented\u00a0Frog Net\u200b", "version": "1.2\u200b"}
+        self.assert_outcome(self.compare(model=model), "pass")
+        output = self.compare(
+            checkpoint_versions=["1.2", "1.2\u200b", "\ufeff1.2\u00a0"]
+        )
+        self.assertIs(output["mixed_checkpoints"], False)
+        # The registry words for no value are read in the same form.
+        registry = self.registry(window_s="Vari\u200bable\u00a0")
+        output = self.compare(registry=registry)
+        self.assert_outcome(
+            output, "undetermined", "window_s is 'Vari\u200bable\u00a0'"
+        )
+        # A character that is shown still makes another text: a hyphen, and
+        # a space inside a word.
+        for scheme in ("Invented-Frog List 2024", "Invented Frog Li st 2024"):
+            with self.subTest(scheme=scheme):
+                output = self.compare(label_scheme=scheme)
+                self.assert_outcome(output, "finding", "label_scheme: declared")
+        # By the Unicode Character Database: U+0345 is a combining mark that
+        # case folding turns into the letter iota, and its combining class,
+        # 240, is above that of the acute accent U+0301, 230, so the two
+        # marks after alpha are one text in either order. A form that folds
+        # before it decomposes tells the two apart.
+        first, second = "\u03b1\u0345\u0301", "\u03b1\u0301\u0345"
+        self.assertEqual(
+            unicodedata.normalize("NFD", first), unicodedata.normalize("NFD", second)
+        )
+        output = self.compare(
+            label_scheme=first, registry=self.registry(label_scheme=second)
+        )
+        self.assert_outcome(output, "pass")
+        output = self.compare(checkpoint_versions=[first, second, second.upper()])
+        self.assertIs(output["mixed_checkpoints"], False)
+
+    def test_blank_text_holds_no_character_that_is_shown(self):
+        # docs/skill-contract.md: text is blank when it holds no printable
+        # character other than a space. By the Unicode Character Database
+        # these are white space (U+00A0, U+2003, U+2028, U+3000), control
+        # characters (U+0000, U+0085) or format characters (U+200B, U+FEFF,
+        # U+2060, U+00AD), alone or together.
+        blank = ["", " ", "\t\n", "\u00a0", "\u2003", "\u2028", "\u3000", "\x00"]
+        blank += ["\x85", "\u200b", "\ufeff", "\u2060", "\u00ad", "\u200b \ufeff\u00a0"]
+        for text in blank:
+            with self.subTest(text=ascii(text)):
+                for changes in (
+                    {"model": {"name": text, "version": "1.2"}},
+                    {"model": {"name": "Invented Frog Net", "version": text}},
+                    {"label_scheme": text},
+                    {"checkpoint_versions": ["1.2", text]},
+                    {"registry": self.registry(label_scheme=text)},
+                    {"registry": self.registry(code=text)},
+                    {"registry": self.registry({**self.entry(), "name": text})},
+                ):
+                    with self.assertRaisesRegex(ValueError, "must be non-empty text$"):
+                        self.compare(**changes)
+        # One character that is shown is enough, also a combining mark.
+        for text in ("\u200ba", "\u0301", "\u00a0x\u00a0"):
+            with self.subTest(text=ascii(text)):
+                registry = self.registry(label_scheme=text)
+                output = self.compare(registry=registry, label_scheme=text)
+                self.assert_outcome(output, "pass")
+
+    def test_the_order_of_the_entries_and_of_the_versions_decides_nothing(self):
+        # Property: a registry is a set of entries and checkpoint_versions a
+        # set of versions. In every order the outcome, the mismatches, the
+        # skipped fields and the licences are the same. By hand for the
+        # outcomes: version 1.1 states a 2 s window, 1.2 states 3 s and 1.3
+        # does not state the channels; the pipeline declares 2 s.
+        entries = [
+            self.entry("1.1", window_s=2.0),
+            self.entry("1.2"),
+            self.entry("1.3", channels=self.NOT_STATED),
+            {**self.entry("3.0"), "name": "Invented Toad Net"},
+        ]
+        want = {
+            "1.1": "pass",
+            "1.2": "finding",
+            "1.3": "finding",
+            "1.4": "undetermined",
+        }
+        rng = random.Random(7)
+        for version, outcome in want.items():
+            seen = set()
+            for _ in range(60):
+                rng.shuffle(entries)
+                model = {**self.MODEL, "version": version}
+                output = self.compare(
+                    model=model, registry=self.registry(*entries), window_s=2.0
+                )
+                self.assertEqual(output["outcome"], outcome)
+                kept = ("outcome", "mismatches", "skipped", "licenses")
+                seen.add(json.dumps({key: output[key] for key in kept}))
+            self.assertEqual(len(seen), 1, version)
+        # By hand: three versions, 1.1, 1.2 and 1.3, each written two ways.
+        versions = ["1.2", "1.2\u00a0", " 1.2", "1.3", "1.1", "1.3\u200b", "1.1"]
+        for _ in range(60):
+            rng.shuffle(versions)
+            output = self.compare(checkpoint_versions=versions)
+            self.assert_outcome(
+                output, "finding", "checkpoint_versions lists 3 versions"
+            )
+        # The keys of declared in another order give the same output.
+        declared = dict(reversed(list({**self.STATED, "window_s": 2.0}.items())))
+        self.assertEqual(self.compare(declared=declared), self.compare(window_s=2.0))
+
+    def test_the_work_grows_with_the_input_and_no_faster(self):
+        # The form of a text is worked out by fold. Counted here: the
+        # characters that fold is given in one run, with a model name of
+        # 20000 characters and registries of 50 and 100 entries whose names
+        # have 20 characters. By construction the looked-up name is folded
+        # once and each entry adds the same work, so twice the entries add
+        # less than twice the characters of the whole input. A form of the
+        # looked-up name taken again for each entry would add 20000
+        # characters for each of them.
+        def folded_characters(entries):
+            module = runpy.run_path(str(SKILLS / self.NAME / "scripts/analyze.py"))
+            fold, total = module["fold"], [0]
+
+            def counting(value):
+                total[0] += len(value) if isinstance(value, str) else 0
+                return fold(value)
+
+            module["analyze"].__globals__["fold"] = counting
+            models = [
+                {**self.entry(), "name": f"Invented Model {n:05d}"}
+                for n in range(entries)
+            ]
+            data = self.case(
+                model={"name": "x" * 20000, "version": "1"},
+                registry={"models": models},
+            )
+            output = module["analyze"](data)
+            self.assertEqual(output["outcome"], "undetermined")
+            return total[0], len(json.dumps(data))
+
+        small, small_size = folded_characters(50)
+        large, large_size = folded_characters(100)
+        self.assertLess(large - small, 2 * (large_size - small_size))
+        self.assertLess(large, 2 * large_size)
+        # The reason lists the models that the registry holds, once: the
+        # output is not larger than the input.
+        models = [{**self.entry(), "name": f"Invented Model {n}"} for n in range(300)]
+        data = self.case(
+            model={"name": "x", "version": "1"}, registry={"models": models}
+        )
+        output = run(self.NAME, **data)
+        self.assertLess(len(json.dumps(output)), len(json.dumps(data)))
 
     def test_malformed_registry_entry(self):
         # A looked-up entry that lacks a field, or a part of one.

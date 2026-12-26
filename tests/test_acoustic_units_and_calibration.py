@@ -5,14 +5,19 @@ published example, or an independent calculation. The scaffold is in
 tests/test_input_checks.py.
 """
 
+import decimal
+import itertools
 import math
+import random
 import re
+from decimal import Decimal
 
 from test_input_checks import (
     InputCheckTests,
     command,
     example_input,
     example_output,
+    load,
     run,
 )
 
@@ -90,6 +95,37 @@ class AcousticUnitsAndCalibrationTests(InputCheckTests):
     def levels(self, output):
         return [output[key] for key in self.LEVELS]
 
+    @staticmethod
+    def levels_term_by_term(data):
+        """Return the three levels as the sum of terms that SKILL.md gives.
+
+        Independent calculation: one logarithm for each factor, in decimals
+        of 60 digits, added and then rounded once, a tie to the even digit.
+        The helper takes one logarithm of one exact fraction.
+        """
+        with decimal.localcontext(prec=60):
+
+            def db(x, factor=20):
+                return factor * Decimal(str(x)).log10()
+
+            value, unit = (data["sensitivity"][key] for key in ("value", "unit"))
+            if unit == "mV/Pa":  # m mV/Pa is m / 1000 V/Pa.
+                sensitivity = db(value) - 60 - 120
+            else:
+                sensitivity = Decimal(str(value)) - 120 * (unit == "dB re 1 V/Pa")
+            halved = data["full_scale_convention"] == "peak-to-peak"
+            scale = db(data["adc_full_scale_v"]) - db(2 if halved else 1)
+            scale -= db(20 if data["medium"] == "air" else 1)
+            scale -= sensitivity + Decimal(str(data["gain_db"]))
+            rms = db(data["rms_fraction_fs"]) + scale
+            peak = db(data["peak_fraction_fs"]) + scale
+            exposure = rms + db(data["averaging_window_s"], 10)
+            millionth = Decimal("0.000001")
+            return [
+                float(level.quantize(millionth, rounding=decimal.ROUND_HALF_EVEN))
+                for level in (rms, peak, exposure)
+            ]
+
     def test_worked_example(self):
         # By hand: 2 V peak to peak is 1 V zero to peak, so the RMS is 0.01 V,
         # which is -40 dB re 1 V, and the peak 0.1 V, which is -20 dB re 1 V.
@@ -163,6 +199,46 @@ class AcousticUnitsAndCalibrationTests(InputCheckTests):
                 output = run(self.NAME, **data)
                 self.assert_outcome(output, "pass")
                 self.assertEqual(self.levels(output), [120.0, 140.0, 130.0])
+
+    def test_fixed_words_are_matched_exactly(self):
+        # The medium, the convention and the unit are fixed words: another
+        # case or another space is malformed, and so is the Greek mu where no
+        # unit has it.
+        def unit(text):
+            return {"sensitivity": {"value": -180, "unit": text}}
+
+        for label, changes in [
+            ("a medium with a space before it", {"medium": " water"}),
+            ("a medium with a line end", {"medium": "water\n"}),
+            ("a medium with a no-break space", {"medium": "water\u00a0"}),
+            ("a medium in capitals", {"medium": "WATER"}),
+            ("a convention in capitals", {"full_scale_convention": "Peak-to-peak"}),
+            ("a convention with spaces", {"full_scale_convention": "peak to peak"}),
+            ("a convention with a tab", {"full_scale_convention": "peak-to-peak\t"}),
+            ("a unit with a space after it", unit("dB re 1 V/\u00b5Pa ")),
+            ("a unit with a space before it", unit(" mV/Pa")),
+            ("a unit with two spaces", unit("dB  re 1 V/Pa")),
+            ("a unit with a no-break space", unit("dB\u00a0re 1 V/Pa")),
+            ("a unit without spaces", unit("dBre1V/Pa")),
+            ("a unit in capitals", unit("DB RE 1 V/PA")),
+            ("a unit in small letters", unit("mv/pa")),
+            ("a unit with u for micro", unit("dB re 1 V/uPa")),
+            ("a unit of mu alone", unit("\u03bc")),
+            ("a unit with mu and capitals", unit("dB re 1 V/\u039cPa")),
+        ]:
+            with self.subTest(label):
+                with self.assertRaises(ValueError):
+                    run(self.NAME, **self.case(**changes))
+        # A reason names the unit with the micro sign, whichever of the two
+        # characters the input had. By hand: 5 dB is above zero.
+        output = run(self.NAME, **self.case(**unit("dB re 1 V/\u03bcPa"), gain_db=20))
+        data = self.case(sensitivity={"value": 5, "unit": "dB re 1 V/\u03bcPa"})
+        self.assert_outcome(
+            run(self.NAME, **data),
+            "finding",
+            "sensitivity 5.000000 dB re 1 V/\u00b5Pa is positive",
+        )
+        self.assert_outcome(output, "pass")
 
     def test_each_full_scale_convention(self):
         # By hand: 20 V peak to peak is 10 V zero to peak, ten times the 1 V of
@@ -282,6 +358,128 @@ class AcousticUnitsAndCalibrationTests(InputCheckTests):
                 data = self.case(uncertainties_db=parts, max_uncertainty_db=2)
                 output = run(self.NAME, **data)
                 self.assert_outcome(output, "pass")
+                self.assertEqual(output["combined_uncertainty_db"], combined)
+
+    def test_levels_are_rounded_once_from_the_numbers_as_written(self):
+        # By hand: in the worked example the RMS is 0.01 of 1 V and the
+        # sensitivity -180 dB re 1 V/µPa, so the levels are 140, 160 and 150
+        # dB less the gain, exactly. A gain with seven decimals puts each
+        # level halfway between two numbers of six decimals, and the tie
+        # goes to the even digit: 140 - 20.0000005 = 119.9999995 gives 120,
+        # and 140 - 20.0000015 = 119.9999985 gives 119.999998. In floats the
+        # difference lies a little to one side of the tie.
+        for gain, want in [
+            (20.0000005, [120.0, 140.0, 130.0]),
+            (20.0000015, [119.999998, 139.999998, 129.999998]),
+            (20.0000025, [119.999998, 139.999998, 129.999998]),
+            (19.9999995, [120.0, 140.0, 130.0]),
+            (19.9999985, [120.000002, 140.000002, 130.000002]),
+            (19.9999975, [120.000002, 140.000002, 130.000002]),
+        ]:
+            with self.subTest(gain=gain):
+                output = run(self.NAME, **self.case(gain_db=gain))
+                self.assertEqual(self.levels(output), want)
+        # The same with the half in the sensitivity, in either unit: by hand,
+        # -180.0000005 dB re 1 V/µPa is -60.0000005 dB re 1 V/Pa, and the
+        # RMS level is 120.0000005 dB, which gives 120.
+        for value, unit in [
+            (-180.0000005, "dB re 1 V/µPa"),
+            (-60.0000005, "dB re 1 V/Pa"),
+        ]:
+            with self.subTest(unit):
+                data = self.case(sensitivity={"value": value, "unit": unit})
+                output = run(self.NAME, **data)
+                self.assertEqual(self.levels(output), [120.0, 140.0, 130.0])
+        # A level of exactly zero is 0.0. By hand: 0.001 of 1 V at 1 mV/Pa,
+        # which is 1 V for 10^9 µPa, is 10^6 µPa: 120 dB re 1 µPa, less a
+        # gain of 120 dB.
+        data = self.case(rms_fraction_fs=0.001, peak_fraction_fs=0.001, gain_db=120)
+        data.update(sensitivity={"value": 1, "unit": "mV/Pa"}, averaging_window_s=1)
+        output = run(self.NAME, **data)
+        self.assertEqual([str(level) for level in self.levels(output)], ["0.0"] * 3)
+
+    def test_levels_equal_the_sum_of_their_terms(self):
+        analyze = load(self.NAME)
+        # Independent calculation, levels_term_by_term, on random inputs from
+        # the whole of each range, with up to seven significant digits.
+        rng = random.Random(41)
+
+        def within(low, high):
+            """Return a number between two powers of ten, in the notation of JSON."""
+            exponent = rng.uniform(math.log10(low), math.log10(high))
+            return min(max(float(f"{10**exponent:.{rng.randint(1, 7)}g}"), low), high)
+
+        for number in range(300):
+            peak = within(1e-12, 1)
+            unit = rng.choice(["dB re 1 V/µPa", "dB re 1 V/Pa", "mV/Pa"])
+            value = within(1e-9, 1e9) if unit == "mV/Pa" else -within(1e-3, 1e3)
+            data = self.case(
+                medium=rng.choice(["air", "water"]),
+                rms_fraction_fs=min(within(1e-12, 1), peak),
+                peak_fraction_fs=peak,
+                adc_full_scale_v=within(1e-6, 1e6),
+                full_scale_convention=rng.choice(["zero-to-peak", "peak-to-peak"]),
+                gain_db=rng.choice([-1, 1]) * within(1e-3, 1e3),
+                sensitivity={"value": value, "unit": unit},
+                averaging_window_s=within(1e-12, 1e10),
+            )
+            with self.subTest(number, data=data):
+                output = analyze(data)
+                self.assertEqual(self.levels(output), self.levels_term_by_term(data))
+        # levels_term_by_term gives the levels of the worked example, which
+        # are derived by hand there.
+        self.assertEqual(self.levels_term_by_term(self.case()), [120.0, 140.0, 130.0])
+        self.assertEqual(self.levels_term_by_term(self.AIR), [80.0, 100.0, 100.0])
+
+    def test_the_order_of_the_uncertainties_does_not_matter(self):
+        analyze = load(self.NAME)
+        # By hand: 0.01^2 + 0.04^2 + 0.08^2 = 0.0001 + 0.0016 + 0.0064 =
+        # 0.0081 = 0.09^2, and 0.002^2 + 0.005^2 + 0.014^2 = 0.000004 +
+        # 0.000025 + 0.000196 = 0.000225 = 0.015^2. Each sum equals its limit
+        # in every order. A sum of the float squares is above the square of
+        # the first limit in some orders and not in others.
+        for *parts, limit in [(0.01, 0.04, 0.08, 0.09), (0.002, 0.005, 0.014, 0.015)]:
+            for order in itertools.permutations(parts):
+                with self.subTest(order=order):
+                    data = self.case(uncertainties_db=list(order))
+                    output = analyze(dict(data, max_uncertainty_db=limit))
+                    self.assert_outcome(output, "pass")
+                    self.assertEqual(output["combined_uncertainty_db"], limit)
+        # Property: any order of a random list gives the same output, also
+        # where the limit is the combined uncertainty of the first order.
+        rng = random.Random(42)
+        for number in range(200):
+            parts = [
+                float(f"{rng.uniform(0, 2):.{rng.randint(1, 6)}f}")
+                for _ in range(rng.randint(1, 6))
+            ]
+            first = analyze(self.case(uncertainties_db=parts, max_uncertainty_db=2))
+            limit = rng.choice([first["combined_uncertainty_db"], 0.5, 1])
+            data = self.case(uncertainties_db=parts, max_uncertainty_db=limit)
+            want = analyze(data)
+            for _ in range(5):
+                data["uncertainties_db"] = rng.sample(parts, len(parts))
+                self.assertEqual(analyze(data), want, (number, parts))
+
+    def test_an_uncertainty_has_no_smallest_size(self):
+        # By hand: 1e-300 dB is above zero, so it exceeds a limit of 0 and
+        # meets a limit of 1e-300. Its square, 1e-600, is below every float
+        # above zero. Next to 0.3 and 0.4 dB it puts the sum of the squares
+        # above 0.25, the square of a limit of 0.5.
+        for parts, limit, outcome in [
+            ([1e-300], 0, "finding"),
+            ([1e-300], 1e-300, "pass"),
+            ([5e-324], 0, "finding"),
+            ([0, 0.0], 0, "pass"),
+            ([0.3, 0.4], 0.5, "pass"),
+            ([0.3, 0.4, 1e-300], 0.5, "finding"),
+        ]:
+            with self.subTest(parts=parts, limit=limit):
+                data = self.case(uncertainties_db=parts, max_uncertainty_db=limit)
+                output = run(self.NAME, **data)
+                self.assert_outcome(output, outcome)
+                # By hand: 0 or 0.5 at six decimals.
+                combined = 0.5 if 0.3 in parts else 0.0
                 self.assertEqual(output["combined_uncertainty_db"], combined)
 
     def test_finding_for_an_implausible_sign(self):
@@ -576,7 +774,7 @@ class AcousticUnitsAndCalibrationTests(InputCheckTests):
             ("a sensitivity as a number", {"sensitivity": -180}),
             ("a sensitivity as a list", {"sensitivity": [-180, "dB re 1 V/µPa"]}),
             (
-                "levels too large to report",
+                "a sensitivity and a gain beyond a thousand decibels",
                 dict(sensitivity(-1e308, "dB re 1 V/µPa"), gain_db=-1e308),
             ),
         ]:
@@ -622,8 +820,7 @@ class AcousticUnitsAndCalibrationTests(InputCheckTests):
             ("a component not finite", {"uncertainties_db": [math.nan]}),
             ("components as a number", {"uncertainties_db": 0.5}),
             ("components as an object", {"uncertainties_db": {"gain": 0.3}}),
-            # sqrt(2) * 1.5e308 is above the largest float, about 1.8e308.
-            ("components too large to combine", {"uncertainties_db": [1.5e308] * 2}),
+            ("components beyond their range", {"uncertainties_db": [1.5e308] * 2}),
             ("a negative limit", {"max_uncertainty_db": -1}),
             ("a limit as text", {"max_uncertainty_db": "1"}),
             ("a boolean limit", {"max_uncertainty_db": True}),
@@ -636,37 +833,201 @@ class AcousticUnitsAndCalibrationTests(InputCheckTests):
                     run(self.NAME, **self.case(**changes))
 
     def test_values_that_must_be_above_zero(self):
-        # Each message names the rule, so the error is the helper's own check
-        # and not the one Python raises for the logarithm of such a number.
-        # The gain is left out as well, so that no level is computed at all.
+        # Each message names the key and its range, so the error is the
+        # helper's own check and not the one Python raises for the logarithm
+        # of such a number. The gain is left out as well, so that no level
+        # is computed at all.
         in_mv = {"unit": "mV/Pa"}
-        for label, changes, name in [
-            ("a zero RMS", {"rms_fraction_fs": 0}, "rms_fraction_fs"),
-            ("a negative RMS", {"rms_fraction_fs": -0.01}, "rms_fraction_fs"),
-            ("a zero peak", {"peak_fraction_fs": 0}, "peak_fraction_fs"),
-            ("a negative peak", {"peak_fraction_fs": -0.1}, "peak_fraction_fs"),
-            ("a zero voltage", {"adc_full_scale_v": 0}, "adc_full_scale_v"),
-            ("a negative voltage", {"adc_full_scale_v": -2}, "adc_full_scale_v"),
-            ("a zero window", {"averaging_window_s": 0}, "averaging_window_s"),
-            ("a negative window", {"averaging_window_s": -10}, "averaging_window_s"),
+        share, volts = "from 1e-12 to 1", "from 1e-6 to 1e6"
+        window, mv = "from 1e-12 to 1e10", "from 1e-9 to 1e9"
+        for label, changes, name, rule in [
+            ("a zero RMS", {"rms_fraction_fs": 0}, "rms_fraction_fs", share),
+            ("a negative RMS", {"rms_fraction_fs": -0.01}, "rms_fraction_fs", share),
+            ("a zero peak", {"peak_fraction_fs": 0}, "peak_fraction_fs", share),
+            ("a negative peak", {"peak_fraction_fs": -0.1}, "peak_fraction_fs", share),
+            ("a zero voltage", {"adc_full_scale_v": 0}, "adc_full_scale_v", volts),
+            ("a negative voltage", {"adc_full_scale_v": -2}, "adc_full_scale_v", volts),
+            ("a zero window", {"averaging_window_s": 0}, "averaging_window_s", window),
+            (
+                "a negative window",
+                {"averaging_window_s": -10},
+                "averaging_window_s",
+                window,
+            ),
             (
                 "a zero value in mV/Pa",
                 {"sensitivity": dict(in_mv, value=0)},
                 "a sensitivity in mV/Pa",
+                mv,
             ),
             (
                 "a negative value in mV/Pa",
                 {"sensitivity": dict(in_mv, value=-10)},
                 "a sensitivity in mV/Pa",
+                mv,
             ),
         ]:
             for gain in (20, None):
                 with self.subTest(label, gain=gain):
                     data = self.case(gain_db=gain, **changes)
-                    with self.assertRaisesRegex(
-                        ValueError, f"^{re.escape(name)} must be above zero$"
-                    ):
+                    text = f"^{re.escape(name)} must be a number {rule}$"
+                    with self.assertRaisesRegex(ValueError, text):
                         run(self.NAME, **data)
+
+    def test_both_ends_of_each_range(self):
+        # The ranges are those of the Input contract in SKILL.md. For each,
+        # the last number inside is accepted and the first one outside is
+        # malformed, with a message that names the key and the range.
+        analyze = load(self.NAME)
+        after = math.nextafter
+
+        def key(name):
+            return lambda value: {name: value}
+
+        def sensitivity(unit):
+            return lambda value: {"sensitivity": {"value": value, "unit": unit}}
+
+        decibels = "must be a number at most 1000 in size$"
+        spread = "must be a number from 0 to 1000$"
+        over, under = after(1000, math.inf), -after(1000, math.inf)
+        for name, build, inside, outside, message in [
+            (
+                "rms_fraction_fs",
+                key("rms_fraction_fs"),
+                [1e-12, 0.1],
+                [after(1e-12, 0), 5e-324, 0, -1e-12],
+                "must be a number from 1e-12 to 1$",
+            ),
+            (
+                "peak_fraction_fs",
+                key("peak_fraction_fs"),
+                [1, 1.0],
+                [after(1, 2), 2, 1e308, 10**400],
+                "must be a number from 1e-12 to 1$",
+            ),
+            (
+                "adc_full_scale_v",
+                key("adc_full_scale_v"),
+                [1e-6, 1e6, 10**6],
+                [after(1e-6, 0), after(1e6, math.inf), 10**6 + 1, 0, 10**400],
+                "must be a number from 1e-6 to 1e6$",
+            ),
+            (
+                "gain_db",
+                key("gain_db"),
+                [-1000, 1000, -1000.0, 1000.0],
+                [under, over, 1001, -1001, 1e308, -(10**400)],
+                decibels,
+            ),
+            (
+                "a sensitivity in decibels",
+                sensitivity("dB re 1 V/µPa"),
+                [-1000, 1000, 1000.0],
+                [under, over, 1001, -1e308],
+                decibels,
+            ),
+            (
+                "a sensitivity in decibels",
+                sensitivity("dB re 1 V/Pa"),
+                [-1000.0, 1000],
+                [under, over, -1001],
+                decibels,
+            ),
+            (
+                "a sensitivity in mV/Pa",
+                sensitivity("mV/Pa"),
+                [1e-9, 1e9, 10**9],
+                [after(1e-9, 0), after(1e9, math.inf), 10**9 + 1, 0, 5e-324],
+                "must be a number from 1e-9 to 1e9$",
+            ),
+            (
+                "averaging_window_s",
+                key("averaging_window_s"),
+                [1e-12, 1e10, 10**10],
+                [after(1e-12, 0), after(1e10, math.inf), 10**10 + 1, 0],
+                "must be a number from 1e-12 to 1e10$",
+            ),
+            (
+                "each frequency of band_hz",
+                lambda value: {"band_hz": [0, value]},
+                [5e-324, 1e9, 10**9],
+                [after(1e9, math.inf), 10**9 + 1, 1e308],
+                "must be a number from 0 to 1e9$",
+            ),
+            (
+                "each frequency of band_hz",
+                lambda value: {"band_hz": [value, 1e9]},
+                [0, 0.0, after(1e9, 0)],
+                [-5e-324, -1, -(10**400)],
+                "must be a number from 0 to 1e9$",
+            ),
+            (
+                "clipped_samples",
+                key("clipped_samples"),
+                [0, 1, 10**15],
+                [-1, 10**15 + 1, 10**400],
+                "must be a whole number from 0 to 1e15$",
+            ),
+            (
+                "each value of uncertainties_db",
+                lambda value: {"uncertainties_db": [0.3, value]},
+                [0, 0.0, 5e-324, 1000, 1000.0],
+                [-5e-324, -1, over, 1001, 1e308],
+                spread,
+            ),
+            (
+                "max_uncertainty_db",
+                key("max_uncertainty_db"),
+                [0, 0.0, 1000, 1000.0],
+                [-5e-324, over, 1001, 10**400],
+                spread,
+            ),
+        ]:
+            for value in inside:
+                with self.subTest(name, inside=value):
+                    self.assert_form(analyze(self.case(**build(value))))
+            for value in outside:
+                with self.subTest(name, outside=value):
+                    text = f"^{re.escape(name)} {message}"
+                    with self.assertRaisesRegex(ValueError, text):
+                        analyze(self.case(**build(value)))
+        # The lower end of a fraction of full scale, with the peak there too.
+        data = self.case(rms_fraction_fs=1e-12, peak_fraction_fs=1e-12)
+        self.assert_form(analyze(data))
+        # By hand, with every number at the end that raises the level: full
+        # scale 10^6 V zero to peak, RMS and peak at full scale, a
+        # sensitivity of -1000 dB re 1 V/Pa, which is -1120 dB re 1 V/µPa,
+        # and a gain of -1000 dB: 120 + 1120 + 1000 = 2240 dB re 1 µPa. A
+        # window of 10^10 s adds 100 dB.
+        highest = self.case(
+            rms_fraction_fs=1,
+            peak_fraction_fs=1,
+            adc_full_scale_v=1e6,
+            full_scale_convention="zero-to-peak",
+            gain_db=-1000,
+            sensitivity={"value": -1000, "unit": "dB re 1 V/Pa"},
+            averaging_window_s=1e10,
+        )
+        self.assertEqual(self.levels(analyze(highest)), [2240.0, 2240.0, 2340.0])
+        # By hand, at the other ends, in air: 10^-12 of 10^-6 V peak to peak
+        # is 5 * 10^-19 V. At 10^9 mV/Pa, which is 1 V/µPa, that is
+        # 5 * 10^-19 µPa, or 2.5 * 10^-20 of the reference 20 µPa:
+        # 20 * log10(2.5) - 400 dB, less a gain of 1000 dB. A window of
+        # 10^-12 s takes 120 dB off.
+        lowest = self.case(
+            medium="air",
+            rms_fraction_fs=1e-12,
+            peak_fraction_fs=1e-12,
+            adc_full_scale_v=1e-6,
+            gain_db=1000,
+            sensitivity={"value": 1e9, "unit": "mV/Pa"},
+            averaging_window_s=1e-12,
+        )
+        level = round(20 * math.log10(2.5) - 1400, 6)
+        self.assertEqual(level, -1392.0412)
+        self.assertEqual(
+            self.levels(analyze(lowest)), [level, level, round(level - 120, 6)]
+        )
 
     def test_optional_values_are_validated_when_a_constant_is_missing(self):
         # A wrong value is malformed even where no level could be computed.

@@ -1,7 +1,6 @@
 """Compare the declared inputs of an audio model with a registry entry for its exact version."""
 
 import json
-import math
 import sys
 import unicodedata
 from functools import partial
@@ -9,10 +8,13 @@ from pathlib import Path
 
 REGISTRY = Path(__file__).resolve().parents[1] / "references/model-registry.json"
 RATE, COUNTS = "model_input_sample_rate_hz", ("channels", "embedding_size")
-NUMBERS = (RATE, "window_s", *COUNTS)  # The contract fields that hold a number.
-FIELDS = (*NUMBERS, "label_scheme")
+# The largest value of each contract field that holds a number: Hz, s, two counts.
+LARGEST = {RATE: 10**9, "window_s": 10**10, COUNTS[0]: 10**15, COUNTS[1]: 10**15}
+FIELDS = (*LARGEST, "label_scheme")
 LICENSES = ("code", "weights", "training_data")
+CELL = ("value", "source", "checked", "note")  # The keys of a field that are read.
 NO_VALUE = ("not stated", "variable")  # Registry values that cannot be compared.
+HIDDEN = ("Cc", "Cf")  # The Unicode categories of control and format characters.
 VERSIONS_ERROR = "checkpoint_versions must be a non-empty list"
 RESAMPLE_NOTE = "resample before the model, and check whether a wrapper already does"
 show = partial(json.dumps, ensure_ascii=False)  # A value as it is written in JSON.
@@ -29,78 +31,89 @@ def obj(value, name):
 
 
 def text(value, name):
-    check(isinstance(value, str) and value.strip(), f"{name} must be non-empty text")
+    # Blank text holds no character that is printed, other than a space.
+    shown = isinstance(value, str) and any(c.isprintable() and c != " " for c in value)
+    check(shown, f"{name} must be non-empty text")
     return value
 
 
 def fold(value):
     """Return text as it is compared; a number as it is.
 
-    Text is compared without case, with single spaces and in one Unicode form,
-    so that an accented letter matches whether it is one code point or a
-    letter and a combining mark: NFD, case folding, NFD again.
+    Text is compared without case, with single spaces, without control and
+    format characters (categories Cc and Cf, such as a zero-width space) and
+    in one Unicode form: an accented letter is one code point, or a letter
+    and a combining mark. It is decomposed before anything is dropped or
+    folded, so that fold(fold(x)) is fold(x).
     """
     if not isinstance(value, str):
         return value
-    nfd = partial(unicodedata.normalize, "NFD")
-    return nfd(nfd(" ".join(value.split())).casefold())
+    nfd, kind = partial(unicodedata.normalize, "NFD"), unicodedata.category
+    kept = (c for c in nfd(value) if c.isspace() or kind(c) not in HIDDEN)
+    return nfd(nfd(" ".join("".join(kept).split())).casefold())
 
 
-def unstated(value):
-    """Say whether a registry value is one of the words that cannot be compared."""
-    return fold(value) in NO_VALUE
-
-
-def positive(value, name, whole=False):
-    """Check a positive number, or a positive whole number."""
+def positive(value, name, most, whole=False):
+    """Check a number above 0 and not above most, or such a whole number."""
     kind = "integer" if whole else "number"
     ok = type(value) is int or (not whole and type(value) is float)
-    check(ok and 0 < value < math.inf, f"{name} must be a positive {kind}")
+    check(ok and 0 < value <= most, f"{name} must be a positive {kind}, at most {most}")
     return value
 
 
 def stated_value(value, field, name):
-    """Check a value by its field: a number for one in NUMBERS, text for any other."""
-    if field in NUMBERS:
-        return positive(value, name, whole=field in COUNTS)
+    """Check a value by its field: a number for one in LARGEST, text for any other."""
+    if field in LARGEST:
+        return positive(value, name, LARGEST[field], whole=field in COUNTS)
     return text(value, name)
 
 
 def cell(group, field, name):
-    """Return one field of a registry entry: a value, its source and a date."""
-    found = obj(group[field], f"registry {name}.{field}")
+    """Return one field of a registry entry: a value, its source, a date and a note."""
+    found = obj(group[field], f"{name}.{field}")
     for key in ("source", "checked"):
-        text(found[key], f"registry {name}.{field}.{key}")
-    if not unstated(found["value"]):  # A licence is text, like the words for no value.
-        stated_value(found["value"], field, f"registry {name}.{field}.value")
-    return found
+        text(found[key], f"{name}.{field}.{key}")
+    note = found.get("note")
+    check(note is None or isinstance(note, str), f"{name}.{field}.note must be text")
+    if fold(found["value"]) not in NO_VALUE:  # A licence is text, like those words.
+        stated_value(found["value"], field, f"{name}.{field}.value")
+    return {key: found[key] for key in CELL if key in found}
 
 
-def look_up(registry, name, version):
-    """Return the entry of a model version, or None and why there is none."""
+def read_registry(registry):
+    """Check every entry, and return each by its name and version as compared."""
     models = obj(registry, "registry")["models"]
     check(isinstance(models, list), "registry.models must be a list")
-    seen = set()  # The name and version of every entry, without case and spacing.
+    entries = {}
     for n, entry in enumerate(models, 1):
-        for key in ("name", "version"):
-            text(obj(entry, f"registry model {n}")[key], f"registry model {n}: {key}")
-        both = (entry["name"], entry["version"])
-        twice = f"the registry holds {' '.join(both)} more than once"
-        check(tuple(map(fold, both)) not in seen, twice)
-        seen.add(tuple(map(fold, both)))
-    held = ", ".join(f"{e['name']} {e['version']}" for e in models) or "no model"
-    family = [entry for entry in models if fold(entry["name"]) == fold(name)]
+        at = f"registry model {n}"
+        both = [text(obj(entry, at)[k], f"{at}: {k}") for k in ("name", "version")]
+        key = tuple(map(fold, both))
+        check(key not in entries, f"the registry holds {' '.join(both)} more than once")
+        parts = {}  # The fields of the contract and of the licences, as read.
+        for part, fields in (("contract", FIELDS), ("licenses", LICENSES)):
+            group = obj(entry[part], f"{at} {part}")
+            parts[part] = {f: cell(group, f, f"{at} {part}") for f in fields}
+        entries[key] = {**entry, **parts}
+    return entries
+
+
+def look_up(entries, name, version):
+    """Return the entry of a model version, or None and why there is none."""
+    held = [f"{entry['name']} {entry['version']}" for entry in entries.values()]
+    held = ", ".join(held) or "no model"
+    wanted = fold(name)
+    family = [entry for (model, _), entry in entries.items() if model == wanted]
     if not family:
         return None, f"model {show(name)} is not in the registry, which holds: {held}"
     if version is None:
         versions = ", ".join(show(entry["version"]) for entry in family)
         why = f"model.version is not given: {show(name)} names a family"
         return None, f"{why}, and the registry holds its versions {versions}"
-    found = [entry for entry in family if fold(entry["version"]) == fold(version)]
-    if not found:
+    if (wanted, fold(version)) not in entries:
         why = f"version {show(version)} of model {show(name)} is not in the registry"
         return None, f"{why}, which holds: {held}"
-    return found[0], None
+    return entries[wanted, fold(version)], None
 
 
 def analyze(d):
@@ -114,7 +127,7 @@ def analyze(d):
         stated_value(value, field, f"declared.{field}")
     rate = d.get("recording_sample_rate_hz")
     if rate is not None:
-        positive(rate, "recording_sample_rate_hz")
+        positive(rate, "recording_sample_rate_hz", LARGEST[RATE])
     versions = d.get("checkpoint_versions")
     ok = versions is None or isinstance(versions, list) and versions
     check(ok, VERSIONS_ERROR)
@@ -124,7 +137,7 @@ def analyze(d):
     registry = d.get("registry")
     if registry is None:
         registry = json.loads(REGISTRY.read_text(encoding="utf-8"))
-    entry, not_found = look_up(registry, name, version)
+    entry, not_found = look_up(read_registry(registry), name, version)
     findings, unknown = [], []
     mismatches, skipped = [], []
     licenses = note = None
@@ -132,24 +145,16 @@ def analyze(d):
     if entry is None:
         unknown, skipped = [not_found], list(FIELDS)
     else:
-        terms = obj(entry["licenses"], "registry licenses")
-        licenses = {key: cell(terms, key, "licenses") for key in LICENSES}
-        # The licences are echoed whole, a note included, so they have to be
-        # values that JSON can hold. json.loads accepts NaN and Infinity.
-        try:
-            json.dumps(licenses, allow_nan=False)
-        except (TypeError, ValueError):
-            raise ValueError("registry licenses must hold JSON values only") from None
-        contract = obj(entry["contract"], "registry contract")
+        licenses = entry["licenses"]
         for field in FIELDS:
-            found = cell(contract, field, "contract")
+            found = entry["contract"][field]
             stated = found["value"]
-            if field == RATE and not unstated(stated):
+            if field == RATE and fold(stated) not in NO_VALUE:
                 known = stated  # The registry is the better source for the note.
             if field not in given:
                 unknown.append(f"declared.{field} is not given: not compared")
                 skipped.append(field)
-            elif unstated(stated):
+            elif fold(stated) in NO_VALUE:
                 gap = f"{field} is '{stated}' in the registry entry"
                 unknown.append(f"{gap}: not compared")
                 skipped.append(field)

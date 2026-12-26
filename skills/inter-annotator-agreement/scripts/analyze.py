@@ -2,10 +2,15 @@
 
 import json
 import sys
+import unicodedata
 from collections import Counter
 from fractions import Fraction
 from itertools import combinations
 from pathlib import Path
+
+# The most different labels on one item. Each two of them are a pair in the
+# output, so without a limit the output grows with the square of the input.
+MOST_LABELS = 50
 
 
 def check(ok, message):
@@ -17,17 +22,26 @@ def read_items(labels):
     """Return one tuple of ratings for each item, in the order of the raters."""
     check(isinstance(labels, dict), "labels must be an object of rater to ratings")
     check(len(labels) >= 2, "labels must hold two or more raters")
+    columns = []
     for rater, ratings in labels.items():
         check(isinstance(ratings, list), f"labels of {rater} must be a list")
+        wrong = f"labels of {rater}: a rating must be non-empty text or null"
         for rating in ratings:
-            check(
-                rating is None or (isinstance(rating, str) and rating.strip() != ""),
-                f"labels of {rater}: a rating must be non-empty text or null",
-            )
-    lengths = {len(ratings) for ratings in labels.values()}
+            text = rating if isinstance(rating, str) else ""
+            # Blank text holds no printable character other than a space.
+            seen = any(c.isprintable() and c != " " for c in text)
+            check(rating is None or seen, wrong)
+        # In NFC, where the two Unicode spellings of an accented letter, one
+        # code point or a letter and a mark, are one label.
+        columns.append([r and unicodedata.normalize("NFC", r) for r in ratings])
+    lengths = {len(ratings) for ratings in columns}
     check(len(lengths) == 1, "the lists in labels differ in length")
     check(lengths != {0}, "labels must hold one or more items")
-    return list(zip(*labels.values()))
+    items = list(zip(*columns))
+    for number, item in enumerate(items, 1):
+        few = len(set(item) - {None}) <= MOST_LABELS
+        check(few, f"item {number} has more than {MOST_LABELS} different labels")
+    return items
 
 
 def read_minimum(minimum):

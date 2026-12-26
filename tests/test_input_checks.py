@@ -187,6 +187,66 @@ class EveryInputCheckTests(unittest.TestCase):
                     with self.assertRaises(ValueError):
                         analyze(value)
 
+    def test_value_nested_deeper_than_python_reads(self):
+        # docs/skill-contract.md, "Cost": whichever key holds it, a value that
+        # is nested deeper than Python reads is malformed input. Each place of
+        # each worked example takes an array in an array and an object in an
+        # object, 100000 deep. Python prints, compares and copies a value by
+        # recursion and stops with RecursionError at about 1000 levels, so a
+        # helper may do none of these before it has checked the type. Where
+        # the helper returns a result, the result has to print as well: it
+        # then holds no value of the caller that is nested as deep.
+        def nested(inner, wrap):
+            for _ in range(100000):
+                inner = wrap(inner)
+            return inner
+
+        def places(node, path=()):
+            yield path
+            if isinstance(node, (dict, list)):
+                pairs = node.items() if isinstance(node, dict) else enumerate(node)
+                for key, value in pairs:
+                    yield from places(value, (*path, key))
+
+        deep = {
+            "arrays": nested([], lambda inner: [inner]),
+            "objects": nested({}, lambda inner: {"a": inner}),
+        }
+        with self.assertRaises(RecursionError):
+            repr(deep["arrays"])
+        for name in self.NAMES:
+            analyze = load(name)
+            data = example_input(name)
+            if name == "model-input-contract-check":
+                # The example brings its own registry. Each cell of it gets
+                # one more key, as a caller may add a remark to a licence, so
+                # that such a key is a place as well.
+                for model in data["registry"]["models"]:
+                    for group in ("licenses", "contract"):
+                        for cell in model[group].values():
+                            cell["remark"] = "added by the test"
+            text = json.dumps(data)
+            tried = 0
+            for path in places(data):
+                for kind, value in deep.items():
+                    changed = json.loads(text)
+                    parent = changed
+                    for key in path[:-1]:
+                        parent = parent[key]
+                    if path:
+                        parent[path[-1]] = value
+                    else:
+                        changed = value
+                    tried += 1
+                    with self.subTest(skill=name, place=path, of=kind):
+                        try:
+                            result = analyze(changed)
+                        except (ValueError, KeyError):
+                            continue
+                        json.dumps(result, indent=2, allow_nan=False)
+            # The loop must not pass because it ran over nothing.
+            self.assertGreaterEqual(tried, 10, name)
+
     def test_command_without_a_readable_input(self):
         # The branches of the command block that analyze() is not part of: the
         # number of arguments, a file that cannot be read, a file that is not

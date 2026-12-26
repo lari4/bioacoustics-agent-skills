@@ -3,19 +3,28 @@
 import json
 import math
 import sys
-from bisect import bisect_left, bisect_right
+import unicodedata
 from collections import namedtuple
 from fractions import Fraction
 from itertools import groupby
 from pathlib import Path
 from statistics import NormalDist
 
-# An event as the helper reads it. The times and the score are fractions, and
-# a reference event has no score.
+# An event as the helper reads it. The recording and the label are in NFC, the
+# times and the score are fractions, and a reference event has no score.
 Event = namedtuple("Event", "recording label start end score")
+# A range for a number: what the error says, and the test. The helper only
+# compares times, scores and frequencies, so a range has no smallest size.
+SECONDS = ("at most 1e10 in size", lambda x: abs(x) <= 1e10)
+TOLERANCE = ("from 0 to 1e10", lambda x: 0 <= x <= 1e10)
+SCORE = ("at most 1e12 in size", lambda x: abs(x) <= 1e12)
+HERTZ = ("at most 1e9 in size", lambda x: abs(x) <= 1e9)
 UNIT = ("above 0 and at most 1", lambda x: 0 < x <= 1)
 INSIDE = ("above 0 and below 1", lambda x: 0 < x < 1)
-NOT_NEGATIVE = ("0 or more", lambda x: x >= 0)
+WHOLE = 10**15  # The largest channel and the largest source row.
+# The most pairs of a detection and a reference event within reach of each
+# other: each is compared, so events piled on the same seconds cost their product.
+MOST = 10**6
 
 
 def check(ok, message):
@@ -23,11 +32,20 @@ def check(ok, message):
         raise ValueError(message)
 
 
-def number(value, name, rule="finite", ok=lambda x: True):
-    """Return a JSON number as the decimal fraction it was written as."""
-    is_number = type(value) in (float, int) and -math.inf < value < math.inf
-    check(is_number and ok(value), f"{name} must be a number, {rule}")
+def number(value, name, rule, ok):
+    """Return a JSON number inside its range as the decimal fraction written."""
+    check(type(value) in (float, int) and ok(value), f"{name} must be a number, {rule}")
     return Fraction(str(value))
+
+
+def same(value, name):
+    """Return a recording or a label as it is compared and reported: in NFC.
+
+    Case and spaces are kept, so they tell two names apart.
+    """
+    seen = isinstance(value, str) and any(c.isprintable() and c != " " for c in value)
+    check(seen, f"{name} must be non-empty text")
+    return unicodedata.normalize("NFC", value)
 
 
 def read_events(events, name, scored):
@@ -35,22 +53,23 @@ def read_events(events, name, scored):
     check(isinstance(events, list), f"{name} must be a list of events")
     for n, item in enumerate(events, 1):
         check(isinstance(item, dict), f"{name} {n} must be an object")
-        for key in ("recording", "label"):
-            ok = isinstance(item[key], str) and item[key].strip() != ""
-            check(ok, f"{name} {n}: {key} must be non-empty text")
-        start, end = (number(item[k], f"{name} {n}: {k}") for k in ("start_s", "end_s"))
+        names = [same(item[k], f"{name} {n}: {k}") for k in ("recording", "label")]
+        start, end = (
+            number(item[key], f"{name} {n}: {key}", *SECONDS)
+            for key in ("start_s", "end_s")
+        )
         check(start < end, f"{name} {n}: start_s must be below end_s")
-        score = number(item["score"], f"{name} {n}: score") if scored else None
+        score = number(item["score"], f"{name} {n}: score", *SCORE) if scored else None
         # The other keys of the shared event format take no part in the
         # matching. One that is present and not null is checked all the same.
-        spare = ("low_hz", "high_hz") if scored else ("low_hz", "high_hz", "score")
-        for key in spare:
+        for key, rule in (("low_hz", HERTZ), ("high_hz", HERTZ), ("score", SCORE)):
             if item.get(key) is not None:
-                number(item[key], f"{name} {n}: {key}")
+                number(item[key], f"{name} {n}: {key}", *rule)
         for key in ("channel", "source_row"):
-            ok = item.get(key) is None or type(item[key]) is int
-            check(ok, f"{name} {n}: {key} must be a whole number")
-        yield Event(item["recording"], item["label"], start, end, score)
+            whole = type(item.get(key)) is int and 0 <= item[key] <= WHOLE
+            ok = item.get(key) is None or whole
+            check(ok, f"{name} {n}: {key} must be a whole number from 0 to 1e15")
+        yield Event(*names, start, end, score)
 
 
 def iou(a, b):
@@ -60,55 +79,90 @@ def iou(a, b):
 
 
 def read_match(match):
-    """Return the test for a match in time, and the onset tolerance if it has one."""
+    """Return the overlap of a pair under the match rule, and the onset tolerance.
+
+    The overlap is the IoU of a pair that matches and None for any other, and
+    the IoU rule has no tolerance.
+    """
     check(isinstance(match, dict), "match must be an object")
     if match["method"] == "iou":
         least = number(match["threshold"], "match.threshold", *UNIT)
-        return (lambda d, r: iou(d, r) >= least), None
+        return (lambda d, r: x if (x := iou(d, r)) >= least else None), None
     check(match["method"] == "onset_offset", "match.method must be iou or onset_offset")
     keys = ("onset_tolerance_s", "offset_tolerance_s")
-    onset, offset = (number(match[k], f"match.{k}", *NOT_NEGATIVE) for k in keys)
+    onset, offset = (number(match[k], f"match.{k}", *TOLERANCE) for k in keys)
 
     def within(d, r):
-        return abs(d.start - r.start) <= onset and abs(d.end - r.end) <= offset
+        near = abs(d.start - r.start) <= onset and abs(d.end - r.end) <= offset
+        return iou(d, r) if near else None
 
     return within, onset
 
 
-def match_events(reference, detections, matches, onset):
-    """Return (score, hit) for each detection: a hit took a reference event."""
-    # Only an event of the same recording and label can be taken. Each such
-    # group lists its events as (start, index) in order of start, so that the
-    # few events near a detection are found without trying every pair.
-    groups, longest = {}, {}
+def in_reach(group, top, start, reach):
+    """Yield the place in the input of each event of a group that a detection can match.
+
+    The group holds its events in order of start, each as its start, its
+    reach and its place. They are the leaves of a tree: node k has the
+    children 2 * k and 2 * k + 1, and top[k] is the farthest reach below it. A
+    node is passed over when its first event starts at or after the reach of
+    the detection, or when none of its events reaches past the start of the
+    detection. So the work does not grow with the length of any one event.
+    """
+    nodes = [(1, 0, len(top) // 2)]  # A node, its first leaf and its leaves.
+    while nodes:
+        k, first, leaves = nodes.pop()
+        if first < len(group) and group[first][0] < reach and top[k] > start:
+            half = leaves // 2
+            if leaves == 1:
+                yield group[first][2]
+            else:
+                nodes += [(2 * k, first, half), (2 * k + 1, first + half, half)]
+
+
+def match_events(reference, detections, overlap, onset):
+    """Return (score, hit) for each detection: a hit took a reference event.
+
+    Every choice is made on the values of the events and none on their place
+    in the input, so the result does not depend on the order of either list.
+    """
+    # The search compares times as whole numbers of one unit, doubled. Two
+    # events can match only if each starts before the reach of the other: its
+    # end under the IoU rule, and just past its start plus the tolerance
+    # under the other rule.
+    times = [t for e in reference + detections for t in e[2:4]] + [onset or 0]
+    unit = math.lcm(*(Fraction(t).denominator for t in times))
+
+    def at(time):
+        return 2 * time.numerator * (unit // time.denominator)
+
+    def reach(event):
+        return at(event.end) if onset is None else at(event.start + onset) + 1
+
+    groups = {}  # Only an event of the same recording and label can be taken.
     for j, r in enumerate(reference):
-        key = (r.recording, r.label)
-        groups.setdefault(key, []).append((r.start, j))
-        longest[key] = max(longest.get(key, 0), r.end - r.start)
-    for group in groups.values():
+        groups.setdefault(r[:2], []).append((at(r.start), reach(r), j))
+    for name, group in groups.items():
         group.sort()
-    taken, hits = set(), [False] * len(detections)
-    # Highest score first; sorted() keeps the input order of equal scores.
-    for i in sorted(range(len(detections)), key=lambda i: -detections[i].score):
-        d = detections[i]
-        key = (d.recording, d.label)
-        group = groups.get(key, [])
-        # How much earlier and later than the detection a matching event can
-        # start: by the onset tolerance, where there is one. Under the IoU rule
-        # the two share time, so each starts before the other ends: no earlier
-        # than the longest event of the group allows, and before the detection
-        # ends.
-        early = late = onset
-        if onset is None:
-            early, late = longest.get(key, 0), d.end - d.start
-        first = bisect_left(group, (d.start - early,))
-        last = bisect_right(group, (d.start + late, len(reference)))
-        # The free events in reach that match, in input order.
-        free = sorted(j for _, j in group[first:last] if j not in taken)
-        free = [j for j in free if matches(d, reference[j])]
-        if free:
-            # Of those the one with the largest overlap; of equal ones the first.
-            taken.add(max(free, key=lambda j: iou(d, reference[j])))
+        size = 1 << len(group).bit_length()
+        top = [-math.inf] * size + [far for _, far, _ in group] + [-math.inf] * size
+        for k in range(size - 1, 0, -1):
+            top[k] = max(top[2 * k], top[2 * k + 1])
+        groups[name] = (group, top[: 2 * size])
+    taken, hits, pairs = set(), [False] * len(detections), 0
+    # Highest score first; of equal scores the earlier start, then the earlier end.
+    turns = sorted(enumerate(detections), key=lambda x: (-x[1].score, x[1][2:4]))
+    for i, d in turns:
+        group, top = groups.get(d[:2], ([], [0, 0]))
+        free = list(in_reach(group, top, at(d.start), reach(d)))
+        pairs += len(free)
+        check(pairs <= MOST, f"more than {MOST} pairs of events are within reach")
+        fits = [(overlap(d, reference[j]), j) for j in free if j not in taken]
+        # Of those that match, the largest overlap is taken; of equal ones the
+        # earlier start, then the earlier end.
+        fits = [(-x, *reference[j][2:4], j) for x, j in fits if x is not None]
+        if fits:
+            taken.add(min(fits)[-1])
             hits[i] = True
     return [(d.score, hit) for d, hit in zip(detections, hits)]
 
@@ -132,16 +186,21 @@ def counts(scored, total, threshold):
 
 
 def average_precision(scored, total):
-    """Return the step sum over the distinct scores, from the highest down."""
-    average, hits, ranked = Fraction(0), 0, 0
+    """Return the step sum over the distinct scores, from the highest down.
+
+    The exact sum has a denominator that grows with every step, so each step
+    is cut off after 256 binary places, about 77 digits, which a float does
+    not show, and the time stays in proportion to the detections.
+    """
+    places, hits, ranked = 0, 0, 0
     ordered = sorted(scored, key=lambda pair: -pair[0])
     for _, step in groupby(ordered, key=lambda pair: pair[0]):
         gained = [hit for _, hit in step]
         hits, ranked = hits + sum(gained), ranked + len(gained)
         # Recall gains the share of the reference events that the step adds,
         # at the precision of everything ranked so far.
-        average += Fraction(sum(gained), total) * Fraction(hits, ranked)
-    return float(average)
+        places += (sum(gained) * hits << 256) // ranked
+    return places / (total << 256)
 
 
 def metrics(scored, total, threshold, z):
@@ -187,7 +246,7 @@ def analyze(d):
     reference = list(read_events(d["reference"], "reference", False))
     detections = list(read_events(d["detections"], "detections", True))
     scored = match_events(reference, detections, *read_match(d["match"]))
-    threshold = number(d["score_threshold"], "score_threshold")
+    threshold = number(d["score_threshold"], "score_threshold", *SCORE)
     level = number(d["confidence_level"], "confidence_level", *INSIDE)
     # The quantile is taken at the lower tail, (1 - level) / 2, and its sign is
     # turned. The upper tail, (1 + level) / 2, is the float 1.0 for a level of

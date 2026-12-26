@@ -5,10 +5,11 @@ published example, or an independent calculation. The scaffold is in
 tests/test_input_checks.py.
 """
 
+import itertools
 import math
 import random
 import re
-import sys
+import unicodedata
 from decimal import ROUND_HALF_EVEN, Decimal, localcontext
 from fractions import Fraction
 
@@ -21,14 +22,14 @@ from test_input_checks import (
 )
 
 
-def decimal(value, places=None):
+def decimal(value, places=None, digits=60):
     """Return a fraction as a decimal of 60 digits, or rounded to some places.
 
     Rounding takes a tie to the even digit, which is what SKILL.md says of
     the numbers in the output and in a reason.
     """
     with localcontext() as context:
-        context.prec = 60
+        context.prec = digits
         value = Decimal(value.numerator) / Decimal(value.denominator)
         if places is None:
             return value
@@ -79,6 +80,36 @@ def exact_position(points, times, speed):
     ]
 
 
+def fixes_a_position(points, times, speed):
+    """Say whether the linear system is well-conditioned, without the helper.
+
+    The columns of the system, the coordinates and then the extra distances,
+    are made orthogonal one after another, by Gram-Schmidt. SKILL.md calls
+    the system ill-conditioned when what is left of a column has a squared
+    length at or below 1e-12 of the squared length of the column. The helper
+    reads the same ratio from the pivots of the normal equations.
+    """
+    points = [[Fraction(str(v)) for v in point] for point in points]
+    times = [Fraction(str(t)) for t in times]
+    rows = [
+        [a - b for a, b in zip(point, points[0])]
+        + [Fraction(str(speed)) * (time - times[0])]
+        for point, time in zip(points[1:], times[1:])
+    ]
+    kept = []
+    for column in zip(*rows):
+        left = list(column)
+        for other in kept:
+            share = sum(a * b for a, b in zip(column, other))
+            share /= sum(a * a for a in other)
+            left = [a - share * b for a, b in zip(left, other)]
+        whole = sum(a * a for a in column)
+        if sum(a * a for a in left) <= Fraction(1, 10**12) * whole:
+            return False
+        kept.append(left)
+    return True
+
+
 class TdoaLocalizationTests(InputCheckTests):
     """Source position from arrival-time differences across sensors.
 
@@ -96,6 +127,7 @@ class TdoaLocalizationTests(InputCheckTests):
     # that is a multiple of 96 m takes a whole number of sixteenths of a second,
     # which a float holds exactly.
     SPEED = 1536
+    RESIDUAL_PLACES, SHIFT_PLACES = 12, 9  # The decimals of the output, by SKILL.md.
     # Offsets of the sensors from the source, each with its length in metres: 96
     # times the right triangles 3-4-5, 5-12-13, 8-15-17 and 7-24-25.
     PLANE = [
@@ -156,16 +188,36 @@ class TdoaLocalizationTests(InputCheckTests):
         data.update(changes)
         return data
 
+    @staticmethod
+    def names(data):
+        """Return the sensor names with the reference first, without the helper.
+
+        SKILL.md gives the rule: the reference is the sensor with the
+        earliest arrival; of several, the one whose coordinates are smallest,
+        compared in their order; of several at one place, the one whose name
+        sorts first. The others keep the order of sensors.
+        """
+        listed = list(data["sensors"])
+
+        def values(name):
+            point = [Fraction(str(v)) for v in data["sensors"][name]]
+            return Fraction(str(data["arrivals_s"][name])), point, name
+
+        first = min(listed, key=values)
+        return [first] + [name for name in listed if name != first]
+
     def moved(self, name, by, **changes):
         """Return the worked example with one arrival moved by a number of seconds."""
         data = self.case(**changes)
         data["arrivals_s"][name] += by
         return data
 
-    @staticmethod
-    def solved(data, times=None, speed=None):
-        """Return the position for an input by the independent exact calculation."""
-        names = list(data["sensors"])
+    def solved(self, data, times=None, speed=None):
+        """Return the position for an input by the independent exact calculation.
+
+        times, when given, follow the order of names().
+        """
+        names = self.names(data)
         if times is None:
             times = [data["arrivals_s"][name] for name in names]
         if speed is None:
@@ -179,7 +231,7 @@ class TdoaLocalizationTests(InputCheckTests):
         uncertainty, one at a time, and the position is solved again. With
         root set to False the result is the square of the shift, as a fraction.
         """
-        names = list(data["sensors"])
+        names = self.names(data)
         times = [Fraction(str(data["arrivals_s"][name])) for name in names]
         speed = Fraction(str(data["sound_speed_m_s"]))
         speed_error = Fraction(str(data["sound_speed_uncertainty_m_s"]))
@@ -195,10 +247,9 @@ class TdoaLocalizationTests(InputCheckTests):
         squares = [sum((a - b) ** 2 for a, b in zip(base, other)) for other in others]
         return math.sqrt(max(squares)) if root else max(squares)
 
-    @staticmethod
-    def residuals(data, position):
-        """Return observed minus implied arrival-time differences to sensor 1."""
-        names = list(data["sensors"])
+    def residuals(self, data, position):
+        """Return observed minus implied arrival-time differences to the reference."""
+        names = self.names(data)
         ranges = [math.dist(data["sensors"][name], position) for name in names]
         times = [data["arrivals_s"][name] for name in names]
         return {
@@ -206,21 +257,85 @@ class TdoaLocalizationTests(InputCheckTests):
             for name, time, far in list(zip(names, times, ranges))[1:]
         }
 
-    def exact_residuals(self, data):
+    def variants(self, data):
+        """Return the position for each input moved by its uncertainty, or None.
+
+        The sound speed up and down, then each arrival time up and down, as
+        in shift(). None stands for a variant whose system is ill-conditioned
+        by fixes_a_position(), which has no position.
+        """
+        names = self.names(data)
+        points = [data["sensors"][name] for name in names]
+        times = [Fraction(str(data["arrivals_s"][name])) for name in names]
+        speed = Fraction(str(data["sound_speed_m_s"]))
+        speed_error = Fraction(str(data["sound_speed_uncertainty_m_s"]))
+        time_error = Fraction(str(data["timing_uncertainty_s"]))
+        changed = [(times, speed + speed_error), (times, speed - speed_error)]
+        for k in range(len(times)):
+            for step in (time_error, -time_error):
+                moved = times[:k] + [times[k] + step] + times[k + 1 :]
+                changed.append((moved, speed))
+        return [
+            exact_position(points, moved, fast)
+            if fixes_a_position(points, moved, fast)
+            else None
+            for moved, fast in changed
+        ]
+
+    def assert_agrees(self, data):
+        """Check an output with a position against the exact calculation.
+
+        The position is that of solved(), the residuals those of
+        exact_residuals() in decimals of 150 digits, and the shift the
+        largest over variants(). The outcome follows from them: a finding
+        when a number is above its limit, otherwise undetermined when a
+        variant has no position or a limit is not declared.
+        """
+        output = run(self.NAME, **data)
+        self.assertEqual(output["impossible_pairs"], [])
+        position = self.solved(data)
+        self.assertEqual(output["position_m"], [float(v) for v in position])
+        residuals = self.exact_residuals(data, digits=150)
+        for name, wanted in residuals.items():
+            shown = float(decimal(wanted, self.RESIDUAL_PLACES, 150))
+            self.assertEqual(output["residuals_s"][name], shown, name)
+        worst = max(map(abs, residuals.values()))
+        trials = self.variants(data)
+        moves = [
+            sum((a - b) ** 2 for a, b in zip(position, trial))
+            for trial in trials
+            if trial is not None
+        ]
+        with localcontext() as context:
+            context.prec = 150
+            shift = Fraction(decimal(max(moves), digits=150).sqrt())
+        shown = float(decimal(shift, self.SHIFT_PLACES, 150))
+        self.assertEqual(output["largest_position_shift_m"], shown)
+        limits = [data.get("max_residual_s"), data.get("max_position_shift_m")]
+        over = [
+            limit is not None and value > Fraction(str(limit)) ** 2
+            for value, limit in zip((worst**2, max(moves)), limits)
+        ]
+        unknown = len(moves) < len(trials) or None in limits
+        outcome = "finding" if any(over) else "undetermined" if unknown else "pass"
+        self.assert_outcome(output, outcome)
+        return output
+
+    def exact_residuals(self, data, digits=60):
         """Return the residuals to 60 digits, without the helper and without floats.
 
         solved() gives the position in fractions, each distance is a root
         taken in decimals of 60 digits, and a residual is the arrival-time
-        difference to the first sensor less the difference of the distances
+        difference to the reference less the difference of the distances
         over the sound speed. Each is returned as a fraction.
         """
-        names = list(data["sensors"])
+        names = self.names(data)
         position = self.solved(data)
         with localcontext() as context:
-            context.prec = 60
+            context.prec = digits
             ranges = [
                 sum(
-                    decimal((Fraction(str(v)) - x) ** 2)
+                    decimal((Fraction(str(v)) - x) ** 2, digits=digits)
                     for v, x in zip(data["sensors"][name], position)
                 ).sqrt()
                 for name in names
@@ -321,20 +436,85 @@ class TdoaLocalizationTests(InputCheckTests):
         self.assertEqual(output["worst_residual_s"], 0.0)
         self.assertEqual(sorted(output["residuals_s"]), ["h2", "h3", "h4", "h5"])
 
-    def test_any_sensor_can_be_the_reference(self):
-        # The first sensor listed is the reference. Property: consistent
-        # arrivals give the same position whichever it is, here the source of
-        # the worked example at (500, 200) m.
+    def test_reference_is_chosen_by_its_values(self):
+        # By construction, in the worked example: h1 hears the call first, so
+        # it is the reference wherever it is listed, and every order of the
+        # sensors gives the output of the worked example. The residuals keep
+        # the order of sensors.
         data = self.case()
-        for first in ("h3", "h4"):
-            with self.subTest(first):
-                names = [first] + [name for name in data["sensors"] if name != first]
-                changed = dict(data, sensors={n: data["sensors"][n] for n in names})
-                output = run(self.NAME, **changed)
+        wanted = example_output(self.NAME)
+        for order in itertools.permutations(data["sensors"]):
+            with self.subTest(order=order):
+                sensors = {n: data["sensors"][n] for n in order}
+                output = run(self.NAME, **dict(data, sensors=sensors))
+                self.assertEqual(output, wanted)
+                self.assertEqual(output["reference_sensor"], "h1")
+                others = [n for n in order if n != "h1"]
+                self.assertEqual(list(output["residuals_s"]), others)
+        # Two sensors that hear the call at the same time: the reference is
+        # the one with the smaller coordinates. By construction: a fifth
+        # sensor at (-288, 384) m from the source is 480 m from it, like h1
+        # at (288, 384) m, and its x of 500 - 288 = 212 m is below the 788 m
+        # of h1. Its y is the same, so with x and y exchanged in every
+        # sensor it is the second coordinate that decides.
+        data = self.case(self.PLANE + [((-288, 384), 480)])
+        self.assertEqual(data["arrivals_s"]["h1"], data["arrivals_s"]["h5"])
+        self.assertEqual(
+            (data["sensors"]["h1"], data["sensors"]["h5"]), ([788, 584], [212, 584])
+        )
+        for order in itertools.permutations(data["sensors"]):
+            sensors = {n: data["sensors"][n] for n in order}
+            output = run(self.NAME, **dict(data, sensors=sensors))
+            self.assert_outcome(output, "pass")
+            self.assertEqual(output["reference_sensor"], "h5")
+            self.assertEqual(output["position_m"], [500.0, 200.0])
+            turned = {n: p[::-1] for n, p in sensors.items()}
+            output = run(self.NAME, **dict(data, sensors=turned))
+            self.assertEqual(output["reference_sensor"], "h5")
+            self.assertEqual(output["position_m"], [200.0, 500.0])
+        # Two sensors at one place with one arrival time: the reference is
+        # the one whose name sorts first. By construction, the worked example
+        # with a second sensor where h1 is, so the position is its own.
+        data = self.case()
+        for twin in ("h0", "h1b"):
+            first = min(twin, "h1")
+            for order in itertools.permutations([*data["sensors"], twin]):
+                sensors = {n: data["sensors"]["h1" if n == twin else n] for n in order}
+                arrivals = dict(data["arrivals_s"], **{twin: data["arrivals_s"]["h1"]})
+                output = run(
+                    self.NAME, **dict(data, sensors=sensors, arrivals_s=arrivals)
+                )
                 self.assert_outcome(output, "pass")
                 self.assertEqual(output["reference_sensor"], first)
                 self.assertEqual(output["position_m"], [500.0, 200.0])
-                self.assertEqual(sorted(output["residuals_s"]), sorted(names[1:]))
+                self.assertEqual(output["residuals_s"][max(twin, "h1")], 0.0)
+
+    def test_outcome_does_not_depend_on_the_sensor_listed_first(self):
+        # Independent calculation: assert_agrees(), with the reference that
+        # names() gives, and residuals against h2 worked out here in floats.
+        # The arrival at h3 of the worked example is 0.01 s late. Four
+        # sensors in 2-D have one position whatever the reference, but a
+        # residual is a difference to the reference: against h1 the worst
+        # one is 0.0094 s, above the limit of 0.008 s, and against h2 it
+        # would be 0.0072 s, below it. h1 hears the call first, so it is the
+        # reference in every order, and every order gives the finding.
+        data = self.moved("h3", 0.01, max_residual_s=0.008, max_position_shift_m=1000)
+        first = self.assert_agrees(data)
+        self.assertEqual(first["reference_sensor"], "h1")
+        self.assert_outcome(first, "finding", "worst residual 0.009355687 s exceeds")
+        position = [float(v) for v in self.solved(data)]
+        far = {n: math.dist(p, position) for n, p in data["sensors"].items()}
+        against_h2 = [
+            data["arrivals_s"][n]
+            - data["arrivals_s"]["h2"]
+            - (far[n] - far["h2"]) / self.SPEED
+            for n in data["sensors"]
+        ]
+        self.assertAlmostEqual(max(map(abs, against_h2)), 0.0072, places=4)
+        for order in itertools.permutations(data["sensors"]):
+            sensors = {n: data["sensors"][n] for n in order}
+            output = run(self.NAME, **dict(data, sensors=sensors))
+            self.assertEqual(output, first)
 
     def test_absolute_timestamps_and_moved_coordinates(self):
         # Property: moving every sensor by the same vector moves the position by
@@ -674,6 +854,36 @@ class TdoaLocalizationTests(InputCheckTests):
         data.update(changes)
         return data
 
+    def on_axes_early(self, **changes):
+        """Return four sensors on the axes whose arrivals are all too early.
+
+        By hand. With the reference a at the origin of the equations and the
+        source at the origin of the frame, a sensor at the distance d from
+        the source that is e metres late gives e * R = (d^2 - a^2 - e^2) / 2,
+        where a is the distance of the reference and R the unknown that the
+        solution takes for it. The sensors a, b, c and d are 0.03, 0.21, 0.39
+        and 0.87 m from the origin. With e = 0.06, 0.18 and 0.60 m all three
+        equations hold for R = 0.33 m: 0.06 * 0.33 = (0.0441 - 0.0009 -
+        0.0036) / 2 = 0.0198, 0.18 * 0.33 = (0.1521 - 0.0009 - 0.0324) / 2 =
+        0.0594 and 0.60 * 0.33 = (0.7569 - 0.0009 - 0.36) / 2 = 0.198. So
+        the origin is the solution for arrivals 0.06, 0.18 and 0.60 m of
+        sound after a, which at 1500 m/s is 0.00004, 0.00012 and 0.0004 s. A
+        call from the origin arrives 0.18, 0.36 and 0.84 m of sound after a,
+        so the residuals are -0.12, -0.18 and -0.24 m of sound: -0.00008,
+        -0.00012 and -0.00016 s. a hears the call first and is the
+        reference.
+        """
+        data = self.on_axes(max_residual_s=0.00016)
+        data["sensors"] = {
+            "a": [0.03, 0],
+            "b": [0, 0.21],
+            "c": [-0.39, 0],
+            "d": [0, -0.87],
+        }
+        data["arrivals_s"] = {"a": 0, "b": 0.00004, "c": 0.00012, "d": 0.0004}
+        data.update(changes)
+        return data
+
     def test_residual_equal_to_the_limit_does_not_exceed_it(self):
         # Independent calculation: solved() puts the source of on_axes() at
         # the origin, by Cramer's rule in fractions. By hand from there, as
@@ -690,32 +900,30 @@ class TdoaLocalizationTests(InputCheckTests):
         self.assertEqual(output["residuals_s"], residuals)
         self.assertEqual(output["worst_residual_s"], 0.00012)
         self.assertEqual(output["largest_position_shift_m"], 0.0)
-        # By hand: with d listed first the residuals of a, b and c against d
-        # are those against a less 0.00012 s: -0.00012, -0.00008 and -0.00004
-        # s. The worst one is negative and equals the limit in size. The
-        # position does not depend on the sensor that is listed first.
-        order = ["d", "a", "b", "c"]
-        turned = dict(
-            data,
-            sensors={name: data["sensors"][name] for name in order},
-            arrivals_s={name: data["arrivals_s"][name] for name in order},
-        )
-        self.assertEqual(self.solved(turned), [0, 0])
-        output = run(self.NAME, **turned)
+        # By hand, in on_axes_early(): the residuals are -0.00008, -0.00012
+        # and -0.00016 s. The worst one is negative and equals the limit in
+        # size. solved() puts the source at the origin.
+        early = self.on_axes_early()
+        self.assertEqual(self.solved(early), [0, 0])
+        output = run(self.NAME, **early)
         self.assert_outcome(output, "pass")
+        self.assertEqual(output["reference_sensor"], "a")
         self.assertEqual(
-            output["residuals_s"], {"a": -0.00012, "b": -0.00008, "c": -0.00004}
+            output["residuals_s"], {"b": -0.00008, "c": -0.00012, "d": -0.00016}
         )
-        self.assertEqual(output["worst_residual_s"], 0.00012)
+        self.assertEqual(output["worst_residual_s"], 0.00016)
         # A limit one unit lower in its ninth decimal is exceeded, from both
         # sides.
-        for label, case in [("late", data), ("early", turned)]:
+        for label, case, limit, shown in [
+            ("late", data, 0.000119999, "0.000120000"),
+            ("early", early, 0.000159999, "0.000160000"),
+        ]:
             with self.subTest(label):
-                output = run(self.NAME, **dict(case, max_residual_s=0.000119999))
+                output = run(self.NAME, **dict(case, max_residual_s=limit))
                 self.assert_outcome(
                     output,
                     "finding",
-                    "worst residual 0.000120000 s exceeds max_residual_s 0.000119999",
+                    f"worst residual {shown} s exceeds max_residual_s {limit:.9f}",
                 )
                 self.assertEqual(len(output["reasons"]), 1)
 
@@ -1002,8 +1210,7 @@ class TdoaLocalizationTests(InputCheckTests):
         self.assert_outcome(
             output,
             "finding",
-            "largest position shift 4.993683 m exceeds "
-            "max_position_shift_m 4.000000",
+            "largest position shift 4.993683 m exceeds max_position_shift_m 4.000000",
         )
         self.assertEqual(len(output["reasons"]), 1)
         self.assertEqual(output["position_m"], [500.0, 200.0])
@@ -1058,8 +1265,9 @@ class TdoaLocalizationTests(InputCheckTests):
         self.assert_nothing_solved(output)
 
     def test_pivot_at_the_tolerance_is_ill_conditioned(self):
-        # By hand. With the first sensor at the origin, the x column of the
-        # system is (1, 0, 0, 0, 0, 0) and the y column is one millionth of
+        # By hand. With the reference h0, which hears the call first, at the
+        # origin, the x column of the system is (1, 0, 0, 0, 0, 0) and the y
+        # column is one millionth of
         # (N, 999999, 1414, 24, 5, 1), where N = 999999999999 is the sum of
         # the squares of the other five: 999998000001 + 1999396 + 576 + 25 +
         # 1. The second pivot of the normal equations is the squared length
@@ -1097,6 +1305,44 @@ class TdoaLocalizationTests(InputCheckTests):
         self.assertFalse(any("not fixed" in r for r in output["reasons"]))
         self.assertIsNotNone(output["position_m"])
 
+    def test_thin_array_is_solved_and_has_a_large_shift(self):
+        # What SKILL.md says under Gotchas. By construction: five sensors
+        # along 9.5 km of the x axis, each within a millimetre of it, and a
+        # source at (1000, 3000) m, with the arrivals rounded to a
+        # nanosecond. The columns of the system are not parallel, so it is
+        # not ill-conditioned, although the y column is 1e-14 of the x
+        # column in squared length, and the y of the source hangs on the
+        # millimetres. Independent calculation: assert_agrees(). The
+        # residuals are within the limit and the shift, about 6500 km, is
+        # the only finding.
+        sensors = {
+            "s1": [-5000, 0.001],
+            "s2": [-2000, -0.001],
+            "s3": [1000, 0.0005],
+            "s4": [3000, 0],
+            "s5": [4500, -0.0005],
+        }
+        arrivals = {
+            name: round(10 + math.dist(point, (1000, 3000)) / 1500, 9)
+            for name, point in sensors.items()
+        }
+        data = {
+            "sensors": sensors,
+            "arrivals_s": arrivals,
+            "sound_speed_m_s": 1500,
+            "sound_speed_uncertainty_m_s": 5,
+            "timing_uncertainty_s": 0.0001,
+            "max_residual_s": 0.001,
+            "max_position_shift_m": 10,
+        }
+        output = self.assert_agrees(data)
+        self.assert_outcome(output, "finding", "largest position shift 6499")
+        self.assertEqual(len(output["reasons"]), 1)
+        self.assertEqual(output["reference_sensor"], "s3")
+        self.assertAlmostEqual(output["position_m"][0], 1000, places=3)
+        self.assertAlmostEqual(output["position_m"][1], 3000, delta=2)
+        self.assertEqual(round(output["largest_position_shift_m"] / 100000), 65)
+
     def test_undetermined_for_a_source_on_a_symmetry_axis(self):
         # By hand, with the sensor at (480, 1152) as the reference and distances
         # in metres: the other three sensors are (0, -2304), (-1344, 0) and
@@ -1124,11 +1370,19 @@ class TdoaLocalizationTests(InputCheckTests):
         self.assertAlmostEqual(output["position_m"][1], 300, places=6)
 
     def test_undetermined_when_a_moved_input_leaves_no_solution(self):
-        # By construction: the rectangle with the source on its axis, but with
-        # the arrival at h4 one 64th of a second early. That system has one
-        # solution. Moving the arrival at h4 later by its uncertainty of 1/64 s
-        # gives back the system of the test above, which has none, so the
-        # largest shift cannot be given.
+        # By hand: the rectangle with the source on its axis, but with the
+        # arrival at h4 one 64th of a second early, which is 24 m of sound.
+        # h1 and h2 hear the call first, and h2 has the smaller coordinates,
+        # so it is the reference. From h2, the offset of h3 is the sum of
+        # those of h1 and h4, so the system has no solution exactly when the
+        # extra distance of h3 is the sum of the other two. As given, the
+        # extra distances of h1, h3 and h4 are 0, 192 and 168 m. An
+        # uncertainty of 1/64 s moves one of them by 24 m, or all three for
+        # h2: the sum holds with h2 earlier (24, 216, 192), h1 later (24,
+        # 192, 168), h3 earlier (0, 168, 168) and h4 later (0, 192, 192),
+        # which is the system of the test above. That is 4 of the 2 * 4 + 2
+        # = 10 variants, and the largest shift is that of the other six.
+        # Independent calculation: variants() and assert_agrees().
         data = self.case(
             self.RECTANGLE,
             source=(0, 0),
@@ -1138,14 +1392,278 @@ class TdoaLocalizationTests(InputCheckTests):
             max_position_shift_m=100000,
         )
         data["arrivals_s"]["h4"] -= 1 / 64
-        output = run(self.NAME, **data)
-        self.assert_outcome(output, "undetermined", "moved by its uncertainty")
-        self.assertEqual(len(output["reasons"]), 1)
-        self.assertIsNone(output["largest_position_shift_m"])
-        self.assertEqual(
-            output["position_m"], [float(v) for v in self.solved(data)]
-        )
+        trials = self.variants(data)
+        # In the order of variants(): the speed up and down, then the
+        # arrival at h2, h1, h3 and h4, each later and earlier.
+        self.assertEqual(self.names(data), ["h2", "h1", "h3", "h4"])
+        unsolved = [k for k, trial in enumerate(trials) if trial is None]
+        self.assertEqual(unsolved, [3, 4, 7, 8])
+        output = self.assert_agrees(data)
+        self.assertEqual(output["outcome"], "undetermined")
+        self.assertEqual(output["reasons"], [self.UNSOLVED])
+        self.assertEqual(output["reference_sensor"], "h2")
+        self.assertGreater(output["largest_position_shift_m"], 0)
         self.assertIsNotNone(output["worst_residual_s"])
+
+    def rectangle_of_the_review(self, **changes):
+        """Return the input of the fourth external review, a rectangle of 3 m by 4 m.
+
+        By hand, at 1000 m/s, so that 0.001 s is 1 m of sound. d hears the
+        sound first and is the reference. With d at the origin, a sensor at p
+        that is e metres farther from the source gives p . s + e * R =
+        (|p|^2 - e^2) / 2. a, b and c are at (0, -4), (3, -4) and (3, 0) from
+        d, and e is 1 for each: -4y + R = 7.5, 3x - 4y + R = 12 and 3x + R =
+        4, so x = 1.5, R = -0.5 and y = -2, which is the position (1.5, 2).
+        The four sensors are all 2.5 m from it, so the residuals of a, b and
+        c are 0.001 s each.
+        The offset of b is the sum of those of a and c, so there is no
+        position exactly when the e of b is the sum of the other two. As
+        given they are 1, 1 and 1. With an arrival moved by the timing
+        uncertainty of 0.001 s, which is 1 m:
+        d later: e is 0, 0 and 0: no position.
+        d earlier: e is 2, 2 and 2: 3x = 4.5, R = -1 and y = -2: no shift.
+        a later: e is 2, 1 and 1: -4y + 2R = 6, 3x - 4y + R = 12 and 3x + R
+            = 4, so y = -2, R = -1 and x = 5/3: a shift of 1/6 m.
+        a earlier: e is 0, 1 and 1: no position.
+        b later: e is 1, 2 and 1: no position.
+        b earlier: e is 1, 0 and 1: R = -0.5, x = 1.5 and y = -2: no shift.
+        c later: e is 1, 1 and 2: x = 1.5, 4.5 + 2R = 2.5, so R = -1 and
+            -4y = 8.5: the position is (1.5, 1.875), a shift of 0.125 m.
+        c earlier: e is 1, 1 and 0: no position.
+        The sound speed has no uncertainty, so its two variants do not move.
+        Four of the ten variants have no position, and the largest shift of
+        the other six is 1/6 m, which is 0.166666667 to nine decimals.
+        """
+        data = {
+            "sensors": {"a": [0, 0], "b": [3, 0], "c": [3, 4], "d": [0, 4]},
+            "arrivals_s": {"a": 1, "b": 1, "c": 1, "d": 0.999},
+            "sound_speed_m_s": 1000,
+            "sound_speed_uncertainty_m_s": 0,
+            "timing_uncertainty_s": 0.001,
+            "max_residual_s": 1,
+            "max_position_shift_m": 0.01,
+        }
+        data.update(changes)
+        return data
+
+    UNSOLVED = (
+        "the linear system is ill-conditioned in 4 of the 10 variants with an "
+        "input moved by its uncertainty: the largest position shift is that of "
+        "the other variants"
+    )
+
+    def test_finding_is_kept_when_other_variants_have_no_position(self):
+        # By hand, in rectangle_of_the_review(): a shift of 1/6 m is above the
+        # limit of 0.01 m, and that finding stands although four variants
+        # have no position.
+        data = self.rectangle_of_the_review()
+        output = run(self.NAME, **data)
+        self.assert_outcome(output, "finding")
+        shift = (
+            "largest position shift 0.166667 m exceeds max_position_shift_m 0.010000"
+        )
+        self.assertEqual(output["reasons"], [self.UNSOLVED, shift])
+        self.assertEqual(output["reference_sensor"], "d")
+        self.assertEqual(output["position_m"], [1.5, 2.0])
+        self.assertEqual(output["residuals_s"], {"a": 0.001, "b": 0.001, "c": 0.001})
+        self.assertEqual(output["largest_position_shift_m"], 0.166666667)
+        # The independent calculation gives the same six positions, in the
+        # order of variants(): the speed up and down, then d, a, b and c,
+        # each later and earlier.
+        trials = self.variants(data)
+        self.assertEqual(
+            [None if trial is None else list(trial) for trial in trials],
+            [
+                [Fraction(3, 2), 2],
+                [Fraction(3, 2), 2],
+                None,
+                [Fraction(3, 2), 2],
+                [Fraction(5, 3), 2],
+                None,
+                None,
+                [Fraction(3, 2), 2],
+                [Fraction(3, 2), Fraction(15, 8)],
+                None,
+            ],
+        )
+        self.assert_agrees(data)
+
+    def test_undetermined_when_the_shift_of_the_solved_variants_is_within_the_limit(
+        self,
+    ):
+        # By hand, in rectangle_of_the_review(): the largest shift of the six
+        # variants with a position is 1/6 m. A limit of 1/6 m is not
+        # exceeded, and neither is 0.2 m, but four variants have no position,
+        # so the check is not passed either. The shift is still reported.
+        for limit in (0.2, 1e8):
+            with self.subTest(limit=limit):
+                data = self.rectangle_of_the_review(max_position_shift_m=limit)
+                output = run(self.NAME, **data)
+                self.assert_outcome(output, "undetermined")
+                self.assertEqual(output["reasons"], [self.UNSOLVED])
+                self.assertEqual(output["largest_position_shift_m"], 0.166666667)
+        output = run(
+            self.NAME, **self.rectangle_of_the_review(max_position_shift_m=None)
+        )
+        self.assert_outcome(output, "undetermined")
+        undeclared = (
+            "max_position_shift_m is not declared, so the largest position shift "
+            "was not judged"
+        )
+        self.assertEqual(output["reasons"], [self.UNSOLVED, undeclared])
+        self.assertEqual(output["largest_position_shift_m"], 0.166666667)
+        # A residual above its limit is a finding as well. By hand: 0.001 s
+        # at a, b and c, against a limit of 0.0005 s.
+        data = self.rectangle_of_the_review(
+            max_position_shift_m=1, max_residual_s=0.0005
+        )
+        output = run(self.NAME, **data)
+        residual = "worst residual 0.001000000 s exceeds max_residual_s 0.000500000"
+        self.assert_outcome(output, "finding")
+        self.assertEqual(output["reasons"], [self.UNSOLVED, residual])
+
+    def test_same_result_for_the_sensors_in_every_order(self):
+        # Property: the reference is chosen by its values, the system has one
+        # row for each other sensor, and the normal equations are sums over
+        # the rows, so no order of the sensors or of the keys of arrivals_s
+        # changes the outcome or a number. The expected numbers are those of
+        # assert_agrees(), for the input as it is written first.
+        late = self.moved("h3", 0.0001, max_position_shift_m=20)
+        five = self.case(self.PLANE + [((1920, 1440), 2400)])
+        five["arrivals_s"]["h5"] += 0.004
+        space = self.case(self.SPACE, (100, -200, 300), max_position_shift_m=1000)
+        space["arrivals_s"]["h2"] += 0.0005
+        # A fifth sensor that is 480 m from the source, like h1, hears the
+        # call 0.000001 s after h1, and the timing uncertainty is twice
+        # that, so with the arrival at h1 moved later h5 is the earliest.
+        # The reference is still h1 in every variant: assert_agrees() solves
+        # each variant from h1. The arrival at h3 is 0.004 s late, so
+        # another reference would give another position.
+        near = self.case(
+            self.PLANE + [((-288, 384), 480)],
+            sound_speed_uncertainty_m_s=0,
+            timing_uncertainty_s=0.000002,
+            max_residual_s=1,
+            max_position_shift_m=1000,
+        )
+        near["arrivals_s"]["h5"] += 0.000001
+        near["arrivals_s"]["h3"] += 0.004
+        for label, data, outcome in [
+            ("a residual within its limit", late, "pass"),
+            ("a residual above its limit", five, "finding"),
+            ("a variant in which another sensor is the earliest", near, "pass"),
+            ("three dimensions", space, "pass"),
+            ("variants without a position", self.rectangle_of_the_review(), "finding"),
+        ]:
+            first = self.assert_agrees(data)
+            self.assertEqual(first["outcome"], outcome, label)
+            for order in itertools.permutations(data["sensors"]):
+                with self.subTest(label, order=order):
+                    arrivals = {n: data["arrivals_s"][n] for n in reversed(order)}
+                    sensors = {n: data["sensors"][n] for n in order}
+                    changed = dict(data, sensors=sensors, arrivals_s=arrivals)
+                    output = run(self.NAME, **changed)
+                    self.assertEqual(output, first)
+                    others = [n for n in order if n != first["reference_sensor"]]
+                    self.assertEqual(list(output["residuals_s"]), others)
+        # An impossible pair is the same pair of sensors in every order. It is
+        # named in the order of sensors, after the reference. By hand, as in
+        # test_finding_for_an_impossible_pair: h1 and h2 only, and h1 hears
+        # the call first.
+        data = self.moved("h2", 0.4)
+        for order in itertools.permutations(data["sensors"]):
+            sensors = {n: data["sensors"][n] for n in order}
+            output = run(self.NAME, **dict(data, sensors=sensors))
+            self.assert_outcome(output, "finding", "no position is solved")
+            self.assertEqual(len(output["reasons"]), 2)
+            self.assertEqual(output["reference_sensor"], "h1")
+            self.assertEqual(output["impossible_pairs"], [["h1", "h2"]])
+        # Two impossible pairs without the reference in them keep the order
+        # of sensors. By construction, from in_line(): c is the reference,
+        # and with the arrival at a 1 s later it trails b and d by more than
+        # sound needs.
+        data = self.in_line()
+        data["arrivals_s"]["a"] = 3.5
+        for order in itertools.permutations(data["sensors"]):
+            sensors = {n: data["sensors"][n] for n in order}
+            output = run(self.NAME, **dict(data, sensors=sensors))
+            self.assertEqual(output["reference_sensor"], "c")
+            listed = ["c"] + [n for n in order if n != "c"]
+            pairs = [
+                [n, m] for n, m in itertools.combinations(listed, 2) if "a" in (n, m)
+            ]
+            self.assertEqual(output["impossible_pairs"], pairs)
+
+    def test_residual_for_the_largest_coordinates(self):
+        # The layout of the fourth external review, with sensors 1e8 m apart,
+        # the largest coordinate that is read. By hand, with L = 1e8 and the
+        # speed 1000 m/s: b and c hear the sound with a, so 2 L x = L^2 and
+        # 2 L y = L^2, and the position is (L/2, L/2). Its distance to a is
+        # L / sqrt(2), and to d at (1, 0) it is the root of L^2 / 2 - L + 1,
+        # which is L / sqrt(2) less 1 / sqrt(2), plus 1 / (2 sqrt(2) L) to
+        # first order. The residual at d is then 0.001 s + 0.000707106781 s
+        # less 3.5e-12 s: 0.001707106778 s. A float holds a distance of 7e7 m
+        # to 1.5e-8 m, so a difference of two floats is wrong in the eleventh
+        # decimal of a second. Independent calculation of all twelve:
+        # exact_residuals(), in decimals of 150 digits.
+        data = {
+            "sensors": {"a": [0, 0], "b": [1e8, 0], "c": [0, 1e8], "d": [1, 0]},
+            "arrivals_s": {"a": 0, "b": 0, "c": 0, "d": 0.001},
+            "sound_speed_m_s": 1000,
+            "sound_speed_uncertainty_m_s": 0,
+            "timing_uncertainty_s": 0,
+            "max_residual_s": 0.00175,
+            "max_position_shift_m": 1,
+        }
+        self.assertEqual(self.solved(data), [5 * 10**7, 5 * 10**7])
+        wanted = self.exact_residuals(data, digits=150)["d"]
+        by_hand = 0.001 + 0.001 / math.sqrt(2) - 0.001 / (2 * math.sqrt(2) * 1e8)
+        self.assertAlmostEqual(float(wanted), by_hand, places=14)
+        self.assertEqual(str(decimal(wanted, 12, 150)), "0.001707106778")
+        output = self.assert_agrees(data)
+        self.assert_outcome(output, "pass")
+        self.assertEqual(
+            output["residuals_s"], {"b": 0.0, "c": 0.0, "d": 0.001707106778}
+        )
+        # Just below that residual the limit is exceeded, and the reason shows
+        # both to nine decimals.
+        output = run(self.NAME, **dict(data, max_residual_s=0.0017071067))
+        self.assert_outcome(
+            output,
+            "finding",
+            "worst residual 0.001707107 s exceeds max_residual_s 0.001707107",
+        )
+        # The review had the sensors 2e53 m apart, where the residual came
+        # out as 0.002 s. That is not a coordinate of a sensor.
+        data["sensors"].update(b=[2e53, 0], c=[0, 2e53])
+        message = "^a coordinate of b must be a number, 0, or from 1e-6 to 1e8 in size$"
+        with self.assertRaisesRegex(ValueError, message):
+            run(self.NAME, **data)
+
+    def test_root_is_right_to_forty_decimals_at_every_size(self):
+        # Property, from SKILL.md: a root is never above the true root and
+        # less than 1e-40 below it, and the root of the square of a fraction
+        # is exact. The squares go from 1e-90 to 1e157 m^2: the bound in the
+        # helper has a solved position below 1e78 m. By hand: 49/4 is the
+        # square of 7/2.
+        root = load(self.NAME).__globals__["root"]
+        self.assertEqual(root(Fraction(49, 4)), Fraction(7, 2))
+        long = Fraction(10**78) + Fraction(1, 3)
+        self.assertEqual(root(long * long), long)
+        self.assertEqual(root(Fraction(0)), 0)
+        step = Fraction(1, 10**40)
+        for square in (
+            Fraction(2),
+            Fraction(2 * 10**106),
+            Fraction(10**157, 3),
+            Fraction(1, 10**90),
+            Fraction(5, 10**81),
+            Fraction(2 * 10**16) + Fraction(1, 7),
+        ):
+            with self.subTest(square=square):
+                found = root(square)
+                self.assertLessEqual(found * found, square)
+                self.assertGreater((found + step) ** 2, square)
 
     def test_undetermined_without_a_limit(self):
         for key, judged in [
@@ -1239,6 +1757,9 @@ class TdoaLocalizationTests(InputCheckTests):
     def test_malformed_sensors_and_arrivals(self):
         good = self.case()
         sensors, arrivals = good["sensors"], good["arrivals_s"]
+        deep, deep_object = [], {}
+        for _ in range(100000):  # Deeper than Python prints or compares.
+            deep, deep_object = [deep], {"a": deep_object}
         places = sensors.items()
         for label, changes in [
             ("mixed 2-D and 3-D", {"sensors": dict(sensors, h4=[1, 2, 3])}),
@@ -1266,14 +1787,138 @@ class TdoaLocalizationTests(InputCheckTests):
             ("an arrival not finite", {"arrivals_s": dict(arrivals, h2=math.inf)}),
             ("arrivals as a list", {"arrivals_s": list(arrivals.values())}),
             ("null arrivals", {"arrivals_s": None}),
-            (
-                "arrivals too far apart to report",
-                {"arrivals_s": dict(arrivals, h1=-1e308, h2=1e308)},
-            ),
+            ("arrivals beyond the range", {"arrivals_s": dict(arrivals, h1=-1e308)}),
+            ("a coordinate nested deeply", {"sensors": dict(sensors, h4=[deep, 2])}),
+            ("a sensor nested deeply", {"sensors": dict(sensors, h4=deep)}),
+            ("sensors nested deeply", {"sensors": deep_object}),
+            ("an arrival nested deeply", {"arrivals_s": dict(arrivals, h2=deep)}),
+            ("arrivals nested deeply", {"arrivals_s": deep_object}),
+            ("a sound speed nested deeply", {"sound_speed_m_s": deep}),
+            ("a limit nested deeply", {"max_residual_s": deep_object}),
         ]:
             with self.subTest(label):
                 with self.assertRaises(ValueError):
                     run(self.NAME, **dict(good, **changes))
+        with self.assertRaisesRegex(ValueError, "^the input must be a JSON object$"):
+            load(self.NAME)(deep)
+
+    def test_sensor_names(self):
+        # A name is compared in NFC, so a name written with a combining
+        # accent in sensors and as one letter in arrivals_s is one sensor.
+        # The output names each sensor as sensors spells it. By construction:
+        # the worked example with other names, so the numbers are its own.
+        apart, joined = "re\u0301ef", "r\u00e9ef"
+        self.assertEqual(unicodedata.normalize("NFC", apart), joined)
+        good = self.case()
+        wanted = run(self.NAME, **good)
+        for in_sensors, in_arrivals in ((apart, joined), (joined, apart)):
+            with self.subTest(in_sensors=in_sensors):
+                sensors = {
+                    in_sensors if n == "h2" else n: p
+                    for n, p in good["sensors"].items()
+                }
+                arrivals = {
+                    in_arrivals if n == "h2" else n: time
+                    for n, time in good["arrivals_s"].items()
+                }
+                output = run(
+                    self.NAME, **dict(good, sensors=sensors, arrivals_s=arrivals)
+                )
+                self.assert_outcome(output, "pass")
+                self.assertEqual(list(output["residuals_s"]), [in_sensors, "h3", "h4"])
+                self.assertEqual(output["position_m"], wanted["position_m"])
+                self.assertEqual(
+                    output["largest_position_shift_m"],
+                    wanted["largest_position_shift_m"],
+                )
+        # Property: the form that is compared is a fixed point, and two
+        # spellings that Unicode defines as one text have one form. The
+        # strings mix letters, combining marks, a letter whose lower case is
+        # two characters, and spaces of several kinds.
+        form = load(self.NAME).__globals__["form"]
+        rng = random.Random(4)
+        parts = (
+            "aE\u00e9\u0130\u00df\u03b1\u0301\u0345\u0323\u0308 \u00a0\u2003\u200b-_/"
+        )
+        for _ in range(500):
+            name = "".join(rng.choices(parts, k=rng.randint(1, 8)))
+            self.assertEqual(form(form(name)), form(name))
+            for other in ("NFC", "NFD"):
+                self.assertEqual(form(unicodedata.normalize(other, name)), form(name))
+        # Two sensors whose names are one text, a name that is blank, and a
+        # name that only arrivals_s has, are each malformed.
+        sensors, arrivals = good["sensors"], good["arrivals_s"]
+        once = "^sensors and arrivals_s must name the same sensors, each once$"
+        for label, changes, message in [
+            (
+                "one text twice in sensors",
+                {
+                    "sensors": {
+                        apart: [1, 2],
+                        joined: [3, 4],
+                        "c": [5, 9],
+                        "d": [7, 1],
+                    },
+                    "arrivals_s": {joined: 1, "c": 1, "d": 1},
+                },
+                once,
+            ),
+            (
+                "one text twice in arrivals_s",
+                {
+                    "sensors": {joined: [3, 4], "c": [5, 9], "d": [7, 1], "e": [2, 2]},
+                    "arrivals_s": {apart: 1, joined: 1, "c": 1, "d": 1, "e": 1},
+                },
+                once,
+            ),
+            ("another case", {"arrivals_s": dict(arrivals, H2=arrivals["h2"])}, once),
+            (
+                "a name with a space more",
+                {"sensors": dict(sensors, **{"h4 ": [1, 2]})},
+                once,
+            ),
+        ] + [
+            (
+                f"a blank name {blank!r}",
+                {
+                    "sensors": dict(sensors, **{blank: [1, 2]}),
+                    "arrivals_s": dict(arrivals, **{blank: 13}),
+                },
+                "^the name of a sensor must not be blank$",
+            )
+            for blank in ("", " ", "\t", "\u00a0", "\u200b", "\ufeff \u2003")
+        ]:
+            with self.subTest(label):
+                with self.assertRaisesRegex(ValueError, message):
+                    run(self.NAME, **dict(good, **changes))
+
+    def test_at_most_a_hundred_sensors(self):
+        # By construction: 100 sensors on a spiral around a source at
+        # (300, -200) m, each with the arrival that its distance gives, as a
+        # float. Independent calculation: assert_agrees(). One sensor more is
+        # malformed input, whatever its numbers are.
+        rng = random.Random(100)
+        sensors = {
+            f"s{k}": [
+                round(40 * k * math.cos(k) + rng.uniform(-5, 5), 3),
+                round(40 * k * math.sin(k) + rng.uniform(-5, 5), 3),
+            ]
+            for k in range(1, 101)
+        }
+        arrivals = {
+            n: 7 + math.dist(p, (300, -200)) / self.SPEED for n, p in sensors.items()
+        }
+        data = self.case(sensors=sensors, arrivals_s=arrivals, max_residual_s=1e-9)
+        output = self.assert_agrees(data)
+        self.assert_outcome(output, "pass")
+        self.assertEqual(len(output["residuals_s"]), 99)
+        for got, wanted in zip(output["position_m"], (300, -200)):
+            self.assertAlmostEqual(got, wanted, places=6)
+        data["sensors"]["s101"], data["arrivals_s"]["s101"] = [1, 2], 7
+        with self.assertRaisesRegex(
+            ValueError, "^sensors must be an object of 1 to 100"
+        ):
+            run(self.NAME, **data)
 
     def test_malformed_numbers(self):
         for label, changes in [
@@ -1302,39 +1947,144 @@ class TdoaLocalizationTests(InputCheckTests):
                 with self.assertRaises(ValueError):
                     run(self.NAME, **self.case(**changes))
 
-    def test_numbers_too_extreme_to_report(self):
-        # By construction: the numbers are finite, so each passes the check of
-        # its own type and range, but a result is beyond the largest float.
-        # The smallest float above zero as the sound speed makes a residual,
-        # which is a distance divided by the speed, about 1e326 s. Arrivals
-        # that are 1e308 s apart, with a timing uncertainty as large, are not
-        # an impossible pair, and the position they give is beyond a float:
-        # solved() shows that, in fractions. Arrivals 2e308 s apart are an
-        # impossible pair, and the reason cannot hold their difference.
-        tiny = self.case(sound_speed_m_s=5e-324, sound_speed_uncertainty_m_s=0)
-        apart = self.case(timing_uncertainty_s=1e308)
-        apart["arrivals_s"]["h2"] = 1e308
-        beyond = max(abs(x) for x in self.solved(apart))
-        self.assertGreater(beyond, Fraction(sys.float_info.max))
-        pair = self.case()
-        pair["arrivals_s"].update(h1=-1e308, h2=1e308)
-        for label, data in [
-            ("a sound speed near zero", tiny),
-            ("a position beyond a float", apart),
-            ("a difference of arrivals beyond a float", pair),
+    def test_numbers_at_the_ends_of_their_ranges(self):
+        # Independent calculation: assert_agrees(), which solves the position
+        # and every variant in fractions and takes the roots in decimals of
+        # 150 digits. Each case is the worked example with one number at an
+        # end of its range, as SKILL.md states it.
+        corners = {
+            "h1": [1e8, 1e8],
+            "h2": [-1e8, 1e8],
+            "h3": [-1e8, -1e8],
+            "h4": [1e8, 0],
+        }
+        small = {
+            "h1": [0, 0],
+            "h2": [1e-6, 0],
+            "h3": [-0.0, 1e-6],
+            "h4": [-1e-6, -1e-6],
+        }
+        below = math.nextafter(1e5, 0)
+        for label, changes in [
+            ("the largest coordinates", {"sensors": corners}),
+            ("the smallest coordinates", {"sensors": small}),
+            (
+                "the lowest sound speed",
+                {"sound_speed_m_s": 1, "sound_speed_uncertainty_m_s": 0},
+            ),
+            # At 100000 m/s the arrivals are possible with 1 s of slack.
+            (
+                "the highest sound speed",
+                {"sound_speed_m_s": 100000, "timing_uncertainty_s": 1},
+            ),
+            (
+                "the highest sound speed as a float",
+                {"sound_speed_m_s": 1e5, "timing_uncertainty_s": 1},
+            ),
+            ("no uncertainty of the sound speed", {"sound_speed_uncertainty_m_s": 0}),
+            (
+                "the smallest uncertainty of the sound speed",
+                {"sound_speed_uncertainty_m_s": 1e-6},
+            ),
+            (
+                "an uncertainty just below the highest sound speed",
+                {"sound_speed_m_s": 1e5, "sound_speed_uncertainty_m_s": below},
+            ),
+            ("no timing uncertainty", {"timing_uncertainty_s": 0}),
+            ("a timing uncertainty of minus zero", {"timing_uncertainty_s": -0.0}),
+            ("the smallest timing uncertainty", {"timing_uncertainty_s": 1e-12}),
+            ("the largest timing uncertainty", {"timing_uncertainty_s": 1e10}),
+            ("a residual limit of 0", {"max_residual_s": 0}),
+            ("the smallest residual limit", {"max_residual_s": 1e-12}),
+            ("the largest residual limit", {"max_residual_s": 1e10}),
+            ("a shift limit of 0", {"max_position_shift_m": 0}),
+            ("the smallest shift limit", {"max_position_shift_m": 1e-6}),
+            ("the largest shift limit", {"max_position_shift_m": 1e8}),
+            (
+                "the largest shift limit as a whole number",
+                {"max_position_shift_m": 10**8},
+            ),
         ]:
             with self.subTest(label):
-                with self.assertRaisesRegex(ValueError, "too large to report"):
-                    run(self.NAME, **data)
-        # Coordinates of 1e200 m have squares beyond a float, and no result
-        # is beyond one. Independent calculation: exact_residuals(), in
-        # fractions and in decimals of 60 digits.
-        far = self.case()
-        far["sensors"] = {n: [v * 1e200 for v in p] for n, p in far["sensors"].items()}
-        output = run(self.NAME, **far)
-        self.assert_outcome(output, "finding", "worst residual", "largest position")
-        for name, wanted in self.exact_residuals(far).items():
-            self.assertEqual(output["residuals_s"][name], float(wanted))
+                data = self.case(**changes)
+                if "sensors" in changes:
+                    source = [v * 0.3 for v in changes["sensors"]["h1"]]
+                    data["arrivals_s"] = {
+                        n: math.dist(p, source) / self.SPEED
+                        for n, p in changes["sensors"].items()
+                    }
+                self.assert_agrees(data)
+        # The arrivals that are farthest apart, 1e10 s before and after 0,
+        # and the one nearest to 0. A timing uncertainty of 1e10 s leaves
+        # every pair possible.
+        data = self.case(timing_uncertainty_s=1e10)
+        data["arrivals_s"].update(h1=-1e10, h2=1e10, h3=10**10, h4=-1e-12)
+        self.assert_agrees(data)
+        data["arrivals_s"].update(h1=1e-12, h2=-0.0, h3=0)
+        self.assert_agrees(data)
+
+    def test_numbers_outside_their_ranges(self):
+        # The first number outside each range: the next float, the next whole
+        # number, and sizes that no deployment has. The message names the
+        # key, the sensor where there is one, and the range.
+        def above(x):
+            return math.nextafter(x, math.inf)
+
+        def below(x):
+            return math.nextafter(x, 0)
+
+        metres = "0, or from 1e-6 to 1e8"
+        seconds = "0, or from 1e-12 to 1e10"
+        coordinate = f"a coordinate of h2 must be a number, {metres} in size"
+        arrival = f"the arrival at h2 must be a number, {seconds} in size"
+        speed = "sound_speed_m_s must be a number, from 1 to 100000"
+        speed_error = (
+            "sound_speed_uncertainty_m_s must be a number, 0, or from 1e-6 to 100000"
+        )
+        time_error = f"timing_uncertainty_s must be a number, {seconds}"
+        residual = f"max_residual_s must be a number, {seconds}"
+        shift = f"max_position_shift_m must be a number, {metres}"
+        good = self.case()
+        cases = []
+        for x in (above(1e8), -above(1e8), 10**8 + 1, 2e53, 1e308):
+            cases.append((coordinate, {"sensors": dict(good["sensors"], h2=[20, x])}))
+        for x in (below(1e-6), -below(1e-6), 1e-7, 1e-300, 5e-324):
+            cases.append((coordinate, {"sensors": dict(good["sensors"], h2=[x, 1352])}))
+        for x in (above(1e10), -above(1e10), 10**10 + 1, -1e308):
+            cases.append((arrival, {"arrivals_s": dict(good["arrivals_s"], h2=x)}))
+        for x in (below(1e-12), -below(1e-12), 1e-200, -5e-324):
+            cases.append((arrival, {"arrivals_s": dict(good["arrivals_s"], h2=x)}))
+        for x in (below(1), 0, 5e-324, -1536, above(1e5), 100001, 1e308):
+            cases.append((speed, {"sound_speed_m_s": x}))
+        for x in (-5e-324, -8, 5e-324, below(1e-6), above(1e5), 1e308):
+            cases.append((speed_error, {"sound_speed_uncertainty_m_s": x}))
+        for x in (
+            -5e-324,
+            -0.001,
+            5e-324,
+            below(1e-12),
+            above(1e10),
+            10**10 + 1,
+            1e308,
+        ):
+            cases.append((time_error, {"timing_uncertainty_s": x}))
+            cases.append((residual, {"max_residual_s": x}))
+        for x in (-5e-324, -10, 5e-324, below(1e-6), above(1e8), 10**8 + 1, 1e308):
+            cases.append((shift, {"max_position_shift_m": x}))
+        for message, changes in cases:
+            with self.subTest(changes=changes):
+                with self.assertRaisesRegex(ValueError, f"^{re.escape(message)}$"):
+                    run(self.NAME, **dict(good, **changes))
+        # An uncertainty inside its range still has to be below the speed.
+        message = "^sound_speed_uncertainty_m_s must be below sound_speed_m_s$"
+        for speed, error in ((1536, 1536), (1, 1), (1e5, 1e5), (10, 1000)):
+            with self.subTest(speed=speed, error=error):
+                changes = {
+                    "sound_speed_m_s": speed,
+                    "sound_speed_uncertainty_m_s": error,
+                }
+                with self.assertRaisesRegex(ValueError, message):
+                    run(self.NAME, **dict(good, **changes))
 
     def test_missing_required_keys(self):
         self.assert_requires(

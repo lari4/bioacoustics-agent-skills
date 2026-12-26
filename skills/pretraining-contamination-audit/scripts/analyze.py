@@ -15,6 +15,7 @@ SEEN, UNKNOWN, AFTER, UNDECLARED = CLASSES = (
     "not-in-declared-sources",
 )
 DATE = re.compile("[0-9]{4}-[0-9]{2}-[0-9]{2}")
+ID_RANGE = "catalog_id as a whole number must be from 0 to 1e15"  # Exact in a float.
 show = partial(json.dumps, ensure_ascii=False)  # A name as it is written in JSON.
 BEFORE = "uploaded on or before a cutoff of the archive"
 NOT_LISTED = "the archive is not in training_sources and sources_complete is not true"
@@ -31,24 +32,26 @@ def check(ok, message):
 
 
 def text(value, name):
-    check(isinstance(value, str) and value.strip(), f"{name} must be non-empty text")
+    # Text is blank when it holds no printable character other than a space.
+    seen = isinstance(value, str) and any(c.isprintable() and c != " " for c in value)
+    check(seen, f"{name} must be non-empty text")
     return value
 
 
 def archive_key(value, name):
     """Return an archive name as it is compared: its letters, marks and digits.
 
-    Two spellings that differ in case, or in how an accented letter is written
-    (one code point, or a letter and a combining mark), give one key. This is
-    the caseless match of the Unicode Standard: NFD, case folding, NFD again,
-    and NFD once more for marks that only a dropped character kept apart.
+    The name is decomposed (NFD) and loses every other character. What is
+    left is matched without case as the Unicode Standard does it: NFD, case
+    folding, NFD. Folding comes last because it turns the mark U+0345 into a
+    letter: the marks that a dropped character kept apart take their
+    canonical order first. The key of a key is that key.
     """
     nfd = partial(unicodedata.normalize, "NFD")
-    folded = nfd(nfd(text(value, name)).casefold())
     # General categories: L is a letter, M a mark and N a number.
-    kept = [ch for ch in folded if unicodedata.category(ch)[0] in "LMN"]
-    check(any(ch.isalnum() for ch in kept), f"{name} must hold a letter or a digit")
-    return nfd("".join(kept))
+    kept = [c for c in nfd(text(value, name)) if unicodedata.category(c)[0] in "LMN"]
+    check(any(c.isalnum() for c in kept), f"{name} must hold a letter or a digit")
+    return nfd(nfd("".join(kept)).casefold())
 
 
 def day(value, name):
@@ -76,11 +79,12 @@ def classify(uploaded, cutoffs, complete):
     """Return the class of one item and why it is not cleared, None when it is."""
     if cutoffs is None:  # No training source names the archive.
         return (UNDECLARED, None) if complete else (UNKNOWN, NOT_LISTED)
-    if uploaded and any(cutoff and cutoff >= uploaded for cutoff in cutoffs):
+    latest, undated = cutoffs  # Its latest cutoff, and whether one is null.
+    if uploaded and latest and latest >= uploaded:
         return SEEN, BEFORE
     if uploaded is None:
         return UNKNOWN, NO_DATE
-    return (UNKNOWN, NO_CUTOFF) if None in cutoffs else (AFTER, None)
+    return (UNKNOWN, NO_CUTOFF) if undated else (AFTER, None)
 
 
 def analyze(d):
@@ -93,33 +97,42 @@ def analyze(d):
     complete = d.get("sources_complete")
     ok = complete is None or isinstance(complete, bool)
     check(ok, "sources_complete must be true, false or null")
-    cutoffs = {}  # The cutoffs of every training source, by folded archive name.
+    # For each archive key, its latest cutoff and whether one is null: an item
+    # is classified without a look at every source of its archive.
+    cutoffs = {}
     for number, row in enumerate(rows(d, "training_sources"), 1):
         where = f"training_sources {number}"
         archive = archive_key(row["archive"], f"{where}: archive")
-        cutoffs.setdefault(archive, []).append(day(row["cutoff"], f"{where}: cutoff"))
+        cutoff = day(row["cutoff"], f"{where}: cutoff")
+        latest, undated = cutoffs.get(archive, (None, False))
+        latest = max(filter(None, (latest, cutoff)), default=None)
+        cutoffs[archive] = (latest, undated or cutoff is None)
     evaluation = rows(d, "evaluation")
     items = []
-    # For each cause, its archives as first written and the number of its items.
+    # For each cause, the number of its items and its archives, each in the
+    # spelling that sorts first: a reason does not depend on the order of rows.
     named, tally = {why: {} for why in CAUSES}, dict.fromkeys(CAUSES, 0)
     for number, row in enumerate(evaluation, 1):
         where = f"evaluation {number}"
         archive = archive_key(row["archive"], f"{where}: archive")
         catalog_id = row["catalog_id"]
-        if type(catalog_id) is not int:
+        if type(catalog_id) is int:
+            check(0 <= catalog_id <= 10**15, f"{where}: {ID_RANGE}")
+        else:
             text(catalog_id, f"{where}: catalog_id")
         uploaded = day(row["uploaded"], f"{where}: uploaded")
         found, why = classify(uploaded, cutoffs.get(archive), complete)
         if why is not None:
             tally[why] += 1
-            named[why].setdefault(archive, show(row["archive"]))
+            written = show(row["archive"])
+            named[why][archive] = min(written, named[why].get(archive, written))
         given = {key: row[key] for key in ("archive", "catalog_id", "uploaded")}
         items.append({**given, "class": found})
     reasons = []
     for why, found in CAUSES.items():
         if tally[why]:
             share = f"{tally[why]} of {len(evaluation)} items"
-            archives = ", ".join(named[why].values())
+            archives = ", ".join(sorted(named[why].values()))
             reasons.append(f"{found}, {share}: {why}: {archives}")
     counts = {key: sum(item["class"] == key for item in items) for key in CLASSES}
     return dict(

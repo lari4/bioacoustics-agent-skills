@@ -3,6 +3,7 @@
 import json
 import math
 import sys
+import unicodedata
 from collections import namedtuple
 from fractions import Fraction
 from itertools import combinations
@@ -14,31 +15,40 @@ from pathlib import Path
 PIVOT_TOLERANCE = Fraction(1, 10**12)
 ILL_CONDITIONED = "the linear system is ill-conditioned"
 SETTINGS = ("sound_speed_m_s", "sound_speed_uncertainty_m_s", "timing_uncertainty_s")
-# Each limit, then the key, name and unit of the output it judges, and the
-# decimals of both in a reason: nine for seconds, so that a residual of less
-# than a microsecond is still told apart from its limit.
+# The range of each number: what an error says of it, its lowest and highest
+# value, and its smallest size when it is not 0. Inside these ranges nothing
+# is beyond a float. A float is written with at most 17 significant digits,
+# so a coordinate is a whole multiple of 1e-22 m, and a pivot is above
+# PIVOT_TOLERANCE of its diagonal entry. A solved coordinate is then below
+# 1e24 times the length of the right-hand side over that of the shortest
+# column, 1e24 * 2e32 / 1e-22, which is about 1e78 m.
+RANGES = {
+    "a coordinate of": ("0, or from 1e-6 to 1e8 in size", -1e8, 1e8, 1e-6),
+    "the arrival at": ("0, or from 1e-12 to 1e10 in size", -1e10, 1e10, 1e-12),
+    "sound_speed_m_s": ("from 1 to 100000", 1, 1e5, 0),
+    "sound_speed_uncertainty_m_s": ("0, or from 1e-6 to 100000", 0, 1e5, 1e-6),
+    "timing_uncertainty_s": ("0, or from 1e-12 to 1e10", 0, 1e10, 1e-12),
+    "max_residual_s": ("0, or from 1e-12 to 1e10", 0, 1e10, 1e-12),
+    "max_position_shift_m": ("0, or from 1e-6 to 1e8", 0, 1e8, 1e-6),
+}
+MOST = 100  # Sensors: the pairs and the solves grow with the square of their number.
+# Each limit, then the key of the output it judges, which gives a reason its
+# name and unit, and the decimals of both in a reason: nine for seconds, so that
+# a residual of less than a microsecond is still told apart from its limit.
 LIMITS = (
-    ("max_residual_s", "worst_residual_s", "worst residual", "s", 9),
-    (
-        "max_position_shift_m",
-        "largest_position_shift_m",
-        "largest position shift",
-        "m",
-        6,
-    ),
+    ("max_residual_s", "worst_residual_s", 9),
+    ("max_position_shift_m", "largest_position_shift_m", 6),
 )
 RESIDUAL, SHIFT = (key for key, *_ in LIMITS)
-# The decimals of a residual and of a shift in the output, three more than in
-# a reason.
+# Decimals of a residual and of a shift in the output: three more than in a reason.
 RESIDUAL_PLACES, SHIFT_PLACES = 12, 9
-# The significant digits of a square root. Every number that is reported is
-# rounded from a fraction that is right to these digits, never from a
-# difference of floats.
-ROOT_DIGITS = 50
-TOO_LARGE = "the numbers are too large to report"
-# The validated input, in fractions: the sensors in the order given, a point
-# and an arrival time for each, the three settings, and each limit by its key,
-# None when it is not declared.
+# The decimals of a square root. Every number that is reported is rounded
+# from a fraction that is right to these decimals, never from a difference of
+# floats, so a difference of two long distances is right to them as well.
+ROOT_PLACES = 40
+# The validated input, in fractions: the reference and then the other sensors
+# in the order given, a point and an arrival time for each, the three
+# settings, and each limit by its key, None when it is not declared.
 Input = namedtuple("Input", "names points times speed speed_error time_error limits")
 
 
@@ -47,7 +57,7 @@ def check(ok, message):
         raise ValueError(message)
 
 
-def exact(x, name):
+def exact(x, key, sensor=None):
     """Return a JSON number as the decimal fraction it was written as.
 
     A boolean is not a number. Fraction(0.6) would be the binary value of the
@@ -55,10 +65,16 @@ def exact(x, name):
     differ by more than 0.2 s. str() gives the shortest decimal that reads back
     as the same float.
     """
-    # The largest float is the bound, so an integer beyond a float fails too.
-    ok = type(x) in (float, int) and abs(x) <= sys.float_info.max
-    check(ok, f"{name} must be a finite number")
+    words, low, high, least = RANGES[key]
+    name = key if sensor is None else f"{key} {sensor}"
+    inside = type(x) in (float, int) and low <= x <= high
+    check(inside and (x == 0 or abs(x) >= least), f"{name} must be a number, {words}")
     return Fraction(str(x))
+
+
+def form(name):
+    """Return a name as it is compared: in NFC, so that one text is one name."""
+    return unicodedata.normalize("NFC", str(name))
 
 
 def square(a, b):
@@ -67,13 +83,14 @@ def square(a, b):
 
 
 def root(value):
-    """Return the square root of a fraction as a fraction, right to ROOT_DIGITS.
+    """Return the square root of a fraction as a fraction, right to ROOT_PLACES.
 
-    It is never above the root, and it is exact for the square of a fraction.
+    It is never above the root and less than 1e-40 below it, whatever its
+    size, and it is exact for the square of a fraction.
     """
     whole = value.numerator * value.denominator  # Its root over the denominator.
-    shift = max(0, ROOT_DIGITS - whole.bit_length() * 3 // 20)  # Decimal digits.
-    return Fraction(math.isqrt(whole * 100**shift), value.denominator * 10**shift)
+    scale = 10**ROOT_PLACES
+    return Fraction(math.isqrt(whole * scale * scale), value.denominator * scale)
 
 
 def fixed(value, places):
@@ -82,7 +99,6 @@ def fixed(value, places):
     The text of a larger number is never that of a smaller one, so a value
     above its limit is not printed below it.
     """
-    check(abs(value) <= sys.float_info.max, TOO_LARGE)
     scaled = round(value * 10**places)
     whole, rest = divmod(abs(scaled), 10**places)
     return f"{'-' if scaled < 0 else ''}{whole}.{rest:0{places}d}"
@@ -102,9 +118,9 @@ def longer(q, near, far):
 
 def solve(points, times, speed):
     """Return the least-squares position, or None if the equations do not fix it."""
-    # With the first sensor at the origin, a sensor at p that is e metres farther
-    # from the source s gives p . s + e * R = (|p|^2 - e^2) / 2, where R is the
-    # distance from s to the first sensor. The unknowns are s and R.
+    # With the reference, which is first, at the origin, a sensor at p that is e
+    # metres farther from the source s gives p . s + e * R = (|p|^2 - e^2) / 2,
+    # where R is the distance from s to the reference. The unknowns are s and R.
     rows = []
     for point, time in zip(points[1:], times[1:]):
         offset = [a - b for a, b in zip(point, points[0])]
@@ -130,21 +146,28 @@ def read_input(d):
     """Check every key of the input and return its values as an Input."""
     check(isinstance(d, dict), "the input must be a JSON object")
     sensors, arrivals = d["sensors"], d["arrivals_s"]
-    check(isinstance(sensors, dict) and sensors, "sensors must be an object, not empty")
-    same = isinstance(arrivals, dict) and set(arrivals) == set(sensors)
-    check(same, "arrivals_s must be an object that names every sensor and no other")
+    ok = isinstance(sensors, dict) and 0 < len(sensors) <= MOST
+    check(ok, f"sensors must be an object of 1 to {MOST} sensors")
+    shown = (any(c.isprintable() and c != " " for c in str(n)) for n in sensors)
+    check(all(shown), "the name of a sensor must not be blank")
+    check(isinstance(arrivals, dict), "arrivals_s must be an object")
+    heard = {form(n): time for n, time in arrivals.items()}
+    # heard has each form once, so the forms of the sensors differ as well.
+    same = sorted(map(form, sensors)) == sorted(heard) and len(heard) == len(arrivals)
+    check(same, "sensors and arrivals_s must name the same sensors, each once")
     names, points = list(sensors), list(sensors.values())
     alike = all(isinstance(p, list) and len(p) == len(points[0]) for p in points)
     check(alike and len(points[0]) in (2, 3), "sensors must be all 2-D or all 3-D")
-    points = [[exact(v, f"a coordinate of {n}") for v in sensors[n]] for n in names]
-    times = [exact(arrivals[n], f"the arrival at {n}") for n in names]
+    points = [[exact(v, "a coordinate of", n) for v in sensors[n]] for n in names]
+    times = [exact(heard[form(n)], "the arrival at", n) for n in names]
+    # The reference is chosen by its values and not by its place: the earliest
+    # arrival, then the smallest coordinates, then the name. It is put first.
+    rows = list(zip(times, points, map(form, names), names))
+    rows.insert(0, rows.pop(rows.index(min(rows))))
+    times, points, _, names = map(list, zip(*rows))
     speed, speed_error, time_error = (exact(d[key], key) for key in SETTINGS)
-    check(speed > speed_error >= 0, f"{SETTINGS[0]} must be above {SETTINGS[1]} >= 0")
-    check(time_error >= 0, "timing_uncertainty_s must not be negative")
-    limits = {}
-    for key, *_ in LIMITS:
-        limits[key] = None if d.get(key) is None else exact(d[key], key)
-        check(limits[key] is None or limits[key] >= 0, f"{key} must not be negative")
+    check(speed > speed_error, f"{SETTINGS[1]} must be below {SETTINGS[0]}")
+    limits = {k: None if d.get(k) is None else exact(d[k], k) for k, *_ in LIMITS}
     return Input(names, points, times, speed, speed_error, time_error, limits)
 
 
@@ -171,9 +194,9 @@ def impossible_pairs(v):
 def residuals(v, solved):
     """Return the residual at each sensor but the first, and whether one is too large.
 
-    A residual is the arrival-time difference to the first sensor, less the
+    A residual is the arrival-time difference to the reference, less the
     difference of the two distances to the solved position over the sound
-    speed. The numbers are fractions, right to about ROOT_DIGITS. The
+    speed. The numbers are fractions, right to ROOT_PLACES decimals. The
     comparison with the limit is exact, with each distance left as the root
     of its square.
     """
@@ -191,11 +214,12 @@ def residuals(v, solved):
 
 
 def largest_shift(v, solved):
-    """Return the square of the largest move of the position, as a fraction.
+    """Return the square of the largest move of the position, and a count.
 
     The sound speed, then each arrival time, is moved up and down by its
-    uncertainty, one at a time, and the position is solved again. The result
-    is None if one of these systems is singular.
+    uncertainty, one at a time, and the position is solved again. The count
+    is of the variants whose system is ill-conditioned, which have no
+    position. The square is None when no variant has one.
     """
     trials = [
         solve(v.points, v.times, v.speed + sign * v.speed_error) for sign in (1, -1)
@@ -204,12 +228,11 @@ def largest_shift(v, solved):
         for step in (v.time_error, -v.time_error):
             moved = v.times[:k] + [v.times[k] + step] + v.times[k + 1 :]
             trials.append(solve(v.points, moved, v.speed))
-    if None in trials:
-        return None
-    return max(square(solved, trial) for trial in trials)
+    moves = [square(solved, trial) for trial in trials if trial is not None]
+    return max(moves, default=None), len(trials) - len(moves)
 
 
-def locate(d):
+def analyze(d):
     v = read_input(d)
     size, count = len(v.points[0]), len(v.names)
     impossible, reasons = impossible_pairs(v)
@@ -230,37 +253,32 @@ def locate(d):
         shown = {n: float(round(r, RESIDUAL_PLACES)) for n, r in found.items()}
         out["residuals_s"] = shown
         out["worst_residual_s"] = max(map(abs, shown.values()))
-        shift = largest_shift(v, solved)
-        if shift is None:
-            moved = "when an input is moved by its uncertainty"
-            reasons.append(f"{ILL_CONDITIONED} {moved}")
-        else:
+        shift, unsolved = largest_shift(v, solved)
+        if unsolved:
+            share = f"{unsolved} of the {2 * count + 2} variants with an input moved"
+            rest = "the largest position shift is that of the other variants"
+            reasons.append(f"{ILL_CONDITIONED} in {share} by its uncertainty: {rest}")
+        if shift is not None:
             judged[SHIFT] = root(shift)
             out["largest_position_shift_m"] = float(round(root(shift), SHIFT_PLACES))
             # Squares in place of roots: a shift equal to its limit passes.
             limit = v.limits[SHIFT]
             over[SHIFT] = limit is not None and shift > limit**2
     finding = bool(impossible)
-    for key, name, label, unit, places in LIMITS:
+    for key, name, places in LIMITS:
+        label, unit = name[:-2].replace("_", " "), name[-1]
         if v.limits[key] is None:
             reasons.append(f"{key} is not declared, so the {label} was not judged")
         elif over[key]:
             finding = True
             # The value is above its limit, and its root is right to
-            # ROOT_DIGITS only, so it is shown at the limit or above.
+            # ROOT_PLACES only, so it is shown at the limit or above.
             both = (max(judged[key], v.limits[key]), v.limits[key])
             value, limit = (fixed(x, places) for x in both)
             reasons.append(f"{label} {value} {unit} exceeds {key} {limit}")
     outcome = "finding" if finding else "undetermined" if reasons else "pass"
     head = dict(outcome=outcome, reasons=reasons, reference_sensor=v.names[0])
     return dict(head, impossible_pairs=impossible, **out)
-
-
-def analyze(d):
-    try:
-        return locate(d)
-    except OverflowError:  # A position, a residual or a shift beyond a float.
-        raise ValueError(TOO_LARGE) from None
 
 
 if __name__ == "__main__":

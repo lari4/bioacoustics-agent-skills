@@ -25,8 +25,14 @@ Supply two required keys. Neither may be `null`:
 - `records`: the recordings of the dataset, as a list of objects. An empty
   list is malformed. Each object has three required keys:
   - `id`: the identifier of the recording, as non-empty text or as a whole
-    number. No two records share one. The number 7 and the text "7" are two
-    identifiers.
+    number from 0 to 1e15. No two records share one. Two identifiers are the
+    same when they are the same whole number, or the same text once both
+    are in the Unicode form NFC: an accented letter written as one character
+    and the same letter written with a combining mark do not make two
+    identifiers. Nothing else is brought into line: a capital, a space, and
+    the number 7 against the text "7" each make another identifier. A larger
+    whole number is not exact in the floats that other readers of JSON use,
+    so write a longer identifier as text.
   - `license`: the licence as the archive writes it, as text. Give `null`
     when the manifest has no licence for the recording. The key itself must be
     there.
@@ -48,7 +54,15 @@ One key of `intended_use` is optional:
   check a record whose licence limits the outbound licence, and the outcome
   is then `undetermined` at best.
 
-A licence is recognized in two forms, in any letter case:
+Before a licence is compared, white space at its ends is dropped and every
+run of white space inside it is read as one space. White space is the 25
+characters to which Unicode gives the property White_Space, a tab, a line
+break and a no-break space among them, and the four separators U+001C to
+U+001F. The text must then be ASCII, and its capitals and small letters are
+the same. A text with any other character is not recognized, whatever the
+character looks like: a zero-width space, a letter of full width, the long s.
+
+A licence is recognized in two forms:
 
 - the abbreviation with its version, such as `CC BY-NC-SA 4.0` or `CC0 1.0`,
   also with hyphens for the spaces, as in `CC-BY-NC-SA-4.0`;
@@ -70,9 +84,12 @@ string that names one of the six licences and no version, such as `CC BY-NC`,
 is reported apart. Neither is malformed: both lead to `undetermined`.
 
 These are malformed: a record that is not an object or lacks a key; an `id`
-that is blank, not text and not a whole number, or listed twice; a `license`,
-a `recordist` or an `outbound_license` that is blank or not text; a
-`commercial`, `modify` or `redistribute` that is not `true` or `false`.
+that is blank, neither text nor a whole number from 0 to 1e15, or listed
+twice; a `license`, a `recordist` or an `outbound_license` that is blank or
+not text; a `commercial`, `modify` or `redistribute` that is not `true` or
+`false`. Text is blank when it holds no printable character other than a
+space: a no-break space, a tab, a zero-width space or a byte-order mark alone
+is no identifier, no licence and no name to credit.
 
 Follow `examples/input.json`.
 
@@ -191,7 +208,8 @@ The outcomes are:
 
 `reasons` names each conflict first, with the number of records, and then
 each undetermined check. A string that is not recognized is named once, as it
-was first written.
+was written, and the strings of one reason are in the order of their code
+points. The whole output is the same for every order of the records.
 
 ## Interpretation and handoff
 
@@ -235,13 +253,15 @@ advice.
 
 ## Gotchas
 
-- Eight rows of `references/sources.md` are marked `no`. Five are choices of
-  the helper that no source read states: a pair that the chart marks as not
+- Eleven rows of `references/sources.md` are marked `no`. Eight are choices
+  of the helper that no source read states: a pair that the chart marks as not
   recommended is a finding; a shared record under a BY licence without a
   recordist is a finding, although the licence asks for the name only if it
   was supplied; a missing or unrecognized licence is `undetermined`; so is a
-  record whose licence limits an outbound licence that is not declared; and
-  the spellings of a licence that are accepted. Three concern the terms of
+  record whose licence limits an outbound licence that is not declared; the
+  spellings of a licence that are accepted; which two identifiers are the
+  same and the range of one that is a number; which text is blank; and the
+  order of the strings in a reason. Three concern the terms of
   Xeno-canto. The page refused automated requests, so it was read only in a
   copy of 2026-03-03, and that copy does not say whether a recordist can
   change the licence of a recording that is already published.

@@ -19,30 +19,47 @@ arrival.
 Supply these five keys. All are required and none may be `null`.
 
 - `sensors`: an object that maps each sensor name to its coordinates in metres,
-  `[x, y]` for every sensor or `[x, y, z]` for every sensor. Use one Cartesian
-  frame, such as UTM eastings and northings, not latitude and longitude.
+  `[x, y]` for every sensor or `[x, y, z]` for every sensor, for 1 to 100
+  sensors. Use one Cartesian frame, such as UTM eastings and northings, not
+  latitude and longitude. A coordinate is 0, or from 1e-6 to 1e8 in size.
 - `arrivals_s`: an object that maps each sensor name to the time in seconds at
   which the same call arrived there, all on one clock. Absolute timestamps such
-  as epoch seconds are fine. It must name every sensor and no other. Leave a
-  sensor that did not record the call out of both objects.
-- `sound_speed_m_s`: the sound speed you assume, above zero.
-- `sound_speed_uncertainty_m_s`: how far the true sound speed may be from it, at
-  least 0 and below the sound speed.
-- `timing_uncertainty_s`: how far each arrival time may be from the truth, at
-  least 0. It covers the clock and the picking of the arrival.
+  as epoch seconds are fine: a time is 0, or from 1e-12 to 1e10 in size. It
+  must name every sensor and no other. Leave a sensor that did not record the
+  call out of both objects.
+- `sound_speed_m_s`: the sound speed you assume, from 1 to 100000.
+- `sound_speed_uncertainty_m_s`: how far the true sound speed may be from it:
+  0, or from 1e-6 to 100000, and below the sound speed.
+- `timing_uncertainty_s`: how far each arrival time may be from the truth: 0,
+  or from 1e-12 to 1e10. It covers the clock and the picking of the arrival.
 
 Optionally supply `max_residual_s`, the largest acceptable residual in seconds,
-and `max_position_shift_m`, the largest acceptable position shift in metres.
-Leave a limit out or give `null` if you have not chosen it. The outcome is then
-`undetermined`. The helper has no limit of its own. A negative limit is
-malformed.
+which is 0, or from 1e-12 to 1e10, and `max_position_shift_m`, the largest
+acceptable position shift in metres, which is 0, or from 1e-6 to 1e8. Leave a
+limit out or give `null` if you have not chosen it. The outcome is then
+`undetermined`. The helper has no limit of its own.
 
-An empty `sensors` is malformed, and so are sensors that mix `[x, y]` with
-`[x, y, z]` or have another number of coordinates. Numbers so extreme that a
-result, or a number in a reason, is beyond the largest floating-point number
-are malformed too, such as a sound speed next to zero. Fewer sensors than the solution needs are well formed and give
-`undetermined`. The first sensor listed is the reference: time differences are
-taken against it.
+A number outside its range is malformed: the helper answers for no other. A
+number that is not 0 has a smallest size because the solution divides by
+differences of the inputs. Inside the ranges every comparison is exact and no
+number of the output is beyond a floating-point number. An empty `sensors` is
+malformed, and so are more than 100 sensors, and sensors that mix `[x, y]`
+with `[x, y, z]` or have another number of coordinates. Fewer sensors than the
+solution needs are well formed and give `undetermined`.
+
+A sensor name is compared in Unicode normal form C, so a name written with a
+combining accent in one object and as one letter in the other is one sensor.
+Case and spaces count: `H1` is not `h1`. Two names in one object that are one
+text are malformed, and so is a blank name, which is one without a printable
+character other than a space. The output spells each name as `sensors` does.
+
+The reference sensor, against which the time differences are taken, is the one
+with the earliest arrival. Of several with that arrival it is the one with the
+smallest coordinates, compared in their order, and of several at one place the
+one whose name sorts first. So the order of the sensors, and of the keys of
+`arrivals_s`, changes neither the outcome nor a number. It sets only the order
+of `residuals_s` and of `impossible_pairs`, which follow `sensors` with the
+reference moved to the front.
 
 Follow `examples/input.json`.
 
@@ -90,7 +107,10 @@ separation / (sound_speed_m_s - sound_speed_uncertainty_m_s)
 Then it solves the position. For each sensor other than the reference there is
 one linear equation in the position and in the distance from the source to the
 reference. The helper takes the least-squares solution. It needs two sensors
-more than the number of dimensions: four in 2-D and five in 3-D.
+more than the number of dimensions: four in 2-D and five in 3-D. The pair
+check and the position shift take time that grows with the square of the
+number of sensors, about a second for 100 sensors, which is why more are
+malformed.
 
 The helper reads every number as the decimal that was written and makes the
 pair check, the solution and the comparison with both limits in exact
@@ -102,14 +122,15 @@ same float.
 A distance is the square root of a fraction, and the helper compares without
 taking the root: it squares both sides. A residual or a shift that equals its
 limit therefore never exceeds it. For the numbers that it reports, the helper
-takes each root to 50 significant digits, as a fraction, so a residual is not
-a difference of two floats, which would lose its digits where the source is
-far from the sensors. The residuals and the shift in the output are those
-fractions rounded to twelve decimals of a second and to nine of a metre, a
-tie going to the even digit. The comparison is not made on these rounded
+takes each root to 40 decimals of a metre, as a fraction, whatever its size,
+so a residual is not a difference of two floats, which would lose its digits
+where the source is far from the sensors. The residuals and the shift in the
+output are those fractions rounded to twelve decimals of a second and to nine
+of a metre, a tie going to the even digit. The comparison is not made on these rounded
 numbers. The output holds:
 
-- `reference_sensor`: the first sensor listed.
+- `reference_sensor`: the sensor with the earliest arrival, chosen as
+  `## Input contract` says.
 - `impossible_pairs`: every pair of sensors whose arrival times differ by more
   than the largest possible difference. A difference equal to it is not listed.
 - `position_m`: the source position, in the frame of the sensors.
@@ -120,22 +141,28 @@ numbers. The output holds:
   compared with `max_residual_s`.
 - `largest_position_shift_m`: how far the position moves, at most, when the
   sound speed and then each arrival time is moved up and down by its
-  uncertainty, one input at a time. This is the quantity compared with
-  `max_position_shift_m`.
+  uncertainty, one input at a time. That is two variants for the sound speed
+  and two for each sensor, all with the same reference sensor. A variant whose
+  system is ill-conditioned has no position: the shift is then the largest of
+  the other variants, and a reason says how many of them have none. This is
+  the quantity compared with `max_position_shift_m`.
 
 A number that could not be computed is `null`. The outcomes are:
 
 - `finding`: a pair is impossible, the worst residual exceeds `max_residual_s`,
   or the largest shift exceeds `max_position_shift_m`. With an impossible pair
-  no position is returned.
+  no position is returned. A shift above its limit is a finding also when
+  other variants have no position.
 - `undetermined`: there are too few sensors; the linear system is
   ill-conditioned, so the layout and the arrival times do not fix the position;
-  the system becomes ill-conditioned when an input is moved by its uncertainty,
-  so no shift can be given; or a limit is not declared. The system counts as
+  the system is ill-conditioned in one or more variants with an input moved by
+  its uncertainty, so the largest shift is not known, although that of the
+  other variants is reported; or a limit is not declared. The system counts as
   ill-conditioned when a pivot of its normal equations is at or below 1e-12 of
   the diagonal entry it started from.
-- `pass`: no pair is impossible, a position was solved, and both the worst
-  residual and the largest shift are at or below their declared limits.
+- `pass`: no pair is impossible, a position was solved in the system as given
+  and in every variant, and both the worst residual and the largest shift are
+  at or below their declared limits.
 
 A reason gives seconds with nine decimals and metres with six, rounded from
 the same fractions, a tie going to the even digit. A residual or a shift that
@@ -174,13 +201,15 @@ hydrophones in a plane cannot be checked this way.
 
 ## Gotchas
 
-- Five rows of `references/sources.md` are marked `no`: the slack in the pair
+- Nine rows of `references/sources.md` are marked `no`: the slack in the pair
   check, the one-at-a-time position shift, the tolerance for an
   ill-conditioned system, the comparison of a root with a limit by squaring,
-  and the decimals of the output. Wahlberg, Møhl and Madsen (2001) could be
-  read only as an abstract, and Spiesberger and Fristrup (1990) could not be
-  opened. So the first three are this helper's own simple checks, not a
-  published error analysis. The last two are arithmetic of this helper.
+  the decimals of the output, the ranges of the numbers, the largest number of
+  sensors, the choice of the reference sensor, and the shift when a variant
+  has no position. Wahlberg, Møhl and Madsen (2001) could be read only as an
+  abstract, and Spiesberger and Fristrup (1990) could not be opened. So the
+  first three are this helper's own simple checks, not a published error
+  analysis. The other six are arithmetic and rules of this helper.
 - The shift leaves out sensor position error. In the one array study whose
   abstract could be read, that error had the largest impact on the position.
 - Sound speed is not one number. In sea water it is about 1500 m/s and rises by
@@ -196,6 +225,16 @@ hydrophones in a plane cannot be checked this way.
 - Some layouts fix no position at all: sensors on one line in 2-D or in one
   plane in 3-D, and a source on an axis of symmetry of a four-sensor rectangle.
   The helper reports these as ill-conditioned.
+- The test for an ill-conditioned system compares each column of the system
+  with its own length, so an array that is thin is not caught by it. Five
+  sensors spread over 9.5 km along a line and within a millimetre of it give
+  a position, and uncertainties of 5 m/s and 0.0001 s move it by 6500 km.
+  Only `max_position_shift_m` shows that.
+- The reference is the sensor that hears the call first. A residual is a
+  difference to it, so with another reference the same arrivals have other
+  residuals, and with more sensors than the solution needs another position
+  too. Where two sensors hear the call at nearly the same time, a small change
+  of one arrival changes the reference and with it every residual.
 - The same call must be found on every sensor. An arrival taken from another
   call can still give possible pairs and a position, and that position is
   wrong. Only the residuals can show it.
@@ -209,7 +248,7 @@ hydrophones in a plane cannot be checked this way.
   distance from the source to the reference as one more unknown and spreads one
   wrong arrival over every sensor. In the layout of the worked example an
   arrival that is 0.01 s late at one sensor gives residuals of one sign at all
-  three sensors, negative ones when the late sensor is the last listed.
+  three sensors, negative ones when the late sensor is the farthest one.
 - The linear solution does not minimize the residuals. It is exact for
   consistent arrivals. For noisy ones, OpenSoundscape uses it as the starting
   point of an optimizer that does minimize them.

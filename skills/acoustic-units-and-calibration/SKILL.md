@@ -19,41 +19,50 @@ Supply these three keys. All are required and none may be `null`.
 
 - `medium`: `air` or `water`. It fixes the reference of every level.
 - `rms_fraction_fs`: the root mean square of the samples in one window and one
-  frequency band, as a fraction of digital full scale, above 0. Full scale is 1,
-  the largest magnitude a sample can have.
+  frequency band, as a fraction of digital full scale, from 1e-12 to 1. Full
+  scale is 1, the largest magnitude a sample can have.
 - `peak_fraction_fs`: the largest magnitude of a sample in the same window and
-  band, as a fraction of full scale. It is at most 1 and not below the RMS.
+  band, as a fraction of full scale, from 1e-12 to 1. It is not below the RMS.
 
 Supply what you know of the rest. Each key is optional.
 
 - `adc_full_scale_v`: the input voltage at which the converter reaches full
-  scale, above 0.
+  scale, from 1e-6 to 1e6 volts.
 - `full_scale_convention`: `zero-to-peak` if that voltage is measured from zero
   to the positive limit, `peak-to-peak` if it is the whole swing from the
   negative limit to the positive one.
 - `gain_db`: the total gain between the transducer and the converter, in
-  decibels. Give 0 if there is none, and a negative number for an attenuator.
+  decibels, at most 1000 in size. Give 0 if there is none, and a negative
+  number for an attenuator.
 - `sensitivity`: an object with `value` and `unit`. The unit is one of
-  `dB re 1 V/µPa`, `dB re 1 V/Pa` and `mV/Pa`. A value in `mV/Pa` is above 0.
-- `averaging_window_s`: the length of the window in seconds, above 0.
-- `band_hz`: `[low_hz, high_hz]`, the band the samples were limited to, with
-  the low frequency at least 0 and below the high one.
+  `dB re 1 V/µPa`, `dB re 1 V/Pa` and `mV/Pa`. A value in decibels is at most
+  1000 in size, and a value in `mV/Pa` is from 1e-9 to 1e9.
+- `averaging_window_s`: the length of the window, from 1e-12 to 1e10 seconds.
+- `band_hz`: `[low_hz, high_hz]`, the band the samples were limited to. Each
+  frequency is from 0 to 1e9 hertz, and the low one is below the high one.
 - `clipped_samples`: how many samples of the window you counted at full scale,
-  a whole number.
+  a whole number from 0 to 1e15.
 - `uncertainties_db`: a list of the component uncertainties in decibels, each a
-  standard uncertainty of at least 0: one for the sensitivity, one for the gain
-  and so on. An empty list is malformed. Give `null` if you have none.
+  standard uncertainty from 0 to 1000: one for the sensitivity, one for the
+  gain and so on. An empty list is malformed. Give `null` if you have none.
 - `max_uncertainty_db`: the largest acceptable combined uncertainty in
-  decibels, at least 0.
+  decibels, from 0 to 1000.
 
 Leave a key out or give `null` if you do not know its value. The outcome is then
 `undetermined`. The helper assumes no constant: not a gain of 0 dB, not a full
 scale of 1 V. It has no limit of its own.
 
-An unknown medium, unit or convention is malformed. So are an RMS above the
-peak, a fraction that is 0 or above 1, a voltage or a window that is not above
-0, a band with its low frequency at or above its high one, and a negative
-uncertainty or limit.
+The medium, the convention and the unit are fixed words. Write each exactly
+as above, in the same case and with the same single spaces: `Water`, or a unit
+with a space at its end, is malformed. The one exception is the `µ` of
+`dB re 1 V/µPa`. Unicode has two characters for it, the micro sign U+00B5 and
+the Greek letter mu U+03BC, and the helper takes either.
+
+An unknown medium, unit or convention is malformed. So are a number outside
+the range given above, an RMS above the peak, and a band with its low
+frequency at or above its high one. A range that starts above 0 keeps the
+logarithm of every level finite. An uncertainty has no smallest size above 0:
+the helper reads 1e-300 as it is written.
 
 Follow `examples/input.json`.
 
@@ -116,10 +125,13 @@ holds:
   `uncertainties_db`. This is the quantity compared with
   `max_uncertainty_db`.
 
-The levels and the combined uncertainty are rounded to six decimals. The
-combined uncertainty is rounded from its exact value, and a tie goes up. A
-number that could not be computed is `null`. The three references are always
-written out.
+The levels and the combined uncertainty are rounded to six decimals. Each
+level is worked out from the numbers as they are written, so 0.01 is one
+hundredth: the ratio inside the logarithm is an exact fraction, its logarithm
+is taken to 100 digits, and the level is rounded once, a tie to the even
+digit. The combined uncertainty is rounded from its exact value, and a tie
+goes up. A number that could not be computed is `null`. The three references
+are always written out.
 
 The comparison with `max_uncertainty_db` is exact, and it is not made on the
 rounded number. The helper reads each component and the limit as the decimal
@@ -175,12 +187,17 @@ level.
 
 ## Gotchas
 
-- Two rows of `references/sources.md` are marked `no`. The sign check is this
+- Five rows of `references/sources.md` are marked `no`. The sign check is this
   helper's own screen, taken from examples and not from a rule in a source. The
   clause of ISO 18405:2017 that defines the three levels, and the appendix of
   Merchant et al. (2015) with the calibration equations, could not be opened.
   The level formulas rest on the parts of the standard that are open, on the
-  ASA/ANSI terminology database and on published code.
+  ASA/ANSI terminology database and on published code. The range of each
+  number, the two spellings of `µ` and the way a level is rounded are this
+  helper's own rules.
+- The ranges are wide so that no real value is refused, and they do not show
+  that a value is plausible. A full scale of 1e6 V and a sensitivity of
+  -1000 dB are accepted.
 - Air and water have different references. The same pressure reads 26 dB higher
   re 1 µPa than re 20 µPa. Never compare a level in air with a level in water
   without both references written out.

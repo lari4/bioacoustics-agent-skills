@@ -25,18 +25,20 @@ Supply three required keys. None may be `null`:
   - `archive`: the archive the recording was published in, as text with at
     least one letter or digit.
   - `catalog_id`: its catalogue number in that archive, as non-empty text or
-    as a whole number. It is echoed and not compared.
+    as a whole number from 0 to 1e15. It is echoed and not compared. A larger
+    whole number is not exact in the floats that other readers of JSON use,
+    so write a longer identifier as text.
   - `uploaded`: the day the recording was uploaded to the archive, as
-    `YYYY-MM-DD`. Give `null` when you do not know it. The key itself must be
-    there.
+    `YYYY-MM-DD`, from `0001-01-01` to `9999-12-31`. Give `null` when you do
+    not know it. The key itself must be there.
 - `training_sources`: what the documentation of the model says it was trained
   on, as a list of objects. An empty list is malformed. Each object has two
   required keys:
   - `archive`: the name of a training archive, as above.
   - `cutoff`: the last day on which data were collected from that archive
-    for training, as `YYYY-MM-DD`. Give `null` when the documentation states
-    no date. The key itself must be there. Where the documentation gives only
-    a month, enter the last day of that month.
+    for training, as `YYYY-MM-DD` in the same range. Give `null` when the
+    documentation states no date. The key itself must be there. Where the
+    documentation gives only a month, enter the last day of that month.
 
   The same archive may be listed more than once, for instance once for each
   training set that draws on it. Every entry of an archive counts, in any
@@ -48,23 +50,52 @@ One key is optional:
   every training archive. `false`, `null` and leaving the key out all mean
   that the list is not known to be complete.
 
-Archive names are compared in lower case and without spaces and punctuation,
-so `Xeno-canto`, `xeno canto` and `XenoCanto` are one archive. An accented
-letter may be written as one character or as a letter followed by a combining
-mark: both spellings are one name. The marks of a name are compared after its
-spaces and punctuation are gone, so a mark that is written after a space
-counts with the letter before that space. The accent itself is part of the
-name, so `São Paulo` and `Sao Paulo` are two. Nothing else is taken for the same:
-`xeno-canto.org` is another name, and so is the second name of an archive
-that has two.
+Two archive names are the same when they hold the same letters, combining
+marks and digits, whatever the case of the letters. So `Xeno-canto`,
+`xeno canto` and `XenoCanto` are one archive. The helper compares a name in
+one form, which it reaches in this order:
+
+1. The name is decomposed (Unicode NFD). An accented letter may be written as
+   one character or as a letter followed by a combining mark: both spellings
+   are one name.
+2. Every character that is not a letter, a mark or a digit is dropped, wherever
+   it stands. A mark that is written after a space or a hyphen counts with the
+   letter before it.
+3. What is left is decomposed again, its case is folded, and the result is
+   decomposed once more. This is how the Unicode Standard matches text without
+   regard to case.
+
+The form of a name that is already in this form is that name. The accent
+itself is part of the name, so `São Paulo` and `Sao Paulo` are two. Nothing
+else is taken for the same: `xeno-canto.org` is another name, and so is the
+second name of an archive that has two.
+
+Two rare cases follow from the order of the steps:
+
+- A symbol that Unicode writes with a combining mark leaves that mark behind.
+  The Greek dialytika tonos (U+0385) is a diaeresis (U+00A8) with an acute
+  accent, so `a` followed by U+0385 is the name `á`. The plain acute accent
+  (U+00B4) and the diaeresis alone are dropped whole.
+- Case folding turns the Greek iota subscript (U+0345) into the letter iota.
+  The helper decomposes a name and drops its separators before it folds, so
+  an accent on a letter with a subscript stays with that letter. A program
+  that folds or capitalizes such a name without decomposing it first, as
+  `str.casefold()` and `str.upper()` of Python do, can move the accent to
+  the iota, and the result is another name. Enter a name as the archive
+  writes it, not folded.
+
+Text is blank when it holds no printable character other than a space: a
+no-break space, a tab, a zero-width space or a byte-order mark alone is no
+name, no version and no `catalog_id`.
 
 A date is accepted only as `YYYY-MM-DD`. These are malformed: `20210701`,
-`2021-7-1`, `2021-07`, a date with a time, and a day the calendar does not
-have, such as `2021-02-30`. Also malformed: an item or a source that is not an
-object or lacks a key; an archive name that is blank, not text or made of
-punctuation only; a `catalog_id` that is neither non-empty text nor a whole
-number; a `sources_complete` that is not `true`, `false` or `null`; a `model`
-that is not an object or has no `name`; a blank name or version.
+`2021-7-1`, `2021-07`, a date with a time, a year `0000`, and a day the
+calendar does not have, such as `2021-02-30`. Also malformed: an item or a
+source that is not an object or lacks a key; an archive name that is blank,
+not text or without a letter or a digit; a `catalog_id` that is neither
+non-empty text nor a whole number from 0 to 1e15; a `sources_complete` that is
+not `true`, `false` or `null`; a `model` that is not an object or has no
+`name`; a blank name or version.
 
 The helper does not look for a recording that is listed twice. Each entry of
 `evaluation` is classified and counted.
@@ -158,9 +189,12 @@ The outcomes are:
 `reasons` has at most four entries, in this order: one for the `likely-seen`
 items, and one for each cause of an `unknown` item, which are an archive that
 is not in `training_sources`, a `null` upload date, and a `null` cutoff. Each
-gives the number of items and names their archives, each once, as the first of
-those items wrote it. An item with a `null` upload date and a `null` cutoff is
-counted under the upload date.
+gives the number of items and names their archives, each once. Where the
+items of a reason write one archive in several ways, the reason has the
+spelling that sorts first by code point, and it lists the archives in that
+order too. The outcome, the counts and the reasons are therefore the same for
+every order of the rows; `items` follows the order of `evaluation`. An item
+with a `null` upload date and a `null` cutoff is counted under the upload date.
 
 ## Interpretation and handoff
 
@@ -206,12 +240,14 @@ items by archive and catalogue number.
 
 ## Gotchas
 
-- Five rows of `references/sources.md` are marked `no`. No source read states
+- Nine rows of `references/sources.md` are marked `no`. No source read states
   the rule that an upload on or before a cutoff makes a recording
   `likely-seen`, the rule that a month stands for its last day, what a `null`
   date or an unlisted archive leads to, that archive names are compared
-  without spaces and punctuation, or that a mark written after a space counts
-  with the letter before it. These are the helper's own.
+  without spaces and punctuation, that a mark written after a space counts
+  with the letter before it, that a symbol leaves its mark behind, the range
+  of a whole-number `catalog_id`, which text is blank, or which spelling of an
+  archive a reason gives. These are the helper's own.
 - Which characters are letters, marks and digits comes from the Unicode data
   of the Python that runs the helper. A letter of a script that was added to
   Unicode after that version is dropped from the name like punctuation.

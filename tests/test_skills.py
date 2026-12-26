@@ -48,23 +48,40 @@ def guide_section(title):
     return section
 
 
+# A line that Markdown can take for the fence of a code block: three or more
+# backticks or tildes after any indentation, list markers and quote marks.
+GUIDE_FENCE = re.compile(r"(?:[ \t>]|(?:[-*+]|[0-9]+[.)])[ \t])*(?:`{3,}|~{3,})")
+
+
 def guide_commands(text=None):
     """Return the commands of docs/field-guide.md, one list per code block.
 
     A command is the skill it runs and the input file, as the guide writes them.
-    Any other line in a code block raises ValueError: a line that is not read
-    here would not be run by the tests either. docs/skill-contract.md states the
-    rule. Given a text, such as one section of the guide, its blocks are read.
+    A block opens with the line ```sh and closes with the line ```. Any other
+    line in a block raises ValueError, and so does any other fence, such as one
+    of tildes or one that is indented: a line that is not read here would not
+    be run by the tests either. docs/skill-contract.md states the rule. Given
+    a text, such as one section of the guide, its blocks are read.
     """
     guide = read_utf8(ROOT / "docs/field-guide.md") if text is None else text
     command = re.compile(r"python3 skills/([a-z0-9-]+)/scripts/analyze\.py (\S+)")
-    blocks = []
-    for block in re.findall(r"^```sh\n(.*?)^```$", guide, re.DOTALL | re.MULTILINE):
-        lines = block.splitlines()
-        matches = [command.fullmatch(line) for line in lines]
-        if not all(matches):
-            raise ValueError(f"docs/field-guide.md: not a helper command: {lines}")
-        blocks.append([match.groups() for match in matches])
+    blocks, block = [], None
+    for number, line in enumerate(guide.split("\n"), 1):
+        where = f"docs/field-guide.md line {number}"
+        if block is None:
+            if line == "```sh":
+                block = []
+            elif GUIDE_FENCE.match(line):
+                raise ValueError(f"{where}: a code block opens with ```sh: {line!r}")
+        elif line == "```":
+            blocks.append(block)
+            block = None
+        elif match := command.fullmatch(line):
+            block.append(match.groups())
+        else:
+            raise ValueError(f"{where}: not a helper command: {line!r}")
+    if block is not None:
+        raise ValueError("docs/field-guide.md: the last code block is not closed")
     return blocks
 
 
@@ -209,6 +226,40 @@ class SkillTests(unittest.TestCase):
                 )
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertIsInstance(json.loads(result.stdout), dict)
+
+    def test_field_guide_reads_every_code_block(self):
+        run_it = "python3 skills/turn-taking-analysis/scripts/analyze.py a.json"
+        found = [("turn-taking-analysis", "a.json")]
+        text = f"Text.\n\n```sh\n{run_it}\n{run_it}\n```\n\n```sh\n{run_it}\n```\n"
+        self.assertEqual(guide_commands(text), [found * 2, found])
+        self.assertEqual(guide_commands("No block, and `code` in a line.\n"), [])
+        # Each of these is a code block in Markdown, or a line that the reader
+        # of the guide would not run as written. None may be passed over.
+        refused = {
+            "another line in a block": f"```sh\ncd foo\n{run_it}\n```\n",
+            "a comment in a block": f"```sh\n# first\n{run_it}\n```\n",
+            "a flag": f"```sh\n{run_it} --fast\n```\n",
+            "a blank line in a block": f"```sh\n{run_it}\n\n```\n",
+            "a fence of tildes": "~~~sh\ncd foo\n~~~\n",
+            "a fence of tildes, no word": "~~~\ncd foo\n~~~\n",
+            "an indented fence": "   ```sh\n   cd foo\n   ```\n",
+            "a fence after a tab": "\t```sh\ncd foo\n```\n",
+            "a fence in a list item": "- ```sh\n  cd foo\n  ```\n",
+            "a fence in a numbered item": "1. ```sh\n   cd foo\n   ```\n",
+            "a fence in a quote": "> ```sh\n> cd foo\n> ```\n",
+            "a fence in a quote in a list": "- > ```sh\n  > cd foo\n",
+            "a longer fence": "````sh\ncd foo\n````\n",
+            "another word": "```bash\ncd foo\n```\n",
+            "no word": "```\ncd foo\n```\n",
+            "a space before the word": "``` sh\ncd foo\n```\n",
+            "a word after sh": "```sh copy\ncd foo\n```\n",
+            "a carriage return": f"```sh\r\n{run_it}\r\n```\r\n",
+            "a block that is not closed": f"```sh\n{run_it}\n",
+            "a closing fence with a space": f"```sh\n{run_it}\n``` \n",
+        }
+        for case, text in refused.items():
+            with self.subTest(case=case), self.assertRaises(ValueError):
+                guide_commands(text)
 
     def test_field_guide_array_commands_and_prose(self):
         # The scenario runs two data-readiness skills and then an analysis: its

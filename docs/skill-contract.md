@@ -64,10 +64,17 @@ Links in Markdown files must start with `https://` or lead to an existing file.
 The check takes any `]` followed directly by a parenthesis for a link, even in
 code, so write a formula as `X[k] (t)`, with a space.
 
-In `docs/field-guide.md` a `sh` code block holds only helper commands of the
-form `python3 skills/<name>/scripts/analyze.py <input>`, one on each line. The
+In `docs/field-guide.md` every code block is a `sh` block: it opens with a
+line of three backticks and the word `sh`, and closes with a line of three
+backticks, with nothing before or after them. It holds only helper commands of
+the form
+`python3 skills/<name>/scripts/analyze.py <input>`, one on each line. The
 suite runs each of them from the repository root. Any other line in such a
-block, such as a `cd`, a comment or a flag, fails the suite.
+block, such as a `cd`, a comment or a flag, fails the suite. So does any other
+fence in the guide: one of tildes, one that is indented or stands after a list
+marker or a quote mark, one of more than three backticks, and one with another
+word after it. Markdown would show each as a code block, and the suite would
+not read its commands.
 
 ## Frontmatter
 
@@ -478,10 +485,108 @@ example or by an independent calculation. Never copy them from the helper output
   3.11. Where an outcome or a reported number depends on a sum, use
   `math.fsum` or `fractions`, so that both versions of the CI matrix agree
   (checked in review).
-- Text that is matched without regard to case is also matched without regard
-  to its Unicode form: an accented letter is one code point or a letter and a
-  combining mark. Compare `NFD(casefold(NFD(text)))` with
-  `unicodedata.normalize` (checked in review).
+
+### Numeric ranges
+
+A helper answers for the numbers that a recording can have, and for no
+others. JSON holds whole numbers of any size and floats up to 1.8e308, and
+arithmetic that is right for all of them is long and is never used.
+
+- `## Input contract` states the range of every numeric input. The helper
+  raises `ValueError` for a number outside its range before any rule reads
+  it, and the message names the key and the range (checked in review).
+- Use the ranges below, unless the skill has a reason for another one, which
+  `SKILL.md` then gives (checked in review).
+- A helper that divides by a difference of its inputs, or takes a root of a
+  sum of them, also states the smallest size of a number that is not zero:
+  1e-12 for a time in seconds and 1e-6 for a coordinate in metres. A float
+  keeps 17 significant digits, so every input is then a whole multiple of one
+  unit, 1e-28 s for a time, and it can be shown that no result leaves the
+  range of a float. A helper that only compares its inputs needs no smallest
+  size. One that writes each number as a float may state one, so that no
+  number that is not zero is written as 0 (`annotation-format-conversion`
+  reads no cell below 1e-300 in size). A helper for which a very small number
+  is real, such as a softmax score of 1e-38, states none: a result that a
+  float cannot hold is then `undetermined`, with a reason of its own.
+- Inside the ranges every outcome is decided exactly, and every number in
+  the output is the exact value, rounded as `SKILL.md` says. Say in a comment
+  why no result is beyond a float. An input that the contract accepts never
+  ends in `ValueError` because a result overflowed (checked in review).
+- Test both ends of each range: the last number inside it and the first one
+  outside (checked in review).
+
+| Quantity | Range |
+| --- | --- |
+| A time, a duration or a tolerance, in seconds | at most 1e10 in size, which holds epoch seconds until the year 2286 |
+| A coordinate, in metres | at most 1e8 in size, which holds UTM and Earth-centred coordinates |
+| A sound speed, in metres per second | from 1 to 100000 |
+| A frequency or a sample rate, in hertz | at most 1e9 |
+| A level, a gain or an uncertainty, in decibels | at most 1000 in size |
+| A score of a detector or a classifier | at most 1e12 in size |
+| A count | a whole number from 0 to 1e15 |
+
+### Text
+
+- Text is blank when it holds no printable character other than a space.
+  White space of every kind, control characters and format characters, such
+  as a no-break space, a zero-width space and a byte-order mark, do not make
+  a text non-empty: test `any(ch.isprintable() and ch != " " for ch in text)`
+  (checked in review).
+- White space is the Unicode set, which `str.split()` and `str.strip()` use
+  when they are called without an argument, never a list of ASCII characters
+  (checked in review).
+- For each kind of text that a helper matches, such as a label, the name of
+  a recording, an archive or a model, or the header of a column, decide once
+  what makes two spellings the same. Put the rule in one function that returns
+  the form that is compared, state it in `SKILL.md`, and use that function
+  wherever the text is counted, matched or merged (checked in review).
+- The form is a fixed point: the function returns its own result unchanged.
+  Two spellings that Unicode defines as the same text, one in NFC and one in
+  NFD, have one form. Test both by property, on generated strings that mix
+  combining marks, letters whose case folding is longer than the letter, and
+  every kind of space, and not on the strings of one bug (checked in review).
+- A name that is matched exactly is compared in NFC, with
+  `unicodedata.normalize`. A name that is matched without regard to case is
+  decomposed first, then loses what the rule ignores, such as separators, and
+  is then folded: `NFD(casefold(NFD(kept(NFD(text)))))`. Folding first turns
+  the combining mark U+0345 into a letter, and dropping separators before the
+  first decomposition splits a symbol from the mark it is written with
+  (checked in review).
+
+### Order
+
+- The outcome does not depend on the order of rows, pairs, items or keys.
+  Where a rule has to choose between two items that are alike, it chooses by
+  their values, not by their place in the input (checked in review).
+- Malformed input is malformed wherever it stands. Check every row before a
+  rule can skip it, for example before two rows are merged (checked in
+  review).
+- A finding that one row or one variant of a calculation establishes is not
+  withdrawn because another one could not be decided. The result is `finding`
+  and `reasons` names both (checked in review).
+- Test by shuffling: the same rows in every order, or in a few hundred random
+  orders, give the same outcome (checked in review).
+
+### Cost
+
+- The time and the memory that a helper takes grow no faster than about in
+  proportion to the bytes of its input. A membership test on a list, a sum
+  that copies its total, or a search window that one long event widens, each
+  inside a loop over the rows, makes it quadratic (checked in review).
+- A value of the caller that is echoed in the output has a stated largest
+  depth, and a deeper one is malformed input: `json.dumps` with an indent
+  prints a line for each level, and Python stops with `RecursionError` at
+  about 1000 levels (checked in review).
+- `analyze` raises `ValueError`, and not `RecursionError`, for a value that
+  is nested deeper than Python reads, whichever key holds it. Do not build a
+  message from a value before its type is checked.
+- Where the output or the work is larger than the input by its nature, such
+  as a list of the pairs that disagree or a comparison of every pair of
+  events at the same time, `## Input contract` bounds the number that sets
+  its size, and an input beyond it is malformed input: 100 sensors in
+  `tdoa-localization`, 50 different labels on one item in
+  `inter-annotator-agreement`, 1000000 pairs of events within reach of each
+  other in `detector-performance-evaluation` (checked in review).
 
 ### Allowed imports
 

@@ -19,11 +19,11 @@ Supply five keys. Each is required and may not be `null`:
 
 - `reference`: a list of the events that an annotator marked, in the shared
   event format of this repository. Each event needs `recording`, `start_s`,
-  `end_s` and `label`.
+  `end_s` and `label`. A time is a number of seconds, at most 1e10 in size.
 - `detections`: a list of the events that the detector reported for the same
-  recordings, in the same format. Each also needs `score`, a finite number
-  where higher means more confident. Any scale will do, such as a confidence
-  from 0 to 1 or a logit.
+  recordings, in the same format. Each also needs `score`, a number where
+  higher means more confident, at most 1e12 in size. Any scale will do, such
+  as a confidence from 0 to 1 or a logit.
 - `match`: the rule that says when a detection and a reference event are the
   same event. It is one of:
   - `{"method": "iou", "threshold": 0.5}`: the time the two share, divided by
@@ -31,12 +31,14 @@ Supply five keys. Each is required and may not be `null`:
     0 and at most 1.
   - `{"method": "onset_offset", "onset_tolerance_s": 0.2,
     "offset_tolerance_s": 0.2}`: the starts differ by no more than the first
-    tolerance and the ends by no more than the second. Each tolerance is 0 or
-    more, in seconds.
+    tolerance and the ends by no more than the second. Each tolerance is from
+    0 to 1e10, in seconds.
 - `score_threshold`: the counts use the detections whose score is at or above
-  it. Any finite number.
+  it. A number, at most 1e12 in size.
 - `confidence_level`: the level of the intervals, above 0 and below 1, such as
-  0.95.
+  0.95. Every float between the two is allowed and is taken as it is
+  written. The largest, 0.9999999999999999, has the quantile 8.30. Towards 0
+  the quantile goes to 0 and both limits close on the proportion itself.
 
 Optionally supply `minimum_precision` and `minimum_recall`, the lowest values
 you accept for every label, each above 0 and at most 1. Leave one out or give
@@ -46,24 +48,34 @@ the other one is missed. The helper has no limit of its own.
 Either list may be empty. If both are, there is no label to evaluate and the
 outcome is `undetermined`.
 
-Events match only within one recording and one label. Both are compared as
-written, so `song` and `Song` are two labels. Times count from the start of
-the recording.
+Events match only within one recording and one label. Two spellings that
+Unicode defines as the same text, such as `é` as one character and as `e`
+with a combining accent, are one name: the helper compares names in Unicode
+normal form C (NFC) and reports them in that form. Nothing else is changed, so
+case and spaces tell names apart: `song`, `Song` and `song ` are three labels.
+Times count from the start of the recording.
+
+A number is read as the decimal that is written, so 0.1 is one tenth. The
+ranges have no smallest size: the helper only compares times and scores, and
+two that differ in the last digit of a float are different.
 
 The other keys of the shared event format are optional in an event and may be
 `null`: `low_hz`, `high_hz`, `channel`, `source_row`, and `score` on a
 reference event. They take no part in the matching, so two events of one
 recording and label match whatever their channels and frequency bounds are.
-One that is present and not `null` is still checked: a frequency or a score is
-a finite number, and a channel or a source row is a whole number.
+One that is present and not `null` is still checked: a frequency is a number
+of at most 1e9 in size, a score is a number of at most 1e12 in size, and a
+channel or a source row is a whole number from 0 to 1e15.
 
 These are malformed: `reference` or `detections` that is not a list; an event
-that is not an object; a `recording` or `label` that is not text or is blank;
-a time that is not a finite number; `start_s` not below `end_s`; a detection
-whose `score` is missing or not a finite number; an optional key of an event
-that is neither `null` nor of the type given above; a `match` that is not an
-object, has an unknown `method` or lacks a key of its method; a threshold,
-tolerance, level or minimum outside the range given above.
+that is not an object; a `recording` or `label` that is not text or is blank,
+which means that it holds no printable character other than a space; a time
+that is not a number or is outside its range; `start_s` not below `end_s`; a
+detection whose `score` is missing, not a number or outside its range; an
+optional key of an event that is neither `null` nor as given above; a `match`
+that is not an object, has an unknown `method` or lacks a key of its method; a
+threshold, tolerance, level or minimum outside the range given above. A
+number outside its range is malformed wherever the event stands in its list.
 
 An event without a label is malformed here. A converted Raven table has
 `null` labels when no label column was named. Give those events a label first.
@@ -106,14 +118,33 @@ detected with a score of 0.3, below the threshold of 0.5, so the recall for
 
 The helper matches the events once, before any threshold is applied:
 
-1. It takes the detections from the highest score down. Detections with equal
-   scores are taken in the order of the input.
+1. It takes the detections from the highest score down. Of detections with
+   equal scores the one that starts earlier goes first, and of those the one
+   that ends earlier.
 2. For each it looks at the reference events of the same recording and label
    that no detection has taken yet, and keeps those that meet the match rule.
 3. The detection takes the one with the largest share of common time, whatever
-   the method. Of several with the same share it takes the one listed first.
+   the method. Of several with the same share it takes the one that starts
+   earlier, and of those the one that ends earlier.
 4. A detection that takes a reference event is a hit. A reference event is
    taken at most once.
+
+No step looks at the place of an event in its list, so the output is the same
+for every order of `reference` and of `detections`. Two events that are equal
+in everything a step compares can stand in for each other.
+
+The time and the memory grow about in proportion to the number of events. One
+long event, a low IoU threshold or many labels do not change that. What would
+is a pile of events that all lie within reach of each other in one recording
+and label: many events on the same seconds, or an onset tolerance as long as
+the recording. A detection and a reference event are within reach when each
+starts before the other ends under the IoU rule, and when their starts are
+no farther apart than the onset tolerance under the other rule. Every such
+pair is looked at, so the helper reads at most 1000000 of them in one input:
+1000 detections on 1000 reference events at the same time are the most, and
+an input with more is malformed input, with the message "more than 1000000
+pairs of events are within reach". Split such an input by recording or by
+label and evaluate each part.
 
 The output holds:
 
@@ -132,12 +163,16 @@ The output holds:
     is `null`.
   - `precision_interval` and `recall_interval`: the lower and the upper limit
     of the Wilson interval at `confidence_level`, rounded to six decimals.
-    Each is `null` when its metric is `null`.
+    Each is `null` when its metric is `null`. The limits are worked out in
+    floats, which hold about 15 digits, so a limit that lies within 1e-12 of
+    the middle between two six-decimal numbers can be rounded either way.
   - `average_precision`: the sum, over the distinct scores from the highest
     down, of the recall gained at that score times the precision of all
     detections at or above it. It uses every detection and does not depend on
     `score_threshold`. It is 0 when the label has reference events and no
-    detection, and `null` when it has no reference event.
+    detection, and `null` when it has no reference event. Each term of the
+    sum is cut off after 256 binary places, about 77 digits, before the sum
+    is given as a float.
 - `pooled`: the same nine values with the events of all labels counted
   together. The matching is unchanged, so a detection still matches only an
   event with its own label. The pooled average precision puts the detections
@@ -152,7 +187,9 @@ outcomes are:
   is below its declared minimum. Each such label is named in `reasons`. The
   value compared is the number in the result, which is the float nearest to
   the ratio of the two counts. A minimum copied from a result, such as
-  0.7142857142857143 for 5 of 7, is therefore met by that result.
+  0.7142857142857143 for 5 of 7, is therefore met by that result. `reasons`
+  prints both numbers with six decimals, so a value just below its minimum
+  can print the same as the minimum.
 - `undetermined`: no value is below its minimum, and a declared minimum could
   not be checked because the metric of some label is `null`; or a minimum is
   not declared; or both lists are empty.
@@ -206,15 +243,17 @@ reference lacks has no recall.
 
 ## Gotchas
 
-- Eight rows of `references/sources.md` are marked `no`. No source read states
-  how to match by score under the `onset_offset` rule, which reference event
-  wins when two share the same amount of time, that F1 has no value when
-  precision or recall has none, the two edge cases of average precision, or
-  that a metric is compared with its minimum as the number in the result.
+- Twelve rows of `references/sources.md` are marked `no`. No source read
+  states how to match by score under the `onset_offset` rule, which detection
+  goes first and which reference event wins in a tie, that F1 has no value
+  when precision or recall has none, the two edge cases of average precision,
+  or that a metric is compared with its minimum as the number in the result.
   The pooled average precision carries a definition from classification over
   to events. That events within a recording make the intervals too narrow was
-  not read in a source either. Which type an optional key of an event has is
-  this helper's own rule.
+  not read in a source either. Which type and range an optional key of an
+  event has, the ranges of the other numbers, the comparison of names in NFC,
+  the 256 binary places of average precision and the largest number of pairs
+  of events within reach are this helper's own rules.
 - Precision on a curated test set does not transfer to the field. In one
   published illustration the same classifier, with the same sensitivity and
   specificity, has a precision of 0.6 where half the cases are positive and
@@ -237,9 +276,15 @@ reference lacks has no recall.
   narrower one needed. Tools that pair events by bipartite matching, such as
   sed_eval and the DCASE evaluation code, can find more pairs on the same
   data, so do not compare numbers across tools.
-- With equal scores the order of the input decides which detection is taken
-  first, and that can change the counts. Detectors that give few distinct
-  scores make this common.
+- With equal scores the detection that starts earlier is taken first. That
+  is a rule of this helper and not of the detector, and another rule could
+  give other counts. Detectors that give few distinct scores make such ties
+  common. The COCO code takes equal scores in the order of its input, so its
+  counts can differ from these and can change when the rows are sorted.
+- Names are not cleaned. `Song`, `song` and `song ` with a space at the end
+  are three labels, and `a.wav` and `A.WAV` are two recordings. Only the two
+  Unicode spellings of one accented letter are read as the same. Bring the
+  names of both lists to one spelling before the check.
 - The offset tolerance is fixed. sed_eval allows the larger of a collar and
   half the length of the reference event, which is more lenient for long
   events. The helper has no rule that depends on the length.
