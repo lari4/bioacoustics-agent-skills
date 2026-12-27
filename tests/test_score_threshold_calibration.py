@@ -2149,15 +2149,16 @@ class ScoreThresholdCalibrationTests(InputCheckTests):
         self.assertEqual(output["threshold_score"], 0.2499999999)
 
     def test_log_odds_from_the_printed_coefficients(self):
-        # SKILL.md states how far the log odds worked out from the printed
-        # intercept and slope are from the fit: 0.0000000005 times one plus
-        # the size of the score, for the nine decimals, and about 1e-16
-        # times the sizes of the intercept and of the slope times the score,
-        # for the digits of a float. By hand, with two score values (see
-        # two_score_fit): 1 of 4 is correct at the score 0 and 3 of 4 at
-        # 1e9. The intercept is -ln 3, printed as -1.098612289. The slope is
-        # 2 ln 3 / 1e9 = 0.000000002197, printed as 0.000000002. The log
-        # odds from the two printed numbers at the score 1e9 are
+        # SKILL.md names the roundings that the log odds worked out from the
+        # printed intercept and slope carry. The bound here is worked out
+        # from them: 0.0000000005 times one plus the size of the score, for
+        # the nine decimals, and about 1e-16 times the sizes of the intercept
+        # and of the slope times the score, for the digits of a float. By
+        # hand, with two score values (see two_score_fit): 1 of 4 is correct
+        # at the score 0 and 3 of 4 at 1e9. The intercept is -ln 3, printed
+        # as -1.098612289. The slope is 2 ln 3 / 1e9 = 0.000000002197,
+        # printed as 0.000000002. The log odds from the two printed numbers
+        # at the score 1e9 are
         # -1.098612289 + 2 = 0.901387711, where the fit has ln 3 =
         # 1.098612289: off by 0.197224577, which is the 0.000000000197 that
         # the slope lost, times 1e9. The size of the intercept times 1e-16
@@ -2176,9 +2177,9 @@ class ScoreThresholdCalibrationTests(InputCheckTests):
         # Independent calculation, in decimals of 60 digits, of the same
         # two-score fit for scores of many sizes and for every count from 1
         # to 5: the log odds from the printed numbers at either score are
-        # within the stated distance of the logit of the share correct
-        # there, with 1.2e-16 for the digits of a float, which is half the
-        # distance between two floats next to each other.
+        # within that distance of the logit of the share correct there, with
+        # 1.2e-16 for the digits of a float, which is half the distance
+        # between two floats next to each other.
         rng = random.Random(12)
         tried = 0
         with decimal.localcontext() as context:

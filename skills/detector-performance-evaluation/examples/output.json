@@ -1,7 +1,7 @@
 {
   "outcome": "finding",
   "reasons": [
-    "label 'call': recall 0.500000 is below minimum_recall 0.600000"
+    "label \"call\": recall 0.500000 is below minimum_recall 0.600000"
   ],
   "labels": {
     "call": {

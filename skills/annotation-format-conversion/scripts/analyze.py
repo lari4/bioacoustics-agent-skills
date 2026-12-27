@@ -248,6 +248,7 @@ def read_raven(lines, files, label, given):
     used = (BEGIN, END, OFFSET, LOW, HIGH, SELECTION, CHANNEL, label, *named[:1])
     events = []
     seen = {}  # The row and the values of the first view of each selection.
+    labels = set()  # Of every row: a view that is left out has one as well.
     collapsed = 0
     for (n, row), recording in zip(rows, files_of):
         begin, end = (number(row[c], n, c, SECONDS) for c in (BEGIN, END))
@@ -258,6 +259,7 @@ def read_raven(lines, files, label, given):
         check(ok, f"row {n}: Channel must be a whole number from 0 to 1e{COUNT}")
         channel = None if channel is None else int(channel)
         text = form(row[label], f"row {n}: {label}") if label else None
+        labels.add(text)
         values = (begin, end, offset, low, high, text)
         key = (form(row[SELECTION], f"row {n}: {SELECTION}"), channel, recording)
         if key[0] and key in seen:
@@ -276,6 +278,7 @@ def read_raven(lines, files, label, given):
         more = {"low_hz": low, "high_hz": high, "label": text, "channel": channel}
         events.append(event(n, recording, start, stop, **more))
     apart({key[0] for key in seen} - {None}, SELECTION)
+    apart(labels - {None}, "label")
     not_carried = [c for c in header if c not in used]
     return Table([], events, not_carried, collapsed, found)
 

@@ -246,7 +246,7 @@ class DetectorPerformanceEvaluationTests(InputCheckTests):
         want = {
             "outcome": "finding",
             "reasons": [
-                "label 'call': recall 0.500000 is below minimum_recall 0.600000"
+                'label "call": recall 0.500000 is below minimum_recall 0.600000'
             ],
             "labels": {
                 "call": self.result(
@@ -1414,7 +1414,7 @@ class DetectorPerformanceEvaluationTests(InputCheckTests):
         self.assertEqual(
             output["reasons"][:5],
             [
-                f"label '{name}': recall 0.000000 is below minimum_recall 0.500000"
+                f'label "{name}": recall 0.000000 is below minimum_recall 0.500000'
                 for name in ordered
             ],
         )
@@ -1427,18 +1427,26 @@ class DetectorPerformanceEvaluationTests(InputCheckTests):
         yen, bird = '"\\uffe5": {', '"\\ud83d\\udc26": {'
         self.assertLess(result.stdout.index(yen), result.stdout.index(bird))
 
-    def test_a_reason_names_a_label_as_python_writes_text(self):
-        # By hand, from the rule that SKILL.md gives: single quotes around
-        # the label; double quotes when it holds a single quote and no double
-        # one; a backslash before a backslash, and before a single quote of a
-        # label that holds both kinds.
+    def test_a_reason_names_a_label_as_json_writes_text(self):
+        # By hand, from the rule that SKILL.md gives: double quotes around
+        # the label, a backslash before a double quote and before a
+        # backslash, and every other character as it stands in `labels`: a
+        # letter with an accent, a space and a joiner. Of the 17 spaces NFC
+        # writes U+2000 and U+2001 as U+2002 and U+2003: 15 are left.
+        spaces = [c for c in map(chr, range(0x3001)) if unicodedata.category(c) == "Zs"]
+        spaces = [c for c in spaces if unicodedata.is_normalized("NFC", c)]
+        self.assertEqual(len(spaces), 15)
+        inside = [*spaces, "\u200c", "\u200d"]
         for label, written in [
-            ("song", "'song'"),
-            ("it's", "\"it's\""),
-            ('a "b"', "'a \"b\"'"),
-            ("a\\b", "'a\\\\b'"),
-            ("'\"", "'\\'\"'"),
-            ("\u00e9\U0001f426", "'\u00e9\U0001f426'"),
+            ("song", '"song"'),
+            ("it's", '"it\'s"'),
+            ('a "b"', r'"a \"b\""'),
+            (r"a\b", r'"a\\b"'),
+            ("'\"", r'''"'\""'''),
+            ("\u00e9\U0001f426", '"\u00e9\U0001f426"'),
+            # One of these is a path with four backslashes.
+            *((x, '"' + x.replace("\\", r"\\") + '"') for x in REAL_NAMES.values()),
+            *((f"a{c}b", f'"a{c}b"') for c in inside),
         ]:
             with self.subTest(label=label):
                 # One reference event and no detection: a recall of 0 of 1.
@@ -1446,6 +1454,11 @@ class DetectorPerformanceEvaluationTests(InputCheckTests):
                 output = self.evaluate(reference, [], minimum_recall=1)
                 reason = f"label {written}: recall 0.000000 is below minimum_recall"
                 self.assertEqual(output["reasons"][0], f"{reason} 1.000000")
+                # A metric without a value names the label in the same way.
+                reason = f"label {written}: precision is not defined"
+                output = self.evaluate(reference, [], minimum_precision=1)
+                self.assertTrue(output["reasons"][0].startswith(reason))
+                self.assertEqual(list(output["labels"]), [label])
 
     def test_the_output_grows_no_faster_than_the_input(self):
         analyze = load(self.NAME)
@@ -1701,14 +1714,14 @@ class DetectorPerformanceEvaluationTests(InputCheckTests):
         self.assert_outcome(
             output,
             "finding",
-            "label 'song': precision 0.800000 is below minimum_precision 0.810000",
+            'label "song": precision 0.800000 is below minimum_precision 0.810000',
         )
         self.assertEqual(len(output["reasons"]), 1)
         output = self.tally(4, 1, 1, minimum_precision=0.8, minimum_recall=0.9)
         self.assert_outcome(
             output,
             "finding",
-            "label 'song': recall 0.800000 is below minimum_recall 0.900000",
+            'label "song": recall 0.800000 is below minimum_recall 0.900000',
         )
         self.assertEqual(len(output["reasons"]), 1)
         output = self.tally(4, 1, 1, minimum_precision=1, minimum_recall=1)
@@ -1717,15 +1730,15 @@ class DetectorPerformanceEvaluationTests(InputCheckTests):
         # Every label is judged alone. Pooled, the worked example has the
         # recall 3/4, above the minimum that its calls miss.
         output = run(self.NAME, **self.case())
-        self.assert_outcome(output, "finding", "label 'call': recall 0.500000")
+        self.assert_outcome(output, "finding", 'label "call": recall 0.500000')
         self.assertEqual(len(output["reasons"]), 1)
         self.assertEqual(output["pooled"]["recall"], 0.75)
         output = run(self.NAME, **self.case(minimum_precision=0.7))
         self.assert_outcome(
             output,
             "finding",
-            "label 'song': precision 0.666667 is below minimum_precision 0.700000",
-            "label 'call': recall 0.500000 is below minimum_recall 0.600000",
+            'label "song": precision 0.666667 is below minimum_precision 0.700000',
+            'label "call": recall 0.500000 is below minimum_recall 0.600000',
         )
         self.assertEqual(len(output["reasons"]), 2)
 
@@ -1748,7 +1761,7 @@ class DetectorPerformanceEvaluationTests(InputCheckTests):
                 self.assertEqual(output["reasons"], [])
                 limits = {**other, f"minimum_{key}": 0.7142857142857144}
                 output = self.tally(*tally, **limits)
-                self.assert_outcome(output, "finding", f"label 'song': {key} 0.714286")
+                self.assert_outcome(output, "finding", f'label "song": {key} 0.714286')
                 self.assertEqual(len(output["reasons"]), 1)
 
     def test_finding_for_recall_zero_without_a_detection(self):
@@ -1765,7 +1778,7 @@ class DetectorPerformanceEvaluationTests(InputCheckTests):
                 self.assert_outcome(
                     output,
                     "finding",
-                    "label 'song': recall 0.000000 is below minimum_recall 0.500000",
+                    'label "song": recall 0.000000 is below minimum_recall 0.500000',
                     "minimum_precision is not declared",
                 )
                 result = output["labels"]["song"]
@@ -1783,7 +1796,7 @@ class DetectorPerformanceEvaluationTests(InputCheckTests):
             output,
             "finding",
             "recall 0.000000 is below minimum_recall",
-            "label 'song': precision is not defined, so minimum_precision was not",
+            'label "song": precision is not defined, so minimum_precision was not',
         )
         self.assertEqual(len(output["reasons"]), 2)
 
@@ -1796,7 +1809,7 @@ class DetectorPerformanceEvaluationTests(InputCheckTests):
         self.assert_outcome(
             output,
             "finding",
-            "label 'song': precision 0.000000 is below minimum_precision 0.500000",
+            'label "song": precision 0.000000 is below minimum_precision 0.500000',
             "minimum_recall is not declared",
         )
         result = output["labels"]["song"]
@@ -1813,7 +1826,7 @@ class DetectorPerformanceEvaluationTests(InputCheckTests):
             output,
             "finding",
             "precision 0.000000 is below minimum_precision",
-            "label 'song': recall is not defined, so minimum_recall was not checked",
+            'label "song": recall is not defined, so minimum_recall was not checked',
         )
         self.assertEqual(len(output["reasons"]), 2)
 
@@ -1839,8 +1852,8 @@ class DetectorPerformanceEvaluationTests(InputCheckTests):
         self.assert_outcome(
             output,
             "undetermined",
-            "label 'call': precision is not defined, so minimum_precision was not",
-            "label 'call': recall is not defined, so minimum_recall was not checked",
+            'label "call": precision is not defined, so minimum_precision was not',
+            'label "call": recall is not defined, so minimum_recall was not checked',
         )
         self.assertEqual(len(output["reasons"]), 2)
         call = output["labels"]["call"]
@@ -1857,7 +1870,7 @@ class DetectorPerformanceEvaluationTests(InputCheckTests):
         self.assert_outcome(
             output,
             "undetermined",
-            "label 'song': precision is not defined",
+            'label "song": precision is not defined',
             "minimum_recall is not declared",
         )
         self.assertEqual(len(output["reasons"]), 2)
@@ -1930,9 +1943,9 @@ class DetectorPerformanceEvaluationTests(InputCheckTests):
         self.assert_outcome(
             output,
             "finding",
-            "label 'song': recall 0.500000 is below minimum_recall 0.600000",
-            "label 'call': precision 0.000000 is below minimum_precision 0.600000",
-            "label 'call': recall is not defined, so minimum_recall was not checked",
+            'label "song": recall 0.500000 is below minimum_recall 0.600000',
+            'label "call": precision 0.000000 is below minimum_precision 0.600000',
+            'label "call": recall is not defined, so minimum_recall was not checked',
         )
         self.assertEqual(len(output["reasons"]), 3)
         # With the call detected below the threshold only, neither of its
@@ -1944,9 +1957,9 @@ class DetectorPerformanceEvaluationTests(InputCheckTests):
         self.assert_outcome(
             output,
             "finding",
-            "label 'song': recall 0.500000",
-            "label 'call': precision is not defined",
-            "label 'call': recall is not defined",
+            'label "song": recall 0.500000',
+            'label "call": precision is not defined',
+            'label "call": recall is not defined',
         )
         self.assertEqual(len(output["reasons"]), 3)
         # A finding comes first in the reasons.

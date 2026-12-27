@@ -179,8 +179,9 @@ How text is read:
   'rec 01.wav' differ only in spaces or joiners`. Write the name one way in
   the source table. The file cells are compared before the recordings are
   counted, in every table whose header is in order. The labels and the
-  `Selection` cells are compared in a table that is converted. Names of two
-  kinds are not compared with each other, and neither are header cells.
+  `Selection` cells are compared in a table that is converted, with those of
+  the rows that are collapsed. Names of two kinds are not compared with each
+  other, and neither are header cells.
 - A column that is not read, and whose name has the letters and digits of a
   column that is read, in another case, with other spaces or with other
   punctuation, is not left out in silence: the table is not converted, and

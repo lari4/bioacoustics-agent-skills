@@ -6,6 +6,7 @@ import sys
 import unicodedata
 from collections import namedtuple
 from fractions import Fraction
+from functools import partial
 from itertools import groupby
 from pathlib import Path
 from statistics import NormalDist
@@ -26,6 +27,7 @@ WHOLE = 10**15  # The largest channel and the largest source row.
 # The most pairs of a detection and a reference event within reach of each
 # other: each is compared, so events piled on the same seconds cost their product.
 MOST = 10**6
+show = partial(json.dumps, ensure_ascii=False)  # A name as it is written in JSON.
 LONGEST = 1000  # The characters of the name of a recording or of a label.
 # What str.isprintable() lets by and Unicode does not draw, and the blank U+2800.
 UNSEEN = {*"\u034f\u115f\u1160\u17b4\u17b5\u180b\u180c\u180d\u180f\u2800\u3164\uffa0"}
@@ -286,7 +288,7 @@ def analyze(d):
             continue
         number(limit, key, *UNIT)
         for label, result in labels.items():
-            value, about = result[metric], f"label {label!r}: {metric}"
+            value, about = result[metric], f"label {show(label)}: {metric}"
             if value is None:
                 unknown.append(f"{about} is not defined, so {key} was not checked")
             elif value < limit:

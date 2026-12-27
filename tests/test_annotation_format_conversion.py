@@ -2970,6 +2970,35 @@ class AnnotationFormatConversionTests(InputCheckTests):
                 with self.assertRaises(ValueError) as caught:
                     self.convert("raven", self.tsv(both, *rows), source_files=2)
                 self.assertEqual(str(caught.exception), wrong)
+        # The label of a view that is left out is compared as well, with the
+        # label of its own selection and with that of another one, wherever
+        # its row stands. By hand: rows of selection 1 share their times, and
+        # `a  b` is before `a b` by code points. In some orders only labels
+        # that are left out look alike. A label that is alone in its look
+        # leaves the finding that the views of selection 1 disagree.
+        header = ("Selection", *self.TIMES, "Call")
+        wrong = "label 'a  b' and 'a b' differ only in spaces or joiners"
+        for labels, alike in [
+            ((("1", "a b"), ("1", "a  b")), True),
+            ((("1", "x"), ("1", "a b"), ("2", "a  b")), True),
+            ((("1", "x"), ("1", "a b"), ("1", "a  b")), True),
+            ((("1", "x"), ("1", "a b"), ("2", "y"), ("2", "a  b")), True),
+            ((("1", ""), ("1", "a b"), ("2", "a  b")), True),
+            ((("1", "x"), ("1", "a b"), ("2", "a b")), False),
+            ((("1", "a b"), ("1", ""), ("2", "a c")), False),
+        ]:
+            for order in itertools.permutations(labels):
+                with self.subTest(order=order):
+                    rows = [(one, one, "9", label) for one, label in order]
+                    data = {"format": "raven", "table": self.tsv(header, *rows)}
+                    data.update(source_files=1, label_column="Call")
+                    data.update(recording={"duration_s": 60})
+                    if alike:
+                        with self.assertRaises(ValueError) as caught:
+                            analyze(data)
+                        self.assertEqual(str(caught.exception), wrong)
+                    else:
+                        self.assert_outcome(analyze(data), "finding", "disagree")
         # A file cell and a path that look alike are of two kinds.
         rows = [("1", "2", "1", "a b", "a  b")]
         self.assert_outcome(self.convert("raven", self.tsv(both, *rows)), "pass")

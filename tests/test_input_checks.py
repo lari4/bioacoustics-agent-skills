@@ -511,13 +511,6 @@ class EveryInputCheckTests(unittest.TestCase):
                 inner = wrap(inner)
             return inner
 
-        def places(node, path=()):
-            yield path
-            if isinstance(node, (dict, list)):
-                pairs = node.items() if isinstance(node, dict) else enumerate(node)
-                for key, value in pairs:
-                    yield from places(value, (*path, key))
-
         deep = {
             "arrays": nested([], lambda inner: [inner]),
             "objects": nested({}, lambda inner: {"a": inner}),

@@ -117,8 +117,9 @@ BY-ND and BY-NC-ND, each in the versions 2.0, 2.5, 3.0 and 4.0, and CC0 1.0.
 Every other string is not recognized, among them a version 1.0 licence, a
 ported licence such as `https://creativecommons.org/licenses/by/3.0/us/`, the
 Public Domain Mark and every licence that is not a Creative Commons one. A
-string that names one of the six licences and no version, such as `CC BY-NC`,
-is reported apart. Neither is malformed: both lead to `undetermined`.
+string that names one of the six licences or CC0 and no version, such as
+`CC BY-NC` or `CC0`, is reported apart. Neither is malformed: both lead to
+`undetermined`.
 
 These are malformed: a record that is not an object or lacks a key; an `id`
 that is neither a name nor a whole number from 0 to 1e15, or that is listed

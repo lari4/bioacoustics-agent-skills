@@ -237,15 +237,15 @@ The outcome is decided label by label. The pooled values do not enter it. The
 outcomes are:
 
 - `finding`: for at least one label, a precision or a recall that has a value
-  is below its declared minimum. Each such label is named in `reasons`, as
-  Python writes text: in single quotes, or in double quotes when the label
-  holds a single quote and no double one, with a backslash before a
-  backslash, and before a single quote of a label that holds both kinds. The
-  value compared is the number in the result, which is the float nearest to
-  the ratio of the two counts. A minimum copied from a result, such as
-  0.7142857142857143 for 5 of 7, is therefore met by that result. `reasons`
-  prints both numbers with six decimals, so a value just below its minimum
-  can print the same as the minimum.
+  is below its declared minimum. Each such label is named in `reasons` as
+  JSON writes text: in double quotes, with a backslash before a double quote
+  and before a backslash. The rest of the label, its joiners and spaces
+  among them, stands there as it does in `labels`. The value compared is the
+  number in the result, which is the float nearest to the ratio of the two
+  counts. A minimum copied from a result, such as 0.7142857142857143 for 5 of
+  7, is therefore met by that result. `reasons` prints both numbers with six
+  decimals, so a value just below its minimum can print the same as the
+  minimum.
 - `undetermined`: no value is below its minimum, and a declared minimum could
   not be checked because the metric of some label is `null`; or a minimum is
   not declared; or both lists are empty.
