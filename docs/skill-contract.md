@@ -388,14 +388,15 @@ lets by. Each is malformed input, wherever it stands in the file:
   and that ends in `Input error` as well.
 
 So a range check and a comparison see the number that the caller wrote, and
-`Fraction(str(x))` is that number. The helpers written before template 2 read
-their file with `json.loads` alone.
+`Fraction(str(x))` is that number. The helpers of the skills still on template 1
+read their file with `json.loads` alone.
 
 The command reads its file as UTF-8, and a byte order mark at the start of
 the file is no part of the text: programs on Windows write one, and RFC 8259,
 section 8.1, lets a reader ignore it. The command block opens the file with
 `encoding="utf-8-sig"`, which reads a file with the mark and one without. The
-helpers written before template 2 refuse a file that starts with the mark.
+helpers of the skills still on template 1 refuse a file that starts with the
+mark.
 
 `analyze(d)` called in process takes what `load` returns. It cannot see what
 `load` refuses: a dict holds no key twice, and a float that never was text

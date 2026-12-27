@@ -21,22 +21,38 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SKILLS = ROOT / "skills"
-CASES = json.loads((ROOT / "tests/cases.json").read_text(encoding="utf-8"))
 
-# The ten data-readiness skills are already template 2 and out of this module.
-DATA_READINESS = frozenset(
-    {
-        "recorder-clock-alignment",
-        "tdoa-localization",
-        "acoustic-units-and-calibration",
-        "annotation-format-conversion",
-        "inter-annotator-agreement",
-        "detector-performance-evaluation",
-        "score-threshold-calibration",
-        "model-input-contract-check",
-        "pretraining-contamination-audit",
-        "creative-commons-license-propagation",
-    }
+# The skills written before template 2. The set is fixed: a new skill does not
+# belong here, and one that moves to template 2 stays, because the rule holds
+# for both templates.
+OLDER = (
+    "bioacoustic-analysis",
+    "bird-vocalization-segmentation",
+    "spectrogram-analysis",
+    "acoustic-feature-extraction",
+    "birdnet-analysis",
+    "perch-embeddings",
+    "soundscape-analysis",
+    "acoustic-noise-control",
+    "animal-communication-analysis",
+    "vocal-repertoire-discovery",
+    "unsupervised-unit-discovery",
+    "sequence-grammar-analysis",
+    "turn-taking-analysis",
+    "information-theory-analysis",
+    "context-signal-association",
+    "individual-identity-control",
+    "cross-species-comparison",
+    "compositionality-testing",
+    "hypothesis-falsification",
+    "null-model-design",
+    "permutation-testing",
+    "data-leakage-audit",
+    "confounder-detection",
+    "multiple-testing-control",
+    "independent-replication",
+    "negative-result-reporting",
+    "scientific-claim-audit",
 )
 
 # Deeper than json.loads walks on both versions in CI: about 1000 levels on
@@ -70,14 +86,6 @@ DEEP_LIST_TEXT = "[" * DEPTH + "]" * DEPTH
 DEEP_OBJECT_TEXT = '{"a":' * DEPTH + "null" + "}" * DEPTH
 HUGE = 10**400
 HUGE_TEXT = "1" + "0" * 400
-
-
-def older_names():
-    """Return the 27 template-1 skills, in tests/cases.json order."""
-    names = [name for name in CASES if name not in DATA_READINESS]
-    if len(names) != 27 or len(names) != len(set(names)):
-        raise AssertionError(names)
-    return names
 
 
 def kind_of(value):
@@ -249,8 +257,7 @@ def command_problem(name, text, folder):
 class OlderHelperTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.names = older_names()
-        cls.analyze = {name: load_analyze(name) for name in cls.names}
+        cls.analyze = {name: load_analyze(name) for name in OLDER}
 
     def test_nesting_fixture_exceeds_the_parser(self):
         # The command cases below are hostile only if the parser cannot read them.
@@ -260,7 +267,7 @@ class OlderHelperTests(unittest.TestCase):
 
     def test_hostile_inputs(self):
         tried = 0
-        for name in self.names:
+        for name in OLDER:
             example = json.loads(
                 (SKILLS / name / "examples/input.json").read_text(encoding="utf-8")
             )
@@ -274,4 +281,4 @@ class OlderHelperTests(unittest.TestCase):
                     with self.subTest(skill=name, case=label, where="command"):
                         self.assertEqual(command_problem(name, text, directory), "")
         # The loops must not pass because a worked example had no fields.
-        self.assertGreaterEqual(tried, 27 * 10)
+        self.assertGreaterEqual(tried, len(OLDER) * 10)

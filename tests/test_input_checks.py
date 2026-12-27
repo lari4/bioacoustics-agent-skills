@@ -1,4 +1,4 @@
-"""Scaffold and cross-skill tests for the skills in the data-readiness category.
+"""Scaffold and cross-skill tests for the skills on template 2.
 
 Each skill has its own module, tests/test_<skill>.py, which imports what it
 needs from here: load(), run(), command(), the worked example, InputCheckTests
@@ -334,7 +334,7 @@ class ScaffoldTests(InputCheckTests):
 
 
 class EveryInputCheckTests(unittest.TestCase):
-    """What holds for the helper of every skill in the data-readiness category."""
+    """What holds for the helper of every skill on template 2."""
 
     @classmethod
     def setUpClass(cls):
@@ -343,12 +343,12 @@ class EveryInputCheckTests(unittest.TestCase):
         cls.NAMES = sorted(
             skill["name"]
             for skill in build_catalog(ROOT)
-            if skill["category"] == "data-readiness"
+            if skill["template"] == "2"
         )
 
     def test_there_are_input_checks(self):
         # The loops below must not pass because they ran over nothing.
-        self.assertGreaterEqual(len(self.NAMES), 10)
+        self.assertGreaterEqual(len(self.NAMES), 12)
 
     def test_input_that_is_not_an_object(self):
         for name in self.NAMES:
@@ -968,13 +968,13 @@ class NameTests(unittest.TestCase):
                         analyze(renamed(key, also=alike))
 
     def names(self):
-        """Return the data-readiness skills, with a check that all ten are there."""
+        """Return the skills on template 2, with a check that no fewer than twelve are there."""
         found = sorted(
             skill["name"]
             for skill in build_catalog(ROOT)
-            if skill["category"] == "data-readiness"
+            if skill["template"] == "2"
         )
-        self.assertGreaterEqual(len(found), 10)
+        self.assertGreaterEqual(len(found), 12)
         self.assertLessEqual(set(NAMED), set(found))
         return found
 

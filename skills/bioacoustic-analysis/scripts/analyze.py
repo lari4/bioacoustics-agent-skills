@@ -6,11 +6,14 @@ import sys
 from fractions import Fraction
 from pathlib import Path
 
-# Samples lie in [-1, 1] and there are at most MAX_SAMPLES of them, so a sum
-# of squares is at most MAX_SAMPLES and its square root is at most 1. The
-# rate is at least 1e-12, so the duration N / rate is at most 1e18, inside
-# the float range. No accepted input overflows.
-MAX_SAMPLES = 1000000
+# Samples lie in [-1, 1], so their mean, mean square and root mean square do
+# too. The rate is at least 1e-12, so the duration N / rate leaves the float
+# range only for N above 1e296, which no file holds. No accepted input
+# overflows. The number of samples has no limit: the output has a fixed size
+# and the work grows in proportion to the input.
+# A sample that is not 0 is at least SMALLEST in size, so a mean square that
+# is not 0 is at least 1e-200 / N, a normal float with all of its digits.
+SMALLEST = Fraction("1e-100")
 NEAR = Fraction("999") / Fraction("1000")
 
 
@@ -34,6 +37,14 @@ def exact(x, name, low, high, bounds):
     return value
 
 
+def sample(x, name):
+    """Return a sample as the decimal that was written: 0, or SMALLEST to 1 in size."""
+    bounds = "-1 to 1, and 0 or at least 1e-100 in size"
+    value = exact(x, name, Fraction(-1), Fraction(1), bounds)
+    check(value == 0 or abs(value) >= SMALLEST, f"{name} must be a number from {bounds}")
+    return value
+
+
 def limit_of(d, key):
     """Return a declared limit, or None when the caller left it out."""
     if key not in d or d[key] is None:
@@ -48,16 +59,9 @@ def read(d):
         isinstance(rows, list) and rows,
         "samples must be a non-empty list",
     )
-    check(
-        len(rows) <= MAX_SAMPLES,
-        f"samples must have at most {MAX_SAMPLES} values",
-    )
     # The type is checked before any value is shown, so a nested value cannot
     # raise RecursionError while the message is built.
-    samples = [
-        exact(v, f"samples value {i}", Fraction(-1), Fraction(1), "-1 to 1")
-        for i, v in enumerate(rows, 1)
-    ]
+    samples = [sample(v, f"samples value {i}") for i, v in enumerate(rows, 1)]
     rate = exact(d["rate"], "rate", Fraction("1e-12"), Fraction("1e9"), "1e-12 to 1e9")
     limits = {
         key: limit_of(d, key)

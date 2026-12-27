@@ -6,10 +6,11 @@ import sys
 from fractions import Fraction
 from pathlib import Path
 
-# A sample is at most 1e8 in size and a window has at most 1024 samples, so a
-# bin of the DFT is at most 1024 * 1e8 and its squared magnitude is at most
-# about 1e22, inside the float range. The rate is at least 1e-12, so a hop in
-# seconds is at most 1024 / 1e-12. No accepted input overflows.
+# A sample is at most 1e10 in size, so it is at most 2e10 with the mean of its
+# frame removed. A window has at most 1024 samples, so a bin of the DFT is at
+# most 1024 * 2e10 and its squared magnitude is below 1e27, inside the float
+# range. The rate is at least 1e-12, so a hop in seconds is at most
+# 1024 / 1e-12. No accepted input overflows.
 MAX_SAMPLES = 1000000
 MAX_WINDOW = 1024
 WORK = 4000000
@@ -59,7 +60,7 @@ def read(d):
     # The type is checked before any value is shown, so a nested value cannot
     # raise RecursionError while the message is built.
     samples = [
-        float(exact(v, f"samples value {i}", Fraction(-10**8), Fraction(10**8), "-1e8 to 1e8"))
+        float(exact(v, f"samples value {i}", Fraction(-10**10), Fraction(10**10), "-1e10 to 1e10"))
         for i, v in enumerate(rows, 1)
     ]
     rate = exact(d["rate"], "rate", Fraction("1e-12"), Fraction("1e9"), "1e-12 to 1e9")

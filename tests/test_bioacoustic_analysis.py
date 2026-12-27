@@ -79,6 +79,29 @@ class BioacousticAnalysisTests(InputCheckTests):
         self.assert_outcome(output, "pass")
         self.assertEqual(output["reasons"], [])
 
+    def test_equality_holds_in_the_decimals_that_were_written(self):
+        # By hand: (0.1 + 0.2) / 2 = 0.15, and (0.01 + 0.49) / 2 = 0.25, whose
+        # root is 0.5. Floats give 0.15000000000000002 and a sum of squares of
+        # 0.49999999999999994, so a comparison of floats would miss both limits.
+        self.assertGreater(math.fsum([0.1, 0.2]) / 2, 0.15)
+        output = run(self.NAME, samples=[0.1, 0.2], rate=1, **limits(max_abs_dc=0.15))
+        self.assert_outcome(output, "pass")
+        self.assertLess(math.fsum([0.1 * 0.1, 0.7 * 0.7]) / 2, 0.5 ** 2)
+        output = run(self.NAME, samples=[0.1, 0.7], rate=1, **limits(min_rms=0.5))
+        self.assert_outcome(output, "pass")
+
+    def test_near_clip_fraction_above_its_limit(self):
+        # By hand: one of the two samples is at least 0.999, so the share is
+        # 1/2, above 0.4. The other three limits hold.
+        output = run(
+            self.NAME, samples=[1, 0], rate=1, **limits(max_near_clip_fraction=0.4)
+        )
+        self.assert_outcome(output, "finding")
+        self.assertEqual(
+            output["reasons"],
+            ["near_clip_fraction 0.500000 exceeds max_near_clip_fraction 0.400000"],
+        )
+
     def test_square_comparison_for_the_root_mean_square(self):
         # By hand: two samples of 0.5. The mean square is 0.25 and the root
         # mean square is 0.5. A limit of 0.5 meets it. The next float above
@@ -173,21 +196,34 @@ class BioacousticAnalysisTests(InputCheckTests):
             accepted(samples=[0], rate=1e9)["duration_s"],
             float(Fraction(1, 10**9)),
         )
-        # A million zeros. The duration is 1000000/1 = 1000000 s, the other
-        # numbers are 0, and every limit of limits() holds.
-        wide = accepted(samples=[0] * 1000000, rate=1)
+        # No largest count. By hand: 1008000 samples at 48000 Hz last
+        # 1008000/48000 = 21 s, the other numbers are 0, and every limit of
+        # limits() holds.
+        wide = accepted(samples=[0] * 1008000, rate=48000)
         self.assert_outcome(wide, "pass")
-        self.assertEqual(wide["duration_s"], 1000000.0)
+        self.assertEqual(wide["duration_s"], 21.0)
         self.assertEqual(wide["rms"], 0.0)
+        # The smallest sample that is not 0, of either sign. By hand: the root
+        # of the mean of equal squares is the size of the sample, and the
+        # float result is within one last digit of it.
+        for size in (1e-100, -1e-100):
+            small = accepted(samples=[size, size], rate=1)
+            self.assertEqual(small["peak"], 1e-100)
+            self.assertEqual(small["dc"], size)
+            self.assertLessEqual(abs(small["rms"] - 1e-100), math.ulp(1e-100))
+        # The smallest 32-bit float, 2**-149, is a sample.
+        self.assertEqual(accepted(samples=[2.0**-149], rate=1)["peak"], 2.0**-149)
         outside = [
             ({"samples": [math.nextafter(1, 2)], "rate": 1}, "samples"),
             ({"samples": [math.nextafter(-1, -2)], "rate": 1}, "samples"),
+            ({"samples": [math.nextafter(1e-100, 0)], "rate": 1}, "at least 1e-100"),
+            ({"samples": [math.nextafter(-1e-100, 0)], "rate": 1}, "at least 1e-100"),
+            ({"samples": [1e-200], "rate": 1}, "at least 1e-100"),
             ({"samples": [0], "rate": math.nextafter(1e-12, 0)}, "rate"),
             ({"samples": [0], "rate": math.nextafter(1e9, math.inf)}, "rate"),
             ({"samples": [0], "rate": 1, "max_peak": math.nextafter(1, 2)}, "max_peak"),
             ({"samples": [0], "rate": 1, "min_rms": math.nextafter(0, -1)}, "min_rms"),
             ({"samples": [], "rate": 1}, "samples"),
-            ({"samples": [0] * 1000001, "rate": 1}, "1000000"),
         ]
         for data, text in outside:
             with self.subTest(data=data):

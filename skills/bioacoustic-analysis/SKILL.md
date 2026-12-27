@@ -15,10 +15,19 @@ Audit recording quality before comparing animal calls or selecting field recordi
 ## Input contract
 
 Supply `samples`, the normalized mono samples of one recording, and `rate`, the
-sample rate in hertz. Each sample is a number from -1 to 1. `rate` is a number
-from 1e-12 to 1e9. `samples` has from 1 to 1000000 values. A number outside
-its range, an empty list, or a value that is not a number is malformed. Keep
-channels in separate calls, and record any gain change with the file.
+sample rate in hertz. Each sample is a number from -1 to 1, and one that is not
+0 is at least 1e-100 in size: `rms` is the root of a mean of squares, and the
+square of a smaller number would lose its digits. Every 32-bit float sample is
+0 or larger than that. `rate` is a number from 1e-12 to 1e9. `samples` has at
+least one value and no largest count. The time and the memory grow in proportion
+to the count: a minute at 48000 Hz, 2.9 million samples, took 17 s and 0.6 GB
+on a laptop. Split a recording that is too long for that into consecutive
+blocks of equal length and run each one against the same limits. The numbers
+then describe a block and not the file.
+
+A number outside its range, an empty list, or a value that is not a number is
+malformed. Keep channels in separate calls, and record any gain change with
+the file.
 
 The helper judges four quantities only against limits you declare. Each limit
 is optional. Leave it out or give `null` and that check is `undetermined`. A
@@ -45,8 +54,12 @@ such as `1e-400`, `1e400` or `0.10000000000000001`.
    against a shared event before comparing files.
 2. Run the local check on each file, with limits chosen before you look at
    the numbers.
-3. Review every `finding` against the field notes before excluding a file.
-   Summarize exclusions by site and device.
+3. Look at the waveform for long flat runs, and compare quiet and active
+   windows. The helper does neither. A recording clipped below 0.999, such as
+   by an analog stage that limits at 0.8, has a `near_clip_fraction` of 0 and
+   can end in `pass`, and its flat tops show the clipping.
+4. Review every `finding` and every flat run against the field notes before
+   excluding a file. Summarize exclusions by site and device.
 
 The definitions and their sources are in `references/sources.md`.
 

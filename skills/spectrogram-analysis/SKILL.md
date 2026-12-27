@@ -15,16 +15,20 @@ Inspect time-frequency structure and compute a small Hann-windowed spectrogram f
 ## Input contract
 
 Supply `samples`, one mono excerpt, and `rate`, the sample rate in hertz.
-Each sample is a number from -1e8 to 1e8, so a normalized excerpt and a
-16-bit or 24-bit integer excerpt both fit. `samples` has from 1 to 1000000
-values. `rate` is a number from 1e-12 to 1e9.
+Each sample is a number from -1e10 to 1e10, so a normalized excerpt and a
+16-bit, 24-bit or 32-bit integer excerpt all fit. `samples` has from 1 to
+1000000 values. `rate` is a number from 1e-12 to 1e9.
 
 `window` is the frame length in samples, a whole number from 4 to 1024, and
 no longer than `samples`. `hop` is the frame shift in samples, a whole number
 from 1 to `window`. A whole number may be written as `4` or `4.0`. The product
 `len(samples) * window * window` must be at most `4000000 * hop`: that is the
-work of one squared magnitude per bin of every frame. A number outside its
-range, an empty list, or a value that is not a number is malformed.
+work of one squared magnitude per bin of every frame. The helper is a direct
+DFT for short excerpts. For a longer file, use an FFT implementation, or cut
+out the excerpt that holds the call.
+
+A number outside its range, an empty list, or a value that is not a number is
+malformed.
 
 The helper judges two quantities only against limits you declare. Leave a
 limit out or give `null` and that check is `undetermined`.
@@ -72,6 +76,19 @@ so one sample remains. In exact arithmetic its weight is
 `0.5 * (1 - cos(2π/3)) = 0.75`, and the squared magnitude of a one-sample
 DFT is the square of that weight, 0.5625, in every kept bin. `math.cos` is
 not exactly `-1/2`, so the reported power is the square of the float weight.
+
+The output holds:
+
+- `frames`: the number of frames, a whole number from 1.
+- `bin_hz`: the spacing of the DFT bins, `rate / window`, in hertz. Positive.
+- `hop_s`: the time from the start of one frame to the start of the next,
+  `hop / rate`, in seconds. Positive.
+- `power`: one row for each frame and, in each row, one number for each bin.
+  `power[m][k]` is the squared magnitude of bin k in frame m, both counted
+  from 0. Frame m starts at `m * hop_s` seconds and lasts `window / rate`
+  seconds. Bin k lies at `k * bin_hz` hertz, and k runs from 0 to the whole
+  part of `window / 2`. The unit is the square of the unit of the samples.
+  Zero or positive.
 
 `rate`, each limit, `bin_hz` and `hop_s` are exact fractions of the decimals
 that were written. `window` and `hop` are whole numbers. The sums in a bin

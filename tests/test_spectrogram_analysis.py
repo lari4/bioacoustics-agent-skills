@@ -61,6 +61,32 @@ class SpectrogramAnalysisTests(InputCheckTests):
         bin_power = weight ** 2
         self.assertEqual(output["power"], [[bin_power] * 3] * 3)
 
+    def test_power_of_frames_that_are_not_alike(self):
+        # By hand, for the first frame 1, 2, 0, 3: the mean is 6/4 = 1.5, which
+        # leaves -0.5, 0.5, -1.5, 1.5. The Hann weights are 0, 3/4, 3/4, 0, so
+        # the DFT is of 0, 3/8, -9/8, 0. Bin 0 is 3/8 - 9/8 = -3/4. In bin 1
+        # the factors of samples 1 and 2 are -i and -1, which gives
+        # 9/8 - 3i/8. In bin 2 they are -1 and 1, which gives -3/2. The squared
+        # magnitudes are 9/16, 81/64 + 9/64 = 45/32 and 9/4. The second frame
+        # is constant, so nothing is left of it without its mean.
+        output = run(
+            self.NAME, samples=[1, 2, 0, 3, 5, 5, 5, 5], rate=1, window=4, hop=4, **limits()
+        )
+        self.assertEqual(output["frames"], 2)
+        for row, wanted in zip(output["power"], ([9 / 16, 45 / 32, 9 / 4], [0, 0, 0])):
+            self.assertEqual(len(row), 3)
+            for found, value in zip(row, wanted):
+                self.assertAlmostEqual(found, value, places=12)
+
+    def test_equality_holds_in_the_decimals_that_were_written(self):
+        # By hand: 1.1 / 5 = 0.22 Hz. The quotient of the floats is
+        # 0.22000000000000003, which would miss the limit.
+        self.assertGreater(1.1 / 5, 0.22)
+        output = run(
+            self.NAME, samples=[0] * 5, rate=1.1, window=5, hop=1, max_bin_hz=0.22, max_hop_s=1
+        )
+        self.assert_outcome(output, "pass")
+
     def test_pass_when_both_limits_hold_with_equality(self):
         output = run(self.NAME, **WORKED, **limits())
         self.assert_outcome(output, "pass")
@@ -124,7 +150,7 @@ class SpectrogramAnalysisTests(InputCheckTests):
         self.assertEqual(output["hop_s"], 0.004)
         output = run(
             self.NAME,
-            samples=[1e8, -1e8, 1e8, -1e8],
+            samples=[1e10, -1e10, 1e10, -1e10],
             rate=1e-12,
             window=4,
             hop=1,
@@ -149,8 +175,8 @@ class SpectrogramAnalysisTests(InputCheckTests):
         self.assert_outcome(output, "finding", "exceeds max_hop_s")
         self.assertEqual(output["bin_hz"], float(Fraction(10**9, 4)))
         outside = [
-            ({"samples": [1e8 + 1, 0, 0, 0]}, "samples"),
-            ({"samples": [-1e8 - 1, 0, 0, 0]}, "samples"),
+            ({"samples": [math.nextafter(1e10, math.inf), 0, 0, 0]}, "samples"),
+            ({"samples": [math.nextafter(-1e10, -math.inf), 0, 0, 0]}, "samples"),
             ({"rate": math.nextafter(1e-12, 0)}, "rate"),
             ({"rate": math.nextafter(1e9, math.inf)}, "rate"),
             ({"window": 3}, "window"),
@@ -168,6 +194,17 @@ class SpectrogramAnalysisTests(InputCheckTests):
                 with self.assertRaises(ValueError) as caught:
                     run(self.NAME, **{**base, **change})
                 self.assertIn(text, str(caught.exception))
+
+    def test_samples_of_32_bit_integers(self):
+        # The two ends of a signed 32-bit integer are inside the range. By
+        # hand: the mean is -1/4 and the outer samples have weight 0.
+        ends = [0, 2**31 - 1, -(2**31), 0]
+        output = run(self.NAME, samples=ends, rate=1, window=4, hop=4, **limits())
+        # Bin 0 is 3/4 * (2**31 - 1 + 1/4 - 2**31 + 1/4) = 3/4 * -1/2 = -3/8.
+        self.assertAlmostEqual(output["power"][0][0], 9 / 64, places=5)
+        # Bin 2 is 3/4 * (-(2**31 - 3/4) + (-(2**31) + 1/4)) = 3/4 * (1 - 2**32).
+        wanted = float(Fraction(9, 16) * (2**32 - 1) ** 2)
+        self.assertLess(abs(output["power"][0][2] - wanted), 1e-12 * wanted)
 
     def test_work_bound(self):
         # By hand: 4000 samples, window 1000, hop 1000.

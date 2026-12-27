@@ -14,8 +14,9 @@ def check(ok):
 
 def integer(x):
     check(type(x) is int)
-    # random.Random accepts an int of any size and would return a shuffle.
-    # An int a float cannot hold is malformed, same as the other numbers.
+    # random.Random takes an int of any size. The limit is a rule of this
+    # helper, stated in SKILL.md: a seed beyond the range of a float is
+    # refused, as the other helpers refuse any number beyond it.
     try:
         float(x)
     except OverflowError:
