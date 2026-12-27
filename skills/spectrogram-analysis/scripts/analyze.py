@@ -100,7 +100,9 @@ def spectrum(frame, window):
             angle = -math.tau * k * j / n
             real.append(v * math.cos(angle))
             imag.append(v * math.sin(angle))
-        power.append(math.fsum(real) ** 2 + math.fsum(imag) ** 2)
+        # Products, not ** 2: pow() differs in the last digit between systems.
+        re, im = math.fsum(real), math.fsum(imag)
+        power.append(re * re + im * im)
     return power
 
 

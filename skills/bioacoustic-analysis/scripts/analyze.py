@@ -116,7 +116,7 @@ def analyze(d):
     rms_limit = limits["min_rms"]
     judge(
         rms_limit,
-        rms_limit is not None and mean_square < rms_limit ** 2,
+        rms_limit is not None and mean_square < rms_limit * rms_limit,
         lambda: f"rms {shown(rms)} is below min_rms {shown(rms_limit)}",
         "min_rms is not declared, so the rms was not judged",
     )

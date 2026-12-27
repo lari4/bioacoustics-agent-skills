@@ -58,7 +58,7 @@ class SpectrogramAnalysisTests(InputCheckTests):
         # to the square of that float weight. The second frame is the
         # negation of the first, which does not change a squared magnitude.
         weight = 0.5 - 0.5 * math.cos(math.tau / 3)
-        bin_power = weight ** 2
+        bin_power = weight * weight
         self.assertEqual(output["power"], [[bin_power] * 3] * 3)
 
     def test_power_of_frames_that_are_not_alike(self):
