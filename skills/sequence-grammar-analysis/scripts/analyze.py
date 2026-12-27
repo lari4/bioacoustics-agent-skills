@@ -25,7 +25,7 @@ def tokens(x):
     return [token(v) for v in seq(x)]
 
 
-def analyze(d):
+def compute(d):
     c = {}
     for row in seq(d["bouts"]):
         x = tokens(row)
@@ -38,6 +38,18 @@ def analyze(d):
             a: {b: n / sum(r.values()) for b, n in r.items()} for a, r in c.items()
         },
     )
+
+
+def analyze(d):
+    # Malformed input raises ValueError or KeyError and nothing else.
+    try:
+        if not isinstance(d, dict):
+            raise ValueError("Invalid input: check the constraints in SKILL.md")
+        return compute(d)
+    except (ValueError, KeyError):
+        raise
+    except Exception:
+        raise ValueError("Invalid input: check the constraints in SKILL.md") from None
 
 
 if __name__ == "__main__":
@@ -54,5 +66,6 @@ if __name__ == "__main__":
         AttributeError,
         ArithmeticError,
         IndexError,
+        RecursionError,
     ) as error:
         sys.exit(f"Input error: {error}")

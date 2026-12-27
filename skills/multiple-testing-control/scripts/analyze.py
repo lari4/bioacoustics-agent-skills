@@ -26,7 +26,7 @@ def seq(x):
     return x
 
 
-def analyze(d):
+def compute(d):
     p = [prob(x) for x in seq(d["p"])]
     m, a = d["method"], prob(d["alpha"])
     check(m in ("holm", "bh") and 0 < a < 1)
@@ -39,6 +39,18 @@ def analyze(d):
         v = max(v, (n - i) * p[j]) if m == "holm" else min(v, n * p[j] / (i + 1))
         out[j] = min(1, v)
     return dict(adjusted=out, reject=[x <= a for x in out])
+
+
+def analyze(d):
+    # Malformed input raises ValueError or KeyError and nothing else.
+    try:
+        if not isinstance(d, dict):
+            raise ValueError("Invalid input: check the constraints in SKILL.md")
+        return compute(d)
+    except (ValueError, KeyError):
+        raise
+    except Exception:
+        raise ValueError("Invalid input: check the constraints in SKILL.md") from None
 
 
 if __name__ == "__main__":
@@ -55,5 +67,6 @@ if __name__ == "__main__":
         AttributeError,
         ArithmeticError,
         IndexError,
+        RecursionError,
     ) as error:
         sys.exit(f"Input error: {error}")

@@ -26,13 +26,25 @@ def seq(x):
     return x
 
 
-def analyze(d):
+def compute(d):
     c = Counter((binary(a), binary(b)) for a, b in seq(d["pairs"]))
     return dict(
         difference=(c[1, 0] - c[0, 1]) / len(d["pairs"]),
         signal_only=c[1, 0],
         control_only=c[0, 1],
     )
+
+
+def analyze(d):
+    # Malformed input raises ValueError or KeyError and nothing else.
+    try:
+        if not isinstance(d, dict):
+            raise ValueError("Invalid input: check the constraints in SKILL.md")
+        return compute(d)
+    except (ValueError, KeyError):
+        raise
+    except Exception:
+        raise ValueError("Invalid input: check the constraints in SKILL.md") from None
 
 
 if __name__ == "__main__":
@@ -49,5 +61,6 @@ if __name__ == "__main__":
         AttributeError,
         ArithmeticError,
         IndexError,
+        RecursionError,
     ) as error:
         sys.exit(f"Input error: {error}")

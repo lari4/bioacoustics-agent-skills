@@ -27,7 +27,7 @@ def vec(x):
     return [num(v) for v in seq(x)]
 
 
-def analyze(d):
+def compute(d):
     x = vec(d["differences"])
     check(len(x) <= 18)
     obs = abs(math.fsum(x))
@@ -44,6 +44,18 @@ def analyze(d):
     )
 
 
+def analyze(d):
+    # Malformed input raises ValueError or KeyError and nothing else.
+    try:
+        if not isinstance(d, dict):
+            raise ValueError("Invalid input: check the constraints in SKILL.md")
+        return compute(d)
+    except (ValueError, KeyError):
+        raise
+    except Exception:
+        raise ValueError("Invalid input: check the constraints in SKILL.md") from None
+
+
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         sys.exit("Usage: python3 analyze.py INPUT.json")
@@ -58,5 +70,6 @@ if __name__ == "__main__":
         AttributeError,
         ArithmeticError,
         IndexError,
+        RecursionError,
     ) as error:
         sys.exit(f"Input error: {error}")

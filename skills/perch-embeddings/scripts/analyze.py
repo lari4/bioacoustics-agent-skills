@@ -35,7 +35,7 @@ def vec(x):
     return [num(v) for v in seq(x)]
 
 
-def analyze(d):
+def compute(d):
     def unit(x):
         v = vec(x)
         n = pos(math.hypot(*v))
@@ -49,6 +49,18 @@ def analyze(d):
         out.append((sum(a * b for a, b in zip(q, v)), token(key)))
     out.sort(key=lambda r: (-r[0], r[1]))
     return dict(nearest=seq(out)[0][1], ranking=out)
+
+
+def analyze(d):
+    # Malformed input raises ValueError or KeyError and nothing else.
+    try:
+        if not isinstance(d, dict):
+            raise ValueError("Invalid input: check the constraints in SKILL.md")
+        return compute(d)
+    except (ValueError, KeyError):
+        raise
+    except Exception:
+        raise ValueError("Invalid input: check the constraints in SKILL.md") from None
 
 
 if __name__ == "__main__":
@@ -65,5 +77,6 @@ if __name__ == "__main__":
         AttributeError,
         ArithmeticError,
         IndexError,
+        RecursionError,
     ) as error:
         sys.exit(f"Input error: {error}")

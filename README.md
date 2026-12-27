@@ -95,9 +95,9 @@ missing or you declared no limit. It is a result, and it is not a pass.
 
 | Skill | What it does |
 | --- | --- |
-| [bioacoustic-analysis](skills/bioacoustic-analysis/SKILL.md) | Audit recording quality before comparing animal calls or selecting field recordings. |
+| [bioacoustic-analysis](skills/bioacoustic-analysis/SKILL.md) (sources pending) | Audit recording quality before comparing animal calls or selecting field recordings. |
 | [bird-vocalization-segmentation](skills/bird-vocalization-segmentation/SKILL.md) | Segment bird calls, insect pulses or other animal signals from frame scores with hysteresis and minimum duration. |
-| [spectrogram-analysis](skills/spectrogram-analysis/SKILL.md) | Inspect time-frequency structure and compute a small Hann-windowed spectrogram for a call excerpt. |
+| [spectrogram-analysis](skills/spectrogram-analysis/SKILL.md) (sources pending) | Inspect time-frequency structure and compute a small Hann-windowed spectrogram for a call excerpt. |
 | [acoustic-feature-extraction](skills/acoustic-feature-extraction/SKILL.md) | Extract interpretable spectral features from one annotated vocalization or frame. |
 | [birdnet-analysis](skills/birdnet-analysis/SKILL.md) | Plan BirdNET inference and filter exported detection windows for manual review. |
 | [perch-embeddings](skills/perch-embeddings/SKILL.md) | Plan Perch embedding extraction and retrieve similar examples from exported vectors. |

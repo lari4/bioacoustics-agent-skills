@@ -37,13 +37,25 @@ def seq(x):
     return x
 
 
-def analyze(d):
+def compute(d):
     c, t = Counter(), Counter()
     for ctx, n, s in seq(d["rows"]):
         check(integer(n) >= 0)
         c[token(ctx)] += n
         t[ctx] += pos(s)
     return dict(per_minute={k: 60 * c[k] / v for k, v in t.items()}, seconds=t)
+
+
+def analyze(d):
+    # Malformed input raises ValueError or KeyError and nothing else.
+    try:
+        if not isinstance(d, dict):
+            raise ValueError("Invalid input: check the constraints in SKILL.md")
+        return compute(d)
+    except (ValueError, KeyError):
+        raise
+    except Exception:
+        raise ValueError("Invalid input: check the constraints in SKILL.md") from None
 
 
 if __name__ == "__main__":
@@ -60,5 +72,6 @@ if __name__ == "__main__":
         AttributeError,
         ArithmeticError,
         IndexError,
+        RecursionError,
     ) as error:
         sys.exit(f"Input error: {error}")
