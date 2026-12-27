@@ -1,6 +1,13 @@
 {
+  "outcome": "undetermined",
+  "reasons": [
+    "max_peak is not declared, so the peak was not judged",
+    "max_abs_dc is not declared, so the dc offset was not judged",
+    "min_rms is not declared, so the rms was not judged",
+    "max_near_clip_fraction is not declared, so the near-clip fraction was not judged"
+  ],
   "duration_s": 1.0,
-  "peak": 1,
+  "peak": 1.0,
   "dc": 0.25,
   "rms": 0.6123724356957945,
   "near_clip_fraction": 0.25

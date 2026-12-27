@@ -1,4 +1,9 @@
 {
+  "outcome": "undetermined",
+  "reasons": [
+    "max_bin_hz is not declared, so the bin spacing was not judged",
+    "max_hop_s is not declared, so the hop was not judged"
+  ],
   "frames": 3,
   "bin_hz": 2000.0,
   "hop_s": 0.00025,

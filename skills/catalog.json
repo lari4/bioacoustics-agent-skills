@@ -5,8 +5,8 @@
       "summary": "Audit recording quality before comparing animal calls or selecting field recordings.",
       "description": "Audit recording quality before comparing animal calls or selecting field recordings. Use when checking field recordings for clipping, DC offset or low level, asking whether a recording is usable, or deciding which files to exclude. Not for measuring how far a call rises above background noise (use acoustic-noise-control) or for SPL and other calibrated levels (use acoustic-units-and-calibration).",
       "category": "bioacoustics",
-      "status": "checked",
-      "template": "1",
+      "status": "sources-pending",
+      "template": "2",
       "path": "skills/bioacoustic-analysis/SKILL.md"
     },
     {
@@ -23,8 +23,8 @@
       "summary": "Inspect time-frequency structure and compute a small Hann-windowed spectrogram for a call excerpt.",
       "description": "Inspect time-frequency structure and compute a small Hann-windowed spectrogram for a call excerpt. Use when computing a spectrogram from raw samples, choosing a window length for short pulses or tonal calls, or checking a call for harmonics or aliasing. Not for centroid, peak frequency or rolloff from a spectrum you already have (use acoustic-feature-extraction).",
       "category": "bioacoustics",
-      "status": "checked",
-      "template": "1",
+      "status": "sources-pending",
+      "template": "2",
       "path": "skills/spectrogram-analysis/SKILL.md"
     },
     {
