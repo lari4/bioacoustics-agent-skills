@@ -27,7 +27,7 @@ def seq(x):
     return x
 
 
-def analyze(d):
+def compute(d):
     seen = {(token(a), token(b)) for a, b in seq(d["train"])}
     left, right = map(set, zip(*seen))
     gains = []
@@ -35,6 +35,18 @@ def analyze(d):
         check(a in left and b in right and (a, b) not in seen)
         gains.append(abs(num(y) - num(q)) - abs(y - num(p)))
     return dict(mae_gain=mean(gains), n=len(gains))
+
+
+def analyze(d):
+    # Malformed input raises ValueError or KeyError and nothing else.
+    try:
+        if not isinstance(d, dict):
+            raise ValueError("Invalid input: check the constraints in SKILL.md")
+        return compute(d)
+    except (ValueError, KeyError):
+        raise
+    except Exception:
+        raise ValueError("Invalid input: check the constraints in SKILL.md") from None
 
 
 if __name__ == "__main__":
@@ -51,5 +63,6 @@ if __name__ == "__main__":
         AttributeError,
         ArithmeticError,
         IndexError,
+        RecursionError,
     ) as error:
         sys.exit(f"Input error: {error}")

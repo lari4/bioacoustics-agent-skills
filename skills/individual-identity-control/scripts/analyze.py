@@ -22,7 +22,7 @@ def seq(x):
     return x
 
 
-def analyze(d):
+def compute(d):
     groups, all_y = {}, Counter()
     for a, y in seq(d["train"]):
         groups.setdefault(token(a), Counter())[token(y)] += 1
@@ -33,6 +33,18 @@ def analyze(d):
         seen_fraction=mean(a in groups for a, y in test),
         training_counts=groups,
     )
+
+
+def analyze(d):
+    # Malformed input raises ValueError or KeyError and nothing else.
+    try:
+        if not isinstance(d, dict):
+            raise ValueError("Invalid input: check the constraints in SKILL.md")
+        return compute(d)
+    except (ValueError, KeyError):
+        raise
+    except Exception:
+        raise ValueError("Invalid input: check the constraints in SKILL.md") from None
 
 
 if __name__ == "__main__":
@@ -49,5 +61,6 @@ if __name__ == "__main__":
         AttributeError,
         ArithmeticError,
         IndexError,
+        RecursionError,
     ) as error:
         sys.exit(f"Input error: {error}")

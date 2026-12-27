@@ -21,11 +21,23 @@ def pos(x):
     return x
 
 
-def analyze(d):
+def compute(d):
     b = pos(d["background"])
     t = num(d["total"])
     check(t >= 0)
     return dict(snr_db=10 * math.log10((t - b) / b) if t > b else None, resolved=t > b)
+
+
+def analyze(d):
+    # Malformed input raises ValueError or KeyError and nothing else.
+    try:
+        if not isinstance(d, dict):
+            raise ValueError("Invalid input: check the constraints in SKILL.md")
+        return compute(d)
+    except (ValueError, KeyError):
+        raise
+    except Exception:
+        raise ValueError("Invalid input: check the constraints in SKILL.md") from None
 
 
 if __name__ == "__main__":
@@ -42,5 +54,6 @@ if __name__ == "__main__":
         AttributeError,
         ArithmeticError,
         IndexError,
+        RecursionError,
     ) as error:
         sys.exit(f"Input error: {error}")

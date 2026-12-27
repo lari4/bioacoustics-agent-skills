@@ -14,6 +14,12 @@ def check(ok):
 
 def integer(x):
     check(type(x) is int)
+    # random.Random accepts an int of any size and would return a shuffle.
+    # An int a float cannot hold is malformed, same as the other numbers.
+    try:
+        float(x)
+    except OverflowError:
+        check(False)
     return x
 
 
@@ -31,12 +37,24 @@ def tokens(x):
     return [token(v) for v in seq(x)]
 
 
-def analyze(d):
+def compute(d):
     rng = random.Random(integer(d["seed"]))
     bouts = [tokens(row) for row in seq(d["bouts"])]
     out = [rng.sample(r, len(r)) for r in bouts]
     check(all(Counter(a) == Counter(b) for a, b in zip(bouts, out)))
     return dict(shuffled=out, variable_bouts=sum(len(set(r)) > 1 for r in bouts))
+
+
+def analyze(d):
+    # Malformed input raises ValueError or KeyError and nothing else.
+    try:
+        if not isinstance(d, dict):
+            raise ValueError("Invalid input: check the constraints in SKILL.md")
+        return compute(d)
+    except (ValueError, KeyError):
+        raise
+    except Exception:
+        raise ValueError("Invalid input: check the constraints in SKILL.md") from None
 
 
 if __name__ == "__main__":
@@ -53,5 +71,6 @@ if __name__ == "__main__":
         AttributeError,
         ArithmeticError,
         IndexError,
+        RecursionError,
     ) as error:
         sys.exit(f"Input error: {error}")

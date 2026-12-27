@@ -32,7 +32,7 @@ def seq(x):
     return x
 
 
-def analyze(d):
+def compute(d):
     effort, active = Counter(), Counter()
     for site, total, a in seq(d["rows"]):
         check(0 <= num(a) <= pos(total))
@@ -43,6 +43,18 @@ def analyze(d):
         usable_s=effort,
         fraction={k: active[k] / v for k, v in effort.items()},
     )
+
+
+def analyze(d):
+    # Malformed input raises ValueError or KeyError and nothing else.
+    try:
+        if not isinstance(d, dict):
+            raise ValueError("Invalid input: check the constraints in SKILL.md")
+        return compute(d)
+    except (ValueError, KeyError):
+        raise
+    except Exception:
+        raise ValueError("Invalid input: check the constraints in SKILL.md") from None
 
 
 if __name__ == "__main__":
@@ -59,5 +71,6 @@ if __name__ == "__main__":
         AttributeError,
         ArithmeticError,
         IndexError,
+        RecursionError,
     ) as error:
         sys.exit(f"Input error: {error}")
