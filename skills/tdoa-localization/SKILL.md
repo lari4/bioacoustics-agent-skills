@@ -210,14 +210,19 @@ still a finding. A value that exceeds its limit is never printed below it.
 ## Interpretation and handoff
 
 A `pass` shows that the arrival times fit one position to within the declared
-residual, and that the stated errors in sound speed and timing move that
-position by no more than the declared distance. It does not show that the
-position is right: a wrong sensor position, a clock offset shared by several
-sensors, or a second caller can fit as well.
+residual, and that moving the sound speed or any one arrival time by its stated
+uncertainty, with the other inputs unchanged, moves that position by no more
+than the declared distance. It does not show that the position is right: a wrong
+sensor position, a clock offset shared by several sensors, or a second caller
+can fit as well.
 
-The shift is not a confidence region. It moves one input at a time and leaves
-the sensor positions where they are. Report it as "the position moves by up to
-this much", not as a standard error.
+The shift is not a confidence region, and it is not a limit on the total error.
+It moves one input at a time and leaves the sensor positions where they are.
+Errors in several inputs at once can move the position further. In the worked
+example the shift is 4.99 m, but a sound speed of 1544 m/s together with an
+arrival at `h4` that is 0.001 s later, both within the stated uncertainties,
+moves the position by 6.82 m. Report the shift as "an error in one input moves
+the position by up to this much", not as a standard error.
 
 With a `finding` for an impossible pair, go back to the arrivals of the named
 sensors. With a `finding` for a residual or a shift, do not use the position to
@@ -262,8 +267,8 @@ hydrophones in a plane cannot be checked this way.
   sensors. The path to a sensor is then longer than its horizontal part, and
   the solution reads the whole path as horizontal.
 - Geometry is poor outside the array. In the layout of the worked example the
-  same uncertainties move a source inside the array by 5 m and a source 20 km
-  to the north by 3.3 km.
+  same uncertainties, applied to one input at a time, move a source inside the
+  array by 5 m and a source 20 km to the north by 3.3 km.
 - Some layouts fix no position at all: sensors on one line in 2-D or in one
   plane in 3-D, and a source on an axis of symmetry of a four-sensor rectangle.
   The helper reports these as ill-conditioned.
