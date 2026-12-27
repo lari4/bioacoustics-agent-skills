@@ -1,0 +1,3 @@
+Selection	View	Channel	Begin Time (s)	End Time (s)	Begin File
+1	Spectrogram 1	1	1.0	2.0	a.wav
+2	Spectrogram 1	1	3.0	4.0	b.wav

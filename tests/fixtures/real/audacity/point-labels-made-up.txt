@@ -1,0 +1,4 @@
+0.000000	0.000000	Opening mark
+12.500000	12.500000	Second mark
+47.312500	47.312500	It's mark three
+90.040404	90.040404	Last mark (end!)
