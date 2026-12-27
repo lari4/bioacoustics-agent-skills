@@ -300,7 +300,7 @@ advice.
 
 ## Gotchas
 
-- Twelve rows of `references/sources.md` are marked `no`. Nine are choices
+- Ten rows of `references/sources.md` are marked `no`. Nine are choices
   of the helper that no source read states: a pair that the chart marks as not
   recommended is a finding; a shared record under a BY licence without a
   recordist is a finding, although the licence asks for the name only if it
@@ -309,10 +309,12 @@ advice.
   spellings of a licence that are accepted; which two identifiers are the
   same and the range of one that is a number; what a name is; the order of
   the strings in a reason; and what the command refuses when it reads the
-  file. Three concern the terms of
-  Xeno-canto. The page refused automated requests, so it was read only in a
-  copy of 2026-03-03, and that copy does not say whether a recordist can
-  change the licence of a recording that is already published.
+  file. One concerns the terms of Xeno-canto, read on 2026-12-27 in a copy
+  of 2026-03-03: that copy does not say whether a recordist can change the
+  licence of a recording that is already published. The same page does say
+  that each recordist chooses the licence, that the licence is shown with
+  the recording, that the recordist holds the copyright, and what a citation
+  should name.
 - Two names that look the same can still be two names. A Latin `a` and a
   Cyrillic `а` are two letters, and a character that a font draws as a
   blank is a character. The helper refuses what Unicode says is not drawn,

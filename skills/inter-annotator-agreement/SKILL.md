@@ -190,17 +190,17 @@ cannot show that the raters tell the labels apart.
 
 ## Gotchas
 
-- Nine rows of `references/sources.md` are marked `no`. Cohen (1960), the
-  paper that defines kappa, could not be opened, so the kappa formula rests on
-  a peer-reviewed survey that presents it. That alpha and kappa have no value
-  when only one label occurs follows from the formulas and was not read in a
-  source. The plain count in `disagreeing_pairs` is this helper's own, and so
-  are the rule that alpha is compared with its minimum as the number in the
-  result, what a name is and that it is read in NFC and brought into line in
-  nothing else, that two names which differ only in joiners or spaces are
-  malformed together, the rule that two raters with one name are malformed,
-  the limit of 50 different labels on one item, and what the command refuses
-  when it reads the file.
+- Eight rows of `references/sources.md` are marked `no`. Cohen (1960) was
+  read on 2026-12-27, and its definition of kappa is confirmed. That alpha
+  and kappa have no value when only one label occurs follows from the
+  formulas and was not read in a source. The plain count in
+  `disagreeing_pairs` is this helper's own, and so are the rule that alpha
+  is compared with its minimum as the number in the result, what a name is
+  and that it is read in NFC and brought into line in nothing else, that two
+  names which differ only in joiners or spaces are malformed together, the
+  rule that two raters with one name are malformed, the limit of 50
+  different labels on one item, and what the command refuses when it reads
+  the file.
 - Two names that look the same can still be two names. A Latin `a` and a
   Cyrillic `а` are two letters, and a character that a font draws as a
   blank is a character. The helper refuses what Unicode says is not drawn,

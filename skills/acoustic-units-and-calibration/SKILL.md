@@ -200,13 +200,18 @@ level.
 ## Gotchas
 
 - Six rows of `references/sources.md` are marked `no`. The sign check is this
-  helper's own screen, taken from examples and not from a rule in a source. The
-  clause of ISO 18405:2017 that defines the three levels, and the appendix of
-  Merchant et al. (2015) with the calibration equations, could not be opened.
-  The level formulas rest on the parts of the standard that are open, on the
-  ASA/ANSI terminology database and on published code. The range of each
-  number, the two spellings of `µ`, the way a level is rounded and what the
-  command refuses when it reads the file are this helper's own rules.
+  helper's own screen, taken from examples and not from a rule in a source.
+  Clause 3.2 of ISO 18405:2017, which defines the three levels, was still not
+  opened on 2026-12-27. Equations 4 and 22 to 25 of Appendix S1 of Merchant
+  et al. (2015) were read that day and agree with this helper for a fraction
+  of full scale: equation 4 adds a bit-depth term only for integer samples,
+  which this helper does not take, and equations 22 and 23 need both the
+  highest and the lowest sample for a peak-to-peak level, which one peak
+  fraction does not give. The line numbered 18 was not recovered. The level
+  formulas rest on the parts of the standard that are open, on the ASA/ANSI
+  terminology database and on published code. The range of each number, the
+  two spellings of `µ`, the way a level is rounded and what the command
+  refuses when it reads the file are this helper's own rules.
 - The ranges are wide so that no real value is refused, and they do not show
   that a value is plausible. A full scale of 1e6 V and a sensitivity of
   -1000 dB are accepted.

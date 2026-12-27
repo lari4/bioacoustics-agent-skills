@@ -42,11 +42,11 @@ used in the rows:
   non-commercial clause. Nothing was read in the legal code of the BY, BY-NC
   and BY-ND licences before 4.0; their conditions come from their deeds.
 - Xeno-canto terms: Xeno-canto, "Terms of Use",
-  https://xeno-canto.org/about/terms . The page refused both automated
-  requests made on 2026-12-25: one got a check that a visitor is not a bot, the
-  other "Access Denied". It was read in the copy that the Wayback Machine made
-  on 2026-03-03,
+  https://xeno-canto.org/about/terms . A direct request on 2026-12-25 got a
+  check that a visitor is not a bot. The page was read on 2026-12-27 in the
+  copy that the Wayback Machine made on 2026-03-03,
   https://web.archive.org/web/20260303034608/https://xeno-canto.org/about/terms .
+  The same sentences were in the indexed text of the live page that day.
   The later copies of the Wayback Machine hold the bot check and no terms.
 
 | Formula or threshold | Source | Checked | Confirmed |
@@ -92,9 +92,9 @@ used in the rows:
 | For a use that a licence does not permit, the way is to ask the rights holder | CC FAQ, "What happens if I want to use the material in a way that is not permitted by the license?": "Contact the rights holders to ask for permission. Otherwise, unless an exception or limitation to copyright applies, your use of the material may violate the Creative Commons license." | 2026-12-25 | yes |
 | A licence does not cover every right in a recording | Deeds, under "Notices": "The license may not give you all of the permissions necessary for your intended use. For example, other rights such as publicity, privacy, or moral rights may limit how you use the material." | 2026-12-25 | yes |
 | No rule for a model trained on the recordings | CC FAQ, "What are the limits on how CC-licensed works can be used in the development of new technologies, such as training of artificial intelligence software?": "The licenses grant permission for reuse in any situation that requires permission under copyright." The answer does not say whether a trained model is an adaptation, and the helper has no rule for one | 2026-12-25 | yes |
-| On Xeno-canto each recordist chooses the licence of a recording, the licence is shown with the recording, and the recordist holds the copyright | Xeno-canto terms, copy of 2026-03-03: "Sounds are published on xeno-canto under one of several Creative Commons licenses.", "Each recordist can choose which license to use.", "Each time a recording is shown on a page of xeno-canto at least the following details will also be mentioned: recordist name, license, and xeno-canto catalogue number." and, in the footer, "Recordings © the recordist. See recording details for license information." | 2026-12-25 | no: the page refused automated requests and was read only in a copy of 2026-03-03 |
-| Xeno-canto asks for the recordist, the catalogue number and the address of a recording in a citation | Xeno-canto terms, copy of 2026-03-03: "Cite sounds as you would cite any other data source. Mention the recordist, the XC-number and the stable url for the recording." | 2026-12-25 | no: the page refused automated requests and was read only in a copy of 2026-03-03 |
-| Whether a recordist can change the licence of a recording that is already on Xeno-canto | Xeno-canto terms, copy of 2026-03-03. The copy does not say. It says that a recordist can take a recording off line and that Xeno-canto "may restore a deleted recording to the collection under the terms of its original license" | 2026-12-25 | no: the page read does not state it |
+| On Xeno-canto each recordist chooses the licence of a recording, the licence is shown with the recording, and the recordist holds the copyright | Xeno-canto terms, read on 2026-12-27 in the copy of 2026-03-03 named above: "Sounds are published on xeno-canto under one of several Creative Commons licenses.", "Each recordist can choose which license to use.", "Each time a recording is shown on a page of xeno-canto at least the following details will also be mentioned: recordist name, license, and xeno-canto catalogue number." and, in the footer of that page, "Recordings © the recordist. See recording details for license information." | 2026-12-27 | yes |
+| Xeno-canto asks for the recordist, the catalogue number and the address of a recording in a citation | Xeno-canto terms, read on 2026-12-27 in the copy of 2026-03-03 named above, under "Acknowledgements & citations": "Cite sounds as you would cite any other data source. Mention the recordist, the XC-number and the stable url for the recording." | 2026-12-27 | yes |
+| Whether a recordist can change the licence of a recording that is already on Xeno-canto | Xeno-canto terms, read on 2026-12-27 in the copy of 2026-03-03 named above. The page does not say. Term 3 says that a recordist can take a recording off line and that Xeno-canto "may restore a deleted recording to the collection under the terms of its original license" | 2026-12-27 | no: the page read does not state it |
 
 Not read, so used for nothing: the legal code and the deeds of the version 1.0
 licences and of every ported licence; the legal code of CC0 1.0 beyond its

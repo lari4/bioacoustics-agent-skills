@@ -246,10 +246,12 @@ hydrophones in a plane cannot be checked this way.
   sensors, the order of the sensors and the reference sensor, the shift when
   a variant has no position, the form of a sensor name, the 20 pairs that the
   reasons name, and what the command refuses when it reads the file.
-  Wahlberg, Møhl and Madsen (2001) could be read only as an abstract, and
-  Spiesberger and Fristrup (1990) could not be opened. So the first three are
-  this helper's own simple checks, not a published error analysis. The other
-  nine are arithmetic and rules of this helper.
+  Wahlberg, Møhl and Madsen (2001) was read again on 2026-12-27 only as an
+  abstract: the publisher's page says "Available to Purchase". The abstract
+  describes a linear error propagation, not the one-at-a-time re-solves this
+  helper makes. Spiesberger and Fristrup (1990) was not opened. So the first
+  three are this helper's own simple checks, not a published error analysis.
+  The other nine are arithmetic and rules of this helper.
 - The shift leaves out sensor position error. In the one array study whose
   abstract could be read, that error had the largest impact on the position.
 - Sound speed is not one number. In sea water it is about 1500 m/s and rises by
