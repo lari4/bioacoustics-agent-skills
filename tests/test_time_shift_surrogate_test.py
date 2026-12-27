@@ -1,7 +1,9 @@
 """Tests for the time-shift-surrogate-test skill.
 
-Expected overlaps are by hand from the gap lists, or from the same draws
-made here with random.Random(seed).random() and not with the helper. The
+Expected overlaps are by hand from the gap lists, or from a replay written
+here of the steps that SKILL.md states. The replay follows the helper line by
+line, so it catches a later change of the helper and not a mistake that both
+share: test_sample_gaps_by_hand and test_keep_gaps_by_hand are for that. The
 scaffold is in tests/test_input_checks.py.
 """
 
@@ -11,8 +13,10 @@ import tempfile
 import unicodedata
 from fractions import Fraction
 from pathlib import Path
+from unittest import mock
 
 from test_input_checks import (
+    EVENT_KEYS,
     REAL_NAMES,
     SKILLS,
     InputCheckTests,
@@ -47,7 +51,7 @@ OUTPUT_KEYS = [
 
 
 def timing(events, **extra):
-    """Return an input. events are (individual, start, end)."""
+    """Return an input. events are (singer, start, end), all in one recording."""
     data = {
         "method": "keep-song-order",
         "statistic": "count",
@@ -57,7 +61,7 @@ def timing(events, **extra):
         "start": 0,
         "end": 20,
         "events": [
-            {"individual": name, "start": start, "end": end}
+            {"recording": "r.wav", "start_s": start, "end_s": end, "label": name}
             for name, start, end in events
         ],
     }
@@ -111,7 +115,7 @@ def directed(target, reference):
 
 
 def replay_window(animals, method, statistic, seed, resamples, start, end):
-    """Independent copy of the surrogate loop. animals are (name, songs)."""
+    """Replay the steps of the helper. animals are (name, songs)."""
     prepared = []
     for name, songs in sorted(animals):
         gaps = [songs[0][0] - start]
@@ -151,10 +155,21 @@ def replay_window(animals, method, statistic, seed, resamples, start, end):
                 "observed": observed_value,
                 "expected": sum((Fraction(stat) for stat in stats), Fraction(0)) / resamples,
                 "p": Fraction(hits, resamples),
+                "p_less": Fraction(sum(stat <= observed_value for stat in stats), resamples),
                 "stats": stats,
             }
         )
     return rows
+
+
+class Scripted:
+    """A random source whose random() gives a stated list of draws."""
+
+    def __init__(self, draws):
+        self.draws = list(draws)
+
+    def random(self):
+        return self.draws.pop(0)
 
 
 WORKED = (("a", 0, 2), ("a", 3, 4), ("b", 1, 5))
@@ -212,18 +227,210 @@ class TimeShiftSurrogateTests(InputCheckTests):
             "b overlaps a more than chance: p 0.250000 is below alpha 0.500000",
         )
 
-    def test_zero_overlap_has_p_value_one(self):
-        # A count cannot be negative, so every surrogate is >= 0 and p is 1.
+    def test_surrogates_that_all_tie_decide_nothing(self):
+        # One song of 1 s for each singer, far apart, and only two gaps to
+        # exchange. By hand, a is at [0, 1] or [99999, 100000] and b at
+        # [50000, 50001] or [49999, 50000], so no surrogate overlaps: every
+        # value is 0, the observed one as well, and both shares are 1.
+        events = (("a", 0, 1), ("b", 50000, 50001))
+        judged = self.analyze(timing(events, end=100000, resamples=20, alpha=0.05))
+        self.assert_outcome(
+            judged,
+            "undetermined",
+            "every surrogate of a against b equals the observed value",
+            "every surrogate of b against a equals the observed value",
+        )
+        self.assertEqual(len(judged["reasons"]), 2)
+        for row in judged["directions"]:
+            self.assertEqual(
+                (row["observed"], row["expected"], row["p_value"], row["p_value_less"]),
+                (0, 0.0, 1.0, 1.0),
+            )
+        # A tie above 0. The songs of a are [0, 20] whatever the draws, and a
+        # song of b always begins inside it: 2 of 2 in every surrogate.
+        full = self.analyze(
+            timing((("a", 0, 20), ("b", 5, 6), ("b", 9, 10)), method="sample-gaps", resamples=50)
+        )
+        self.assertEqual(full["outcome"], "undetermined")
+        self.assertEqual(full["directions"][1]["observed"], 2)
+        self.assertEqual(full["directions"][1]["expected"], 2.0)
+
+    def test_overlap_above_the_mean_is_not_less_than_chance(self):
+        # b [5, 6] begins inside a [0.2, 20]. A surrogate of b misses a only
+        # when it begins before 0.2, so no surrogate has more than 1 and the
+        # share at or below the observed 1 is 1. The share at or above it is
+        # high as well, about 1 - 0.2 / 19, and is no sign of avoidance.
+        for statistic in ("count", "duration"):
+            output = self.analyze(
+                timing(
+                    (("a", 0.2, 20), ("b", 5, 6)),
+                    method="sample-gaps",
+                    statistic=statistic,
+                    resamples=1000,
+                    alpha=0.05,
+                )
+            )
+            row = output["directions"][1]
+            with self.subTest(statistic=statistic):
+                self.assertGreater(row["observed"], row["expected"])
+                self.assertGreater(row["p_value"], 0.95)
+                self.assertLess(row["p_value"], 1)
+                self.assertEqual(row["p_value_less"], 1.0)
+                self.assertFalse([r for r in output["reasons"] if "chance" in r])
+
+    def test_less_overlap_than_the_surrogates_is_a_finding(self):
+        # a sings [0, 9] and [11, 20], and b [9.5, 10.5] fits in the pause.
+        # By hand, a surrogate of b begins evenly on 0 to 19 and misses a on
+        # 9 to 11 only (and at the two onsets of a), so about 2 / 19 = 0.105
+        # of them are at or below the observed 0.
+        data = timing(
+            (("a", 0, 9), ("a", 11, 20), ("b", 9.5, 10.5)),
+            method="sample-gaps",
+            resamples=1000,
+        )
+        output = self.analyze(data)
+        self.assert_outcome(output, "finding", "b overlaps a less than chance: p 0.")
+        row = output["directions"][1]
+        self.assertEqual(row["observed"], 0)
+        self.assertEqual(row["p_value"], 1.0)
+        self.assertAlmostEqual(row["p_value_less"], 2 / 19, delta=0.04)
+        # A share equal to alpha is not below it.
+        share = row["p_value_less"]
+        equal = self.analyze(dict(data, alpha=share))
+        self.assertFalse([r for r in equal["reasons"] if "b overlaps a" in r])
+        above = self.analyze(dict(data, alpha=round(share + 0.001, 3)))
+        self.assertTrue([r for r in above["reasons"] if "b overlaps a less" in r])
+
+    def scripted(self, method, resamples, draws):
+        """Return the directions for a [0, 2], [5, 8] and b [1, 10] in 0 to 20."""
+        source = Scripted(draws)
+        with mock.patch("random.Random", lambda seed: source):
+            output = self.analyze(
+                timing(
+                    (("a", 0, 2), ("a", 5, 8), ("b", 1, 10)),
+                    method=method,
+                    statistic="duration",
+                    resamples=resamples,
+                )
+            )
+        self.assertEqual(source.draws, [])  # Each stated draw was used.
+        return [
+            tuple(row[key] for key in ("observed", "expected", "p_value", "p_value_less"))
+            for row in output["directions"]
+        ]
+
+    def test_sample_gaps_by_hand(self):
+        # The songs of a last 2 and 3, and its silence is 0 + 3 + 12 = 15.
+        # Each resample of a draws the order of the two songs, then two
+        # points on the silence.
+        # 1: 0 exchanges the songs: 3, 2. The points 0.5 and 0.25 are 7.5 and
+        #    3.75, in order 3.75 and 7.5, so the gaps are 3.75, 3.75 and 7.5
+        #    and the songs [3.75, 6.75] and [10.5, 12.5]. The first is inside
+        #    b [1, 10] for 3, the second begins after it. 3.
+        # 2: 0.5 is index 1 and leaves 2, 3. The points 0.125 and 0.75 are
+        #    1.875 and 11.25, the gaps 1.875, 9.375 and 3.75, the songs
+        #    [1.875, 3.875] and [13.25, 16.25]. 2.
+        # Observed: [0, 2] begins before b, [5, 8] is inside it. 3. So 1 of 2
+        # is at least 3, 2 of 2 are at most 3, and the mean is 5/2.
+        # The one song of b lasts 9 and its silence is 11. It is not put in
+        # an order, so each resample is one point.
+        # 1: 0.125 is 1.375: [1.375, 10.375] begins inside a [0, 2], 0.625.
+        # 2: 0.5 is 5.5: [5.5, 14.5] begins inside a [5, 8], 2.5.
+        # Observed: b begins at 1 inside [0, 2]. 1. One of 2 is at least 1,
+        # one is at most 1, and the mean is 3.125 / 2.
+        draws = [0.0, 0.5, 0.25, 0.5, 0.125, 0.75, 0.125, 0.5]
+        self.assertEqual(
+            self.scripted("sample-gaps", 2, draws),
+            [(3.0, 2.5, 0.5, 1.0), (1.0, 1.5625, 0.5, 0.5)],
+        )
+
+    def test_keep_gaps_by_hand(self):
+        # The gaps of a are 0, 3 and 12. Each resample of a draws the order
+        # of the two songs, then two indexes for the gaps: the last of three,
+        # then the last of two.
+        # 1: 0 gives the songs 3, 2. 0.75 * 3 is index 2 and 0 * 2 index 0,
+        #    so the gaps are 3, 0, 12 and the songs [3, 6] and [6, 8], both
+        #    inside b [1, 10]. 5.
+        # 2: 0 gives 3, 2. 0 and 0 give the gaps 12, 3, 0 and then 3, 12, 0:
+        #    [3, 6] and [18, 20]. 3.
+        # 3: 0.5 leaves 2, 3. The same gaps give [3, 5] and [17, 20]. 2.
+        # Observed 3: two of 3 are at least 3, two at most 3, the mean 10/3.
+        # The gaps of b are 1 and 10, one index for each resample.
+        # 1 and 3: 0.5 * 2 is index 1, b stays at [1, 10]. 1.
+        # 2: 0 exchanges the gaps: [10, 19] begins after a. 0.
+        # Observed 1: two of 3 are at least 1, all at most 1, the mean 2/3.
+        draws = [0.0, 0.75, 0.0, 0.0, 0.0, 0.0, 0.5, 0.0, 0.0, 0.5, 0.0, 0.5]
+        self.assertEqual(
+            self.scripted("keep-gaps", 3, draws),
+            [
+                (3.0, float(Fraction(10, 3)), float(Fraction(2, 3)), float(Fraction(2, 3))),
+                (1.0, float(Fraction(2, 3)), float(Fraction(2, 3)), 1.0),
+            ],
+        )
+
+    def test_no_alpha_is_undetermined(self):
         events = (("a", 0, 1), ("b", 2, 3))
-        judged = self.analyze(timing(events, resamples=2, seed=0))
-        self.assert_outcome(judged, "finding", "less than chance", "p 1.000000")
-        self.assertEqual(judged["directions"][0]["p_value"], 1.0)
-        self.assertEqual(judged["directions"][1]["p_value"], 1.0)
-        self.assertEqual(judged["directions"][0]["observed"], 0)
         open_case = self.analyze(timing(events, resamples=2, seed=0, alpha=None))
         self.assert_outcome(open_case, "undetermined", "no alpha was declared")
         self.assertEqual(open_case["directions"][0]["p_value"], 1.0)
         self.assertIsNone(open_case["alpha"])
+        self.assertEqual(open_case["reasons"], ["no alpha was declared"])
+
+    def test_events_are_in_the_shared_format(self):
+        # docs/skill-contract.md, "Shared event format": the events that the
+        # converter writes are read as they are, with all nine keys.
+        convert = module("annotation-format-conversion")["analyze"]
+        table = (
+            "Start (s),End (s),Scientific name,Common name,Confidence,File\n"
+            "1,5,b,c,0.9,dawn.wav\n3,4,a,c,0.9,dawn.wav\n0,2,a,c,0.9,dawn.wav\n"
+        )
+        converted = convert(
+            {"format": "birdnet", "table": table, "source_files": 1, "recording": {"duration_s": 20}}
+        )
+        self.assertEqual(converted["outcome"], "pass", converted["reasons"])
+        events = converted["events"]
+        self.assertEqual([set(event) for event in events], [set(EVENT_KEYS)] * 3)
+        data = dict(example_input(self.NAME), events=events)
+        self.assertEqual(self.analyze(data), example_output(self.NAME))
+        # The times of two recordings do not share a clock.
+        two = json.loads(json.dumps(data))
+        two["events"][0]["recording"] = "e.wav"
+        with self.assertRaisesRegex(ValueError, "one recording, not 2"):
+            self.analyze(two)
+        two["events"][0]["recording"] = "d .wav"
+        two["events"][1]["recording"] = "d  .wav"
+        with self.assertRaisesRegex(ValueError, "differ only in spaces or joiners"):
+            self.analyze(two)
+        for key in ("recording", "start_s", "end_s", "label"):
+            short = json.loads(json.dumps(data))
+            del short["events"][1][key]
+            with self.subTest(missing=key), self.assertRaisesRegex(KeyError, key):
+                self.analyze(short)
+        inside = {
+            "low_hz": (0, 1e9, 440.5),
+            "high_hz": (-1e9, 1e9),
+            "score": (-1e12, 1e12, 0.5),
+            "channel": (0, 1.0, 10**15),
+            "source_row": (0, 10**15),
+        }
+        outside = {
+            "low_hz": (1000000001, float("nan"), "440", True),
+            "high_hz": (-1000000001, 10**400),
+            "score": (1000000000001, float("inf"), [1]),
+            "channel": (-1, 1.5, 10**15 + 1, "1", True),
+            "source_row": (-1, 0.5, 10**400),
+        }
+        for good, cases in ((True, inside), (False, outside)):
+            for key, values in cases.items():
+                for value in values:
+                    changed = json.loads(json.dumps(data))
+                    changed["events"][2][key] = value
+                    with self.subTest(key=key, value=str(value)[:20]):
+                        if good:
+                            self.assertEqual(self.analyze(changed), example_output(self.NAME))
+                        else:
+                            with self.assertRaisesRegex(ValueError, f"event 3: {key} must be"):
+                                self.analyze(changed)
 
     def test_a_shared_onset_does_not_count(self):
         # Both start at 0. The second branch overwrites the flag, so neither
@@ -264,6 +471,7 @@ class TimeShiftSurrogateTests(InputCheckTests):
             for direction, row in zip(output["directions"], rows):
                 self.assertEqual(direction["observed"], int(row["observed"]))
                 self.assertEqual(direction["p_value"], float(row["p"]))
+                self.assertEqual(direction["p_value_less"], float(row["p_less"]))
                 self.assertEqual(direction["expected"], float(row["expected"]))
 
     def test_the_same_events_in_any_order_agree(self):
@@ -301,19 +509,19 @@ class TimeShiftSurrogateTests(InputCheckTests):
         self.assertEqual(analyze(pair)["resamples"], 1)
         self.assertEqual(analyze(dict(pair, resamples=5000))["resamples"], 5000)
         self.assertEqual(analyze(dict(pair, resamples=1.0))["resamples"], 1)
-        for value in (0, 5001, 1.5, True, "4"):
+        for value in (0, 5001, 1.5, True, "4", 10**400):
             with self.subTest(resamples=value):
                 with self.assertRaises(ValueError):
                     analyze(dict(pair, resamples=value))
         for value in (0, 2**32 - 1, 1.0):
             self.assertEqual(analyze(dict(pair, seed=value))["seed"], int(value))
-        for value in (-1, 2**32, 0.5, True):
+        for value in (-1, 2**32, 0.5, True, 10**400):
             with self.subTest(seed=value):
                 with self.assertRaises(ValueError):
                     analyze(dict(pair, seed=value))
         for value in (1e-6, 0.5, 0.25):
             self.assertEqual(analyze(dict(pair, alpha=value))["alpha"], float(Fraction(str(value))))
-        for value in (1e-7, 0.5000001, 1, 0, True, "0.25"):
+        for value in (1e-7, 0.5000001, 1, 0, True, "0.25", 10**400, float("nan")):
             with self.subTest(alpha=value):
                 with self.assertRaises(ValueError):
                     analyze(dict(pair, alpha=value))
@@ -327,6 +535,14 @@ class TimeShiftSurrogateTests(InputCheckTests):
         self.assertEqual(analyze(wide)["end"], 1e10)
         with self.assertRaises(ValueError):
             analyze(timing((("a", 0, 1), ("b", 1e10, 1e10 + 1)), end=1e10 + 1))
+        for value in (10**400, -(10**400), float("inf"), float("nan")):
+            for data in (
+                dict(pair, end=value),
+                timing((("a", 0, 1), ("b", 2, value))),
+                timing((("a", value, 1), ("b", 2, 3))),
+            ):
+                with self.assertRaisesRegex(ValueError, "must be a time from -1e10 to 1e10"):
+                    analyze(data)
         with self.assertRaises(ValueError):
             analyze(timing((("a", -1e10 - 1, -1e10), ("b", 0, 1)), start=-1e10 - 1))
         # Halves of these whole numbers are exact in a float.
@@ -366,7 +582,7 @@ class TimeShiftSurrogateTests(InputCheckTests):
             analyze(timing((("a", 0, 1), ("a", 2, 3))))
         with self.assertRaisesRegex(ValueError, "overlapping"):
             analyze(timing((("a", 0, 3), ("a", 2, 4), ("b", 6, 7))))
-        with self.assertRaisesRegex(ValueError, "end must be after start"):
+        with self.assertRaisesRegex(ValueError, "end_s must be after start_s"):
             analyze(timing((("a", 2, 2), ("b", 4, 5))))
         with self.assertRaisesRegex(ValueError, "start is after"):
             analyze(timing((("a", 0, 1), ("b", 2, 3)), start=1))
@@ -376,8 +592,8 @@ class TimeShiftSurrogateTests(InputCheckTests):
             analyze(timing((("a", 0, 1), ("b", 2, 3)), start=5, end=4))
         # Abutting songs are a gap of 0, which the package allows.
         self.assertEqual(
-            analyze(timing((("a", 0, 2), ("a", 2, 4), ("b", 6, 7)), end=10))["outcome"],
-            "finding",
+            analyze(timing((("a", 0, 2), ("a", 2, 4), ("b", 6, 7)), end=10))["individuals"],
+            [{"individual": "a", "songs": 2}, {"individual": "b", "songs": 1}],
         )
         with self.assertRaisesRegex(ValueError, "2 to 400"):
             analyze(dict(pair, events=[]))
@@ -407,7 +623,7 @@ class TimeShiftSurrogateTests(InputCheckTests):
 
     def test_a_space_or_a_soft_hyphen_is_named_in_the_error(self):
         for label in ("a ", "\u00ad"):
-            what = "event 1: individual"
+            what = "event 1: label"
             with self.subTest(label=label):
                 message = fault_text(what, label)
                 with self.assertRaises(ValueError) as caught:
@@ -472,7 +688,7 @@ class TimeShiftSurrogateTests(InputCheckTests):
         for _ in range(100000):
             deep = [deep]
         data = example_input(self.NAME)
-        data["events"][0]["individual"] = deep
+        data["events"][0]["label"] = deep
         with self.assertRaises(ValueError):
             self.analyze(data)
 

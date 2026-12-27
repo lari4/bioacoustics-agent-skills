@@ -6,6 +6,7 @@ the helper's stdout. The scaffold is in tests/test_input_checks.py.
 
 import json
 import tempfile
+import time
 import unicodedata
 from pathlib import Path
 
@@ -198,6 +199,86 @@ class GroupedSplitDesignTests(InputCheckTests):
         self.assertEqual([group["fold"] for group in first["groups"]], [1, 0, 0, 1])
         self.assertEqual([group["fold"] for group in second["groups"]], [0, 1, 1, 0])
 
+    def folds_of(self, counts, n_splits):
+        """Return the fold of each group. counts are one row of records for
+        each label, for each group."""
+        records = [
+            {"individual": f"g{group}", "label": f"l{label}"}
+            for group, row in enumerate(counts)
+            for label, number in enumerate(row)
+            for _ in range(number)
+        ]
+        output = self.analyze(
+            {"factors": ["individual"], "label": "label", "n_splits": n_splits, "seed": 1, "records": records}
+        )
+        return [group["fold"] for group in output["groups"]], output
+
+    def test_the_score_divides_by_the_class_and_takes_the_root(self):
+        # By hand. Three folds, class totals 9 and 6. The squared deviations
+        # of the groups are 8, 1/2, 2 and 0, so the order is 0, 2, 1, 3 for
+        # every seed. Group 0 (5, 1) goes to fold 0. Group 2 (0, 2) scores
+        # the same on folds 1 and 2 and goes to fold 1. Group 1 (3, 2) goes to
+        # fold 2: class counts 5, 0, 3 and 1, 2, 2 spread least.
+        # Group 3 (1, 1) then has, with s = sqrt(6)/3 = 0.8165:
+        #   fold 0: 6, 0, 3 and 2, 2, 2: (3s / 9 + 0) / 2 = 0.1361
+        #   fold 1: 5, 1, 3 and 1, 3, 2: (2s / 9 + s / 6) / 2 = 0.1588
+        #   fold 2: 5, 0, 4 and 1, 2, 3: (2.1602 / 9 + s / 6) / 2 = 0.1880
+        # so it goes to fold 0. Without the class totals folds 0 and 1 tie at
+        # 3s / 2 and fold 1 holds fewer records. Without the root fold 0 has
+        # 6/81 = 0.0741 and fold 1 has 8/243 + 2/108 = 0.0514. Either fault
+        # puts it on fold 1.
+        folds, _output = self.folds_of([(5, 1), (3, 2), (0, 2), (1, 1)], 3)
+        self.assertEqual(folds, [0, 2, 1, 0])
+
+    def test_equal_scores_are_a_tie_and_not_rounding_noise(self):
+        # Class totals 4, 6, 3 and 3. By hand, when group 2 is placed, both
+        # folds score 5/24 and hold 4 records, so the lower index wins. The
+        # sums of the 50-digit roots differ in the last digit there.
+        folds, output = self.folds_of([(2, 1, 0, 1), (2, 0, 1, 1), (0, 2, 1, 1), (0, 3, 1, 0)], 2)
+        self.assertEqual(folds, [0, 1, 0, 0])
+        self.assert_outcome(output, "finding", "test fold 1 is missing l1")
+
+    def test_only_the_first_20_missing_labels_are_listed(self):
+        # Two groups on two folds, each with labels of its own: every label is
+        # missing from one test fold and from the train side of the other. 10
+        # labels are 20 reasons, all listed. 11 are 22, so 2 are counted.
+        def split(labels):
+            rows = [("a" if i % 2 else "b", "s" + str(i % 2), f"l{i:03d}") for i in range(labels)]
+            return self.analyze(design(rows + [rows[0]]))
+
+        exact = split(10)
+        self.assertEqual(len(exact["reasons"]), 20)
+        self.assertTrue(all("missing l" in reason for reason in exact["reasons"]))
+        over = split(11)
+        self.assertEqual(len([r for r in over["reasons"] if "missing l0" in r]), 20)
+        self.assertEqual(over["reasons"][-1], "2 more missing labels are not listed here")
+        many = split(400)
+        self.assertEqual(many["reasons"][-1], "780 more missing labels are not listed here")
+        # The folds still carry every count: 800 sides without a label.
+        rows = [row for fold in many["folds"] for row in fold["labels"]]
+        zeros = sum(row[key] == 0 for row in rows for key in ("test_records", "train_records"))
+        self.assertEqual(zeros, 800)
+        self.assert_form(over)
+
+    def test_an_oversized_group_is_named_before_the_missing_labels(self):
+        rows = [("a", "s", f"l{i:02d}") for i in range(30)] + [("b", "t", "l00")]
+        reasons = self.analyze(design(rows))["reasons"]
+        self.assertIn("has 30 records, above the 16", reasons[0])
+        self.assertEqual(len(reasons), 1 + 20 + 1)
+
+    def test_an_input_over_the_bound_is_refused_before_the_work(self):
+        # 20000 groups times 10000 labels. The loop over the groups costs
+        # that product, minutes, and the refusal must not wait for it. The
+        # limit is wide: reading 20000 records takes well under a second.
+        records = [
+            {"individual": f"g{i:05d}", "label": f"l{i // 2:05d}"} for i in range(20000)
+        ]
+        data = {"factors": ["individual"], "label": "label", "n_splits": 2, "seed": 1, "records": records}
+        start = time.perf_counter()
+        with self.assertRaisesRegex(ValueError, "at most 80000"):
+            self.analyze(data)
+        self.assertLess(time.perf_counter() - start, 20)
+
     def test_both_ends_of_every_range(self):
         analyze = self.analyze
         pair = design([("a", "s1", "song"), ("b", "s2", "song")], seed=0)
@@ -261,7 +342,7 @@ class GroupedSplitDesignTests(InputCheckTests):
             )["n_splits"],
             20,
         )
-        for value in (1, 21, 2.5, True):
+        for value in (1, 21, 2.5, True, 10**400):
             with self.subTest(n_splits=value):
                 with self.assertRaises(ValueError):
                     analyze(dict(pair, n_splits=value))
@@ -269,7 +350,7 @@ class GroupedSplitDesignTests(InputCheckTests):
         for value in (0, 2**32 - 1, 1.0):
             with self.subTest(seed=value):
                 self.assertEqual(analyze(dict(pair, seed=value))["seed"], int(value))
-        for value in (-1, 2**32, 1.5, True):
+        for value in (-1, 2**32, 1.5, True, 10**400):
             with self.subTest(seed=value):
                 with self.assertRaises(ValueError):
                     analyze(dict(pair, seed=value))

@@ -9,8 +9,14 @@
   "end": 20.0,
   "alpha": 0.25,
   "individuals": [
-    {"individual": "a", "songs": 2},
-    {"individual": "b", "songs": 1}
+    {
+      "individual": "a",
+      "songs": 2
+    },
+    {
+      "individual": "b",
+      "songs": 1
+    }
   ],
   "directions": [
     {
@@ -18,14 +24,16 @@
       "reference": "b",
       "observed": 1,
       "expected": 0.25,
-      "p_value": 0.25
+      "p_value": 0.25,
+      "p_value_less": 1.0
     },
     {
       "target": "b",
       "reference": "a",
       "observed": 1,
       "expected": 0.25,
-      "p_value": 0.25
+      "p_value": 0.25,
+      "p_value_less": 1.0
     }
   ]
 }

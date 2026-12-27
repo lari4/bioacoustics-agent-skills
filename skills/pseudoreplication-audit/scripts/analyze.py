@@ -1,7 +1,6 @@
 """Name the independent unit and the effective sample size of nested observations."""
 
 import json
-import math
 import sys
 import unicodedata
 from fractions import Fraction
@@ -63,20 +62,19 @@ def fields_of(obj, what):
 def response_value(value, what):
     # 0, or at least 1e-6 and at most 1e6 in size. N <= 1e5 such responses keep
     # every sum of squares at most 4e17, so the quotients below fit in a float.
-    ok = type(value) in (int, float) and math.isfinite(value)
-    ok = ok and (value == 0 or 1e-6 <= abs(value) <= 1e6)
+    ok = type(value) in (int, float) and (value == 0 or 1e-6 <= abs(value) <= 1e6)
     check(ok, f"{what} must be 0 or from 1e-6 to 1e6 in size")
     return Fraction(str(value))
 
 
 def bounded(value, what, low, high):
-    ok = type(value) in (int, float) and math.isfinite(value) and low <= value <= high
+    ok = type(value) in (int, float) and low <= value <= high
     check(ok, f"{what} must be a number from {low} to {high}")
     return Fraction(str(value))
 
 
 def whole(value, what, low, high):
-    ok = type(value) in (int, float) and math.isfinite(value)
+    ok = type(value) in (int, float)
     check(ok and value % 1 == 0 and low <= value <= high, f"{what} must be a whole number from {low} to {high}")
     return int(value)
 

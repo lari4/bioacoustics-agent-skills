@@ -1,7 +1,6 @@
 """Test whether one animal begins during another's songs more often than timing surrogates."""
 
 import json
-import math
 import random
 import sys
 import unicodedata
@@ -21,6 +20,9 @@ DEFAULT_RESAMPLES = 1000
 # 1000 resamples of two singers with 10 songs each. The overlap loops are that product.
 MAX_WORK = 100000
 TIME_LIMIT = 10**10
+# The optional keys of the shared event format, which take no part in the test.
+SIZES = {"low_hz": 10**9, "high_hz": 10**9, "score": 10**12}
+WHOLES = ("channel", "source_row")
 
 
 def check(ok, message):
@@ -67,13 +69,14 @@ def fields_of(obj, what):
     return found
 
 
-def finite(value):
-    return type(value) in (int, float) and math.isfinite(value)
+def numeric(value):
+    """NaN and infinity are numbers here. Every range below refuses them."""
+    return type(value) in (int, float)
 
 
 def whole(value, what, low, high):
     check(
-        finite(value) and value % 1 == 0 and low <= value <= high,
+        numeric(value) and value % 1 == 0 and low <= value <= high,
         f"{what} must be a whole number from {low} to {high}",
     )
     return int(value)
@@ -85,7 +88,7 @@ def fraction_of(value):
 
 
 def moment(value, what):
-    check(finite(value) and abs(value) <= TIME_LIMIT, f"{what} must be a time from -1e10 to 1e10 seconds")
+    check(numeric(value) and abs(value) <= TIME_LIMIT, f"{what} must be a time from -1e10 to 1e10 seconds")
     return fraction_of(value)
 
 
@@ -113,26 +116,41 @@ def read(d):
     resamples = DEFAULT_RESAMPLES if resamples is None else whole(resamples, "resamples", 1, 5000)
     alpha = optional(found, "alpha")
     if alpha is not None:
-        check(finite(alpha) and 1e-6 <= alpha <= 0.5, "alpha must be a number from 1e-6 to 0.5")
+        check(numeric(alpha) and 1e-6 <= alpha <= 0.5, "alpha must be a number from 1e-6 to 0.5")
         alpha = fraction_of(alpha)
     rows = found["events"]
     check(isinstance(rows, list) and 2 <= len(rows) <= 400, "events must be a list of 2 to 400 objects")
     events = []
+    recordings = set()
     for number, row in enumerate(rows, 1):
         cells = fields_of(row, f"event {number}")
-        for key in ("individual", "start", "end"):
+        for key in ("recording", "start_s", "end_s", "label"):
             if key not in cells:
                 raise KeyError(key)
-        name = need_text(cells["individual"], f"event {number}: individual")
-        start = moment(cells["start"], f"event {number}: start")
-        end = moment(cells["end"], f"event {number}: end")
-        check(end > start, f"event {number}: end must be after start")
+        recordings.add(need_text(cells["recording"], f"event {number}: recording"))
+        name = need_text(cells["label"], f"event {number}: label")
+        start = moment(cells["start_s"], f"event {number}: start_s")
+        end = moment(cells["end_s"], f"event {number}: end_s")
+        check(end > start, f"event {number}: end_s must be after start_s")
+        for key, size in SIZES.items():
+            value = cells.get(key)
+            ok = value is None or numeric(value) and abs(value) <= size
+            check(ok, f"event {number}: {key} must be a number, at most {size} in size")
+        for key in WHOLES:
+            if cells.get(key) is not None:
+                whole(cells[key], f"event {number}: {key}", 0, 10**15)
         events.append((name, start, end))
-    apart([name for name, _start, _end in events], "individual")
+    apart(recordings, "recording")
+    check(
+        len(recordings) == 1,
+        f"events must come from one recording, not {len(recordings)}: "
+        "their times count from the start of it",
+    )
+    apart([name for name, _start, _end in events], "label")
     grouped = {}
     for name, start, end in events:
         grouped.setdefault(name, []).append((start, end))
-    check(len(grouped) == 2, "events must name exactly 2 individuals")
+    check(len(grouped) == 2, "the labels of events must name exactly 2 individuals")
     animals = []
     for name in sorted(grouped):
         songs = sorted(grouped[name])
@@ -245,7 +263,7 @@ def analyze(d):
             surrogates[name].append(place(song_lengths, gap_lengths, start))
     observed_songs = {name: songs for name, songs, _lengths, _gaps in animals}
     directions = []
-    reasons = []
+    findings, unknown = [], []
     names = [name for name, _songs, _lengths, _gaps in animals]
     for target, reference in ((names[0], names[1]), (names[1], names[0])):
         obs_count, obs_duration = directed(observed_songs[target], observed_songs[reference])
@@ -256,16 +274,24 @@ def analyze(d):
             stats.append(count if statistic == "count" else duration)
         hits = sum(stat >= observed for stat in stats)
         p = Fraction(hits, resamples)
+        # The other tail has a count of its own. Surrogates that tie with the
+        # observed value are in both, so 1 - p is not the share at or below it.
+        p_less = Fraction(sum(stat <= observed for stat in stats), resamples)
         mean = sum((Fraction(stat) for stat in stats), Fraction(0)) / resamples
+        if alpha is not None and p == p_less == 1:
+            unknown.append(
+                f"every surrogate of {target} against {reference} equals the observed "
+                "value, so this direction was not decided"
+            )
         if alpha is not None and p < alpha:
-            reasons.append(
+            findings.append(
                 f"{target} overlaps {reference} more than chance: "
                 f"p {shown(p)} is below alpha {shown(alpha)}"
             )
-        if alpha is not None and p > 1 - alpha:
-            reasons.append(
+        if alpha is not None and p_less < alpha:
+            findings.append(
                 f"{target} overlaps {reference} less than chance: "
-                f"p {shown(p)} is above 1 - alpha {shown(1 - alpha)}"
+                f"p {shown(p_less)} is below alpha {shown(alpha)}"
             )
         directions.append(
             {
@@ -274,16 +300,14 @@ def analyze(d):
                 "observed": int(observed) if statistic == "count" else float(observed),
                 "expected": float(mean),
                 "p_value": float(p),
+                "p_value_less": float(p_less),
             }
         )
     if alpha is None:
-        reasons.append("no alpha was declared")
-        outcome = "undetermined"
-    else:
-        outcome = "finding" if reasons else "pass"
+        unknown.append("no alpha was declared")
     return {
-        "outcome": outcome,
-        "reasons": reasons,
+        "outcome": "finding" if findings else "undetermined" if unknown else "pass",
+        "reasons": findings + unknown,
         "method": method,
         "statistic": statistic,
         "resamples": resamples,

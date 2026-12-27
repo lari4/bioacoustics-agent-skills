@@ -118,6 +118,25 @@ class PseudoreplicationAuditTests(InputCheckTests):
         self.assertEqual(output["cluster_size_mean"], 2.0)
         self.assertEqual(output["top_share"], 0.5)
 
+    def test_unequal_units_use_n0_and_not_the_mean_size(self):
+        # By hand. a is 0, 2, 1, 5 (mean 2), b is 4, 7 (mean 11/2), c is 3.
+        # N = 7, k = 3, the sum is 22.
+        # SSA = 8^2/4 + 11^2/2 + 3^2 - 22^2/7 = 171/2 - 484/7 = 229/14.
+        # SSW = (4 + 0 + 1 + 9) + 2 * (3/2)^2 = 37/2.
+        # MSA = 229/28, MSW = (37/2) / 4 = 37/8.
+        # n0 = (1/2) * (7 - (16 + 4 + 1) / 7) = 2, below N/k = 7/3.
+        # ICC = (229/28 - 37/8) / (229/28 + 37/8) = (458 - 259) / (458 + 259)
+        #     = 199/717. With 7/3 in place of n0 it would be 0.2477.
+        # Design effect = 1 + (7/3 - 1) * 199/717 = 2947/2151, and
+        # effective_n = 7 * 2151/2947 = 2151/421.
+        rows = [("a", 0), ("a", 2), ("a", 1), ("a", 5), ("b", 4), ("b", 7), ("c", 3)]
+        output = run(self.NAME, **rows_of(rows, test_n=3, max_top_share=0.6, min_effective_n=5))
+        self.assert_outcome(output, "pass")
+        self.assertEqual(output["group_size_n0"], 2.0)
+        self.assertEqual(output["icc"], float(Fraction(199, 717)))
+        self.assertEqual(output["design_effect"], float(Fraction(2947, 2151)))
+        self.assertEqual(output["effective_n"], float(Fraction(2151, 421)))
+
     def test_repeatability_of_zero_leaves_the_design_effect_at_one(self):
         # By hand. a is 0, 2 (mean 1) and b is 0, 0 (mean 0). Grand mean 1/2.
         # SSA = 2 * (1/2)^2 + 2 * (1/2)^2 = 1. SSW = 1 + 1 = 2.
@@ -433,6 +452,9 @@ class PseudoreplicationAuditTests(InputCheckTests):
             math.nextafter(-1e-6, 0),
             math.nextafter(1e6, math.inf),
             math.nextafter(-1e6, -math.inf),
+            10**400,
+            math.inf,
+            math.nan,
         )
         for value in outside_responses:
             with self.subTest(response=value):
@@ -474,8 +496,8 @@ class PseudoreplicationAuditTests(InputCheckTests):
             analyze(dict(rows_of([("a", 1)]), levels=[f"L{i}" for i in range(1, 10)]))
         base = rows_of([("a", 1), ("b", 2)])
         for key, inside, outside in (
-            ("max_top_share", (1e-6, 1), (math.nextafter(1e-6, 0), math.nextafter(1.0, 2.0))),
-            ("min_effective_n", (1e-6, 1e15), (math.nextafter(1e-6, 0), 10**15 + 1)),
+            ("max_top_share", (1e-6, 1), (math.nextafter(1e-6, 0), math.nextafter(1.0, 2.0), 10**400)),
+            ("min_effective_n", (1e-6, 1e15), (math.nextafter(1e-6, 0), 10**15 + 1, 10**400, math.nan)),
         ):
             for value in inside:
                 with self.subTest(key=key, value=value):
@@ -488,7 +510,7 @@ class PseudoreplicationAuditTests(InputCheckTests):
             with self.subTest(test_n=value):
                 output = analyze(dict(base, test_n=value, max_top_share=1, min_effective_n=1))
                 self.assertEqual(output["test_n"], int(value))
-        for value in (0, 10**15 + 1, 6.5, 1.5, True, False):
+        for value in (0, 10**15 + 1, 6.5, 1.5, True, False, 10**400):
             with self.subTest(test_n=value):
                 with self.assertRaises(ValueError):
                     analyze(dict(base, test_n=value))

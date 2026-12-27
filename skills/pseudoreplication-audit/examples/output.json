@@ -5,7 +5,10 @@
   ],
   "unit": "individual",
   "level_counts": [
-    {"level": "individual", "count": 3}
+    {
+      "level": "individual",
+      "count": 3
+    }
   ],
   "observation_count": 6,
   "unit_count": 3,
@@ -14,7 +17,9 @@
   "icc": 1.0,
   "design_effect": 2.0,
   "effective_n": 3.0,
-  "top_unit": ["a"],
+  "top_unit": [
+    "a"
+  ],
   "top_count": 3,
   "top_share": 0.5,
   "test_n": 6

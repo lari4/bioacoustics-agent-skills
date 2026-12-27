@@ -18,6 +18,8 @@ JOINERS = {0x200C: None, 0x200D: None}
 # 2 * 2 * 1 * 20000, so the largest record list still fits two folds and one label.
 MAX_WORK = 80000
 PRECISION = 50
+SCORE_STEP = Decimal(1).scaleb(-40)
+LISTED = 20  # The missing labels that the reasons name. The rest are counted.
 
 
 def check(ok, message):
@@ -171,6 +173,8 @@ def mean_std(fold_counts, totals):
 
     The caller sets decimal precision to 50. The std is the square root of
     the mean squared deviation, which is np.std with its default ddof of 0.
+    The mean is rounded to 40 decimals: equal scores can differ in the last
+    digits of the roots, and that noise must not decide a tie.
     """
     folds = len(fold_counts)
     score = Decimal(0)
@@ -180,7 +184,7 @@ def mean_std(fold_counts, totals):
         var = sum(((prop - mean) ** 2 for prop in props), Fraction(0)) / folds
         if var:
             score += (Decimal(var.numerator) / Decimal(var.denominator)).sqrt()
-    return score / len(totals)
+    return (score / len(totals)).quantize(SCORE_STEP)
 
 
 def permute(rng, order):
@@ -200,6 +204,18 @@ def analyze(d):
     totals = [0] * len(label_names)
     for _values, label in records:
         totals[label_at[label]] += 1
+    # Before the loop below, which costs groups times labels.
+    if n_splits > len(grouped):
+        raise ValueError(f"n_splits {n_splits} is greater than the {len(grouped)} groups")
+    if all(n_splits > count for count in totals):
+        raise ValueError(
+            f"n_splits {n_splits} is greater than the number of records of every label"
+        )
+    check(
+        n_splits * n_splits * len(label_names) * len(grouped) <= MAX_WORK,
+        "n_splits squared times the number of labels times the number of groups "
+        "must be at most 80000",
+    )
     groups = []
     ordered_factors = sorted(factors)
     for indexes in grouped:
@@ -228,17 +244,6 @@ def analyze(d):
             }
         )
     groups.sort(key=lambda group: group["key"])
-    if n_splits > len(groups):
-        raise ValueError(f"n_splits {n_splits} is greater than the {len(groups)} groups")
-    if all(n_splits > count for count in totals):
-        raise ValueError(
-            f"n_splits {n_splits} is greater than the number of records of every label"
-        )
-    check(
-        n_splits * n_splits * len(label_names) * len(groups) <= MAX_WORK,
-        "n_splits squared times the number of labels times the number of groups "
-        "must be at most 80000",
-    )
     order = permute(random.Random(seed), range(len(groups)))
     order.sort(key=lambda index: groups[index]["spread"], reverse=True)
     fold_counts = [[0] * len(label_names) for _ in range(n_splits)]
@@ -282,6 +287,7 @@ def analyze(d):
             }
         )
     folds = []
+    missing = []
     for fold in range(n_splits):
         rows = []
         for label, total in zip(label_names, totals):
@@ -290,9 +296,9 @@ def analyze(d):
                 {"label": label, "test_records": test, "train_records": total - test}
             )
             if test == 0:
-                reasons.append(f"test fold {fold} is missing {label}")
+                missing.append(f"test fold {fold} is missing {label}")
             if total - test == 0:
-                reasons.append(f"train side of fold {fold} is missing {label}")
+                missing.append(f"train side of fold {fold} is missing {label}")
         folds.append(
             {
                 "fold": fold,
@@ -301,6 +307,10 @@ def analyze(d):
                 "labels": rows,
             }
         )
+    if len(missing) > LISTED:
+        rest = f"{len(missing) - LISTED} more missing labels are not listed here"
+        missing = missing[:LISTED] + [rest]
+    reasons += missing
     return {
         "outcome": "finding" if reasons else "pass",
         "reasons": reasons,

@@ -143,6 +143,7 @@ WORKED = [
     ("ann", "control", [0, 2]),
     ("bee", "control", [2]),
     ("cy", "playback", [4, 8]),
+    ("dee", "playback", [6]),
 ]
 
 
@@ -151,7 +152,8 @@ class ClusteredResamplingInferenceTests(InputCheckTests):
 
     NAME = "clustered-resampling-inference"
     OUTPUT_KEYS = (
-        "outcome reasons cluster_count observation_count label_low label_high "
+        "outcome reasons cluster_count cluster_count_low cluster_count_high "
+        "observation_count label_low label_high "
         "observed_difference cluster_interval naive_interval cluster_p naive_p "
         "defined_cluster_resamples defined_naive_resamples resamples seed "
         "interval min_clusters alpha"
@@ -164,49 +166,41 @@ class ClusteredResamplingInferenceTests(InputCheckTests):
         self.assertEqual(module(self.NAME)["__doc__"], SUMMARY)
 
     def test_worked_example(self):
-        # By hand. Control values 0, 2 and 2, mean 4/3. Playback values 4 and
-        # 8, mean 6. Difference 6 - 4/3 = 14/3.
-        # The first cluster resample of seed 1 draws ann, cy and cy, checked
-        # by replaying random.Random(1) below. Control is 0 and 2, mean 1.
-        # Playback is 4, 8, 4 and 8, mean 6. Difference 5.
-        # One resample is only control and is dropped. The other two equal
-        # 14/3. Sorted defined values: 14/3, 14/3, 5. Level 0.5, three values,
-        # tail share 1/4, integer part of 3/4 is 0, so the interval is the
-        # first and the last: 14/3 to 5.
-        # One of four cluster permutations has absolute difference at least
-        # 14/3, so cluster_p = (1 + 1) / 5 = 2/5. The naive interval and
-        # naive_p come from the same replay.
-        data = example_input(self.NAME)
-        output = run(self.NAME, **data)
-        played = replay(WORKED, seed=1, resamples=4, level=0.5)
-        self.assertEqual(played["observed"], Fraction(14, 3))
-        self.assertEqual(played["cluster_stats"][0], Fraction(5))
-        self.assertIsNone(played["cluster_stats"][1])
-        self.assertEqual(played["cluster_span"], (Fraction(14, 3), Fraction(5)))
-        self.assertEqual(played["naive_span"], (Fraction(8, 3), Fraction(22, 3)))
-        self.assertEqual(played["cluster_p"], Fraction(2, 5))
-        self.assertEqual(played["naive_p"], Fraction(3, 5))
-        # The first naive resample draws observations 3, 0, 2, 3 and 1 of the
-        # sorted list (control 0, control 2, control 2, playback 4, playback
-        # 8): playback 4, control 0, control 2, playback 4, control 2.
-        # Control mean 4/3, playback mean 4, difference 4 - 4/3 = 8/3, the
-        # lower end of the naive interval.
-        self.assertEqual(played["naive_stats"][0], Fraction(8, 3))
+        # By hand. Control values 0, 2 and 2, mean 4/3. Playback values 4, 8
+        # and 6, mean 6. Difference 6 - 4/3 = 14/3.
+        # The cluster resamples of seed 5, by the indexes below: cy, cy, dee,
+        # dee (no control, dropped); cy, dee, ann, bee (all, 14/3); dee, cy,
+        # dee, ann (control mean 1, playback 6, 4, 8, 6, mean 6, so 5); bee,
+        # ann, cy, cy (4/3 and 6, 14/3). Sorted 14/3, 14/3, 5, tail share
+        # 1/4, integer part of 3/4 is 0: 14/3 to 5.
+        # The naive resamples of 0, 2, 2, 4, 8, 6 by index: 0 1 1 5 4 0 is
+        # 7 - 1 = 6; 4 0 3 0 0 5 is 6 - 0 = 6; 1 1 5 5 1 5 is 6 - 2 = 4;
+        # 3 4 1 5 4 5 is 32/5 - 2 = 22/5. The integer part of 4/4 is 1: the
+        # second and the third of 4, 22/5, 6, 6.
+        # No permutation of either kind reaches 14/3, so both p are 1/5.
+        rng = random.Random(5)
+        drawn = [[draw_index(rng, 4) for _ in range(4)] for _ in range(4)]
+        self.assertEqual(drawn, [[2, 2, 3, 3], [2, 3, 0, 1], [3, 2, 3, 0], [1, 0, 2, 2]])
+        drawn = [[draw_index(rng, 6) for _ in range(6)] for _ in range(4)]
+        self.assertEqual(
+            drawn,
+            [[0, 1, 1, 5, 4, 0], [4, 0, 3, 0, 0, 5], [1, 1, 5, 5, 1, 5], [3, 4, 1, 5, 4, 5]],
+        )
+        played = replay(WORKED, seed=5, resamples=4, level=0.5)
+        self.assertEqual(
+            played["cluster_stats"], [None, Fraction(14, 3), Fraction(5), Fraction(14, 3)]
+        )
+        self.assertEqual(played["naive_stats"], [6, 6, 4, Fraction(22, 5)])
+        output = run(self.NAME, **example_input(self.NAME))
         self.assert_outcome(output, "pass")
         self.assertEqual(output["reasons"], [])
         self.assertEqual(output["observed_difference"], float(Fraction(14, 3)))
-        self.assertEqual(
-            output["cluster_interval"],
-            [float(Fraction(14, 3)), float(Fraction(5))],
-        )
-        self.assertEqual(
-            output["naive_interval"],
-            [float(Fraction(8, 3)), float(Fraction(22, 3))],
-        )
-        self.assertEqual(output["cluster_p"], float(Fraction(2, 5)))
-        self.assertEqual(output["naive_p"], float(Fraction(3, 5)))
+        self.assertEqual(output["cluster_interval"], [float(Fraction(14, 3)), 5.0])
+        self.assertEqual(output["naive_interval"], [4.4, 6.0])
+        self.assertEqual(output["cluster_p"], 0.2)
+        self.assertEqual(output["naive_p"], 0.2)
         self.assertEqual(output["defined_cluster_resamples"], 3)
-        self.assertEqual(output["defined_naive_resamples"], 3)
+        self.assertEqual(output["defined_naive_resamples"], 4)
         self.assertEqual(output, example_output(self.NAME))
 
     def test_order_does_not_change_the_result(self):
@@ -221,39 +215,140 @@ class ClusteredResamplingInferenceTests(InputCheckTests):
                 {"values": [8, 4], "label": "playback", "name": "cy"},
                 {"name": "ann", "values": [2, 0], "label": "control"},
                 {"label": "control", "name": "bee", "values": [2]},
+                {"label": "playback", "values": [6], "name": "dee"},
             ],
         }
         self.assertEqual(self.analyze(data), self.analyze(shuffled))
 
     def test_a_low_cluster_count_and_disagreeing_p_values_are_findings(self):
-        low = run(self.NAME, **clusters_of(WORKED, resamples=4, min_clusters=4, alpha=0.25))
-        self.assert_outcome(low, "finding", "cluster_count 3 is below min_clusters 4")
+        low = run(
+            self.NAME, **clusters_of(WORKED, seed=5, resamples=4, min_clusters=5, alpha=0.25)
+        )
+        self.assert_outcome(low, "finding", "cluster_count 4 is below min_clusters 5")
         self.assertEqual(len(low["reasons"]), 1)
-        # cluster_p is 2/5 and naive_p is 3/5. 2/5 is below 0.5 and 3/5 is not.
-        split = run(self.NAME, **clusters_of(WORKED, resamples=4, min_clusters=2, alpha=0.5))
+        # Seed 1: one of four cluster permutations reaches 14/3, the observed
+        # labels themselves, so cluster_p is 2/5. No observation permutation
+        # does, so naive_p is 1/5.
+        split = run(self.NAME, **clusters_of(WORKED, resamples=4, min_clusters=2, alpha=0.25))
         self.assert_outcome(
             split,
             "finding",
-            "cluster_p 0.400000 is below alpha 0.500000 and naive_p 0.600000 is not below",
+            "cluster_p 0.400000 is not below alpha 0.250000 and naive_p 0.200000 is below",
         )
         self.assertEqual(len(split["reasons"]), 1)
 
+    def test_a_p_value_equal_to_alpha_is_not_below_it(self):
+        # Seed 1 has cluster_p 2/5 and naive_p 1/5: at alpha 0.4 only the
+        # naive one is below. Seed 0 has 4/5 and 2/5: at 0.4 neither is.
+        first = run(self.NAME, **clusters_of(WORKED, resamples=4, min_clusters=2, alpha=0.4))
+        self.assertEqual((first["cluster_p"], first["naive_p"]), (0.4, 0.2))
+        self.assert_outcome(first, "finding", "cluster_p 0.400000 is not below alpha 0.400000")
+        second = run(
+            self.NAME, **clusters_of(WORKED, seed=0, resamples=4, min_clusters=2, alpha=0.4)
+        )
+        self.assertEqual((second["cluster_p"], second["naive_p"]), (0.8, 0.4))
+        self.assert_outcome(second, "pass")
+
+    def test_too_few_resamples_for_alpha_is_undetermined(self):
+        # The smallest p-value of 4 resamples is 1/5. Equal to alpha is not
+        # below it, so no data could give a p-value below 0.2.
+        for alpha, outcome in ((0.2, "undetermined"), (0.21, "pass"), (0.05, "undetermined")):
+            output = run(
+                self.NAME,
+                **clusters_of(WORKED, seed=5, resamples=4, min_clusters=2, alpha=alpha),
+            )
+            with self.subTest(alpha=alpha):
+                self.assertEqual((output["cluster_p"], output["naive_p"]), (0.2, 0.2))
+                self.assert_outcome(output, outcome)
+                self.assertEqual(
+                    output["reasons"],
+                    []
+                    if outcome == "pass"
+                    else [
+                        "the smallest p-value of 4 resamples, 0.200000, is not below "
+                        f"alpha {alpha:.6f}, so the p-values were not judged"
+                    ],
+                )
+        # The bound on the product forces it: 13200 observations allow 15.
+        rows = [
+            (f"c{i:02d}", "control" if i < 6 else "playback", [i % 3 + (i >= 6)] * 1100)
+            for i in range(12)
+        ]
+        large = run(self.NAME, **clusters_of(rows, resamples=15, min_clusters=2, alpha=0.05))
+        self.assertNotEqual(large["outcome"], "pass")
+        self.assertTrue(any("smallest p-value of 15" in r for r in large["reasons"]))
+
+    def test_a_label_with_one_cluster_is_not_compared(self):
+        # Every resample that keeps both labels holds a and b once or more,
+        # so its difference is the observed one: by hand 6 - 2 = 4, and
+        # 106/3 - 103/3 = 1. The interval has width 0 and excludes 0. In the
+        # second table the naive interval includes 0, and that disagreement
+        # is no finding, because nothing varied between clusters.
+        for low, high, difference_ in (([1, 2, 3], [4, 5, 9], 4), ([1, 2, 100], [0, 1, 105], 1)):
+            output = run(
+                self.NAME,
+                **clusters_of(
+                    [("a", "control", low), ("b", "playback", high)],
+                    interval=0.95,
+                    min_clusters=2,
+                    alpha=0.05,
+                ),
+            )
+            with self.subTest(high=high):
+                self.assertEqual(output["cluster_interval"], [difference_, difference_])
+                self.assert_outcome(output, "undetermined")
+                self.assertEqual(
+                    output["reasons"],
+                    [
+                        f"label {label} has 1 cluster, so the cluster interval holds no "
+                        "variance between its clusters and was not compared"
+                        for label in ("control", "playback")
+                    ],
+                )
+        self.assertLess(output["naive_interval"][0], 0)
+        self.assertGreater(output["naive_interval"][1], 0)
+        # One label with one cluster is enough, on either side, and the total
+        # may be far above min_clusters.
+        for single, many in (("control", "playback"), ("playback", "control")):
+            rows = [("a", single, [1, 5])] + [(f"m{i}", many, [i]) for i in range(9)]
+            output = run(self.NAME, **clusters_of(rows, resamples=30, min_clusters=10, alpha=0.05))
+            counts = [output["cluster_count_low"], output["cluster_count_high"]]
+            with self.subTest(single=single):
+                self.assertEqual(counts, [1, 9] if single == "control" else [9, 1])
+                self.assertEqual(output["cluster_count"], 10)
+                self.assertNotEqual(output["outcome"], "pass")
+                self.assertTrue(any(f"label {single} has 1 cluster" in r for r in output["reasons"]))
+                self.assertFalse(any("disagree" in r for r in output["reasons"]))
+
+    def test_the_interval_leaves_out_its_tails(self):
+        # Seed 5, 200 resamples, level 0.9. Counted once outside this module
+        # and the helper: 173 cluster and 195 naive resamples keep both
+        # labels, so the lower index is the integer part of 173/20 = 8 and of
+        # 195/20 = 9. The naive differences run from 2 to 22/3, and the
+        # tenth from either end are 5/2 and 20/3.
+        played = replay(WORKED, seed=5, resamples=200, level=0.9)
+        naive = sorted(stat for stat in played["naive_stats"] if stat is not None)
+        self.assertEqual((len(naive), naive[0], naive[-1]), (195, 2, Fraction(22, 3)))
+        self.assertEqual((naive[9], naive[-10]), (Fraction(5, 2), Fraction(20, 3)))
+        output = run(self.NAME, **clusters_of(WORKED, seed=5, resamples=200, interval=0.9))
+        self.assertEqual(output["naive_interval"], [2.5, float(Fraction(20, 3))])
+        self.assertEqual(output["cluster_interval"], [4.0, 5.0])
+        self.assertEqual(output["defined_cluster_resamples"], 173)
+
     def test_intervals_disagree_when_only_the_naive_end_is_zero(self):
-        # Same draws as the worked example, with playback value 0 instead of
-        # 4 and 8. Replaying the draws: the cluster interval is -4/3 to -1,
-        # which excludes 0, and the naive interval is -4/3 to 0, which
-        # includes 0. cluster_p is 4/5 and naive_p is 1, so neither is below
-        # alpha 0.5.
+        # Replaying the draws of seed 1: the cluster interval is 1 to 8/3,
+        # which excludes 0, and the naive interval is 0 to 12/5, which
+        # includes it. Both p-values are 3/5, so neither is below alpha 0.5.
         rows = [
             ("ann", "control", [0, 2]),
             ("bee", "control", [2]),
-            ("cy", "playback", [0]),
+            ("cy", "playback", [0, 3]),
+            ("dee", "playback", [4]),
         ]
         played = replay(rows, seed=1, resamples=4, level=0.5)
-        self.assertEqual(played["cluster_span"], (Fraction(-4, 3), Fraction(-1)))
-        self.assertEqual(played["naive_span"], (Fraction(-4, 3), Fraction(0)))
-        self.assertEqual(played["cluster_p"], Fraction(4, 5))
-        self.assertEqual(played["naive_p"], Fraction(1))
+        self.assertEqual(played["cluster_span"], (Fraction(1), Fraction(8, 3)))
+        self.assertEqual(played["naive_span"], (Fraction(0), Fraction(12, 5)))
+        self.assertEqual((played["cluster_p"], played["naive_p"]), (Fraction(3, 5), Fraction(3, 5)))
         output = run(
             self.NAME,
             **clusters_of(rows, resamples=4, min_clusters=2, alpha=0.5),
@@ -261,8 +356,8 @@ class ClusteredResamplingInferenceTests(InputCheckTests):
         self.assert_outcome(
             output,
             "finding",
-            "cluster interval -1.333333 to -1.000000 and naive interval "
-            "-1.333333 to 0.000000 disagree on whether 0 is inside",
+            "cluster interval 1.000000 to 2.666667 and naive interval "
+            "0.000000 to 2.400000 disagree on whether 0 is inside",
         )
         self.assertEqual(len(output["reasons"]), 1)
         # The same disagreement is still a finding when alpha was not declared,
@@ -354,6 +449,9 @@ class ClusteredResamplingInferenceTests(InputCheckTests):
             math.nextafter(-1e6, -math.inf),
             True,
             "1",
+            10**400,
+            math.nan,
+            math.inf,
         ):
             with self.subTest(value=value):
                 with self.assertRaises(ValueError):
@@ -372,8 +470,8 @@ class ClusteredResamplingInferenceTests(InputCheckTests):
         with self.assertRaises(ValueError):
             analyze(clusters_of(many + [("zz", "control", [1])], resamples=1))
         for key, inside, outside in (
-            ("interval", (0.5, 0.99), (math.nextafter(0.5, 0), math.nextafter(0.99, 1))),
-            ("alpha", (1e-6, 1), (math.nextafter(1e-6, 0), math.nextafter(1.0, 2.0))),
+            ("interval", (0.5, 0.99), (math.nextafter(0.5, 0), math.nextafter(0.99, 1), 10**400)),
+            ("alpha", (1e-6, 1), (math.nextafter(1e-6, 0), math.nextafter(1.0, 2.0), 10**400, math.nan)),
         ):
             for value in inside:
                 with self.subTest(key=key, value=value):
@@ -385,7 +483,7 @@ class ClusteredResamplingInferenceTests(InputCheckTests):
         for value in (0, 2**32 - 1, 1.0):
             with self.subTest(seed=value):
                 self.assertEqual(analyze(dict(base, seed=value))["seed"], int(value))
-        for value in (-1, 2**32, 1.5, True):
+        for value in (-1, 2**32, 1.5, True, 10**400):
             with self.subTest(seed=value):
                 with self.assertRaises(ValueError):
                     analyze(dict(base, seed=value))
@@ -401,7 +499,7 @@ class ClusteredResamplingInferenceTests(InputCheckTests):
                     data["clusters"][0]["values"] = [1] * 5
                     data["clusters"][1]["values"] = [2] * 5
                 self.assertEqual(analyze(data)["resamples"], int(value))
-        for value in (0, 20001, 1.5, True):
+        for value in (0, 20001, 1.5, True, 10**400):
             with self.subTest(resamples=value):
                 with self.assertRaises(ValueError):
                     analyze(dict(base, resamples=value))
@@ -427,7 +525,7 @@ class ClusteredResamplingInferenceTests(InputCheckTests):
                     analyze(dict(base, min_clusters=value))["min_clusters"],
                     int(value),
                 )
-        for value in (1, 10**15 + 1, 2.5, True):
+        for value in (1, 10**15 + 1, 2.5, True, 10**400):
             with self.subTest(min_clusters=value):
                 with self.assertRaises(ValueError):
                     analyze(dict(base, min_clusters=value))

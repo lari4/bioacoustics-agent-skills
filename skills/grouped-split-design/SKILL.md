@@ -112,7 +112,9 @@ The outcomes are:
 - `finding`: some group has more records than `fold_record_limit`, or some
   test fold or its train side is missing a label that the table contains.
   The assignment is still returned. A group whose size equals the limit is
-  not above it.
+  not above it. `reasons` names every group above the limit, then the first 20
+  missing labels, and then says in one line how many more there are. `folds`
+  holds the counts of all of them.
 - `pass`: no group is above the limit, and every test fold and every train
   side contains every label.
 
@@ -154,10 +156,11 @@ Keep identifiable recordings and sensitive locations private.
   method in the same file weights folds by sample count when it does not
   shuffle, and splits the group list when it does. This helper follows the
   StratifiedGroupKFold method, not that sentence.
-- The source ties fold scores with `np.isclose`. This helper ties them only
-  when the 50-digit square roots are equal. A gap smaller than that
-  precision, or a gap that `np.isclose` would ignore, can choose a different
-  fold than scikit-learn.
+- The source ties fold scores with `np.isclose`. This helper computes a score
+  with 50 digits and ties two scores that are equal at 40 decimals, so the
+  noise in the last digits of the square roots does not choose a fold. A
+  larger gap that `np.isclose` would ignore can choose a different fold than
+  scikit-learn.
 - The source shuffles with NumPy, and only when shuffle is true. This helper
   always permutes with `random.Random(seed).random()` before the stable
   deviation sort. The seed changes the order of groups that share a

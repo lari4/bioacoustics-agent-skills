@@ -31,7 +31,9 @@ times the number of observations is at most 200000, so the default allows at
 most 200 observations. `min_clusters` is a whole number from 2 to 1e15.
 `alpha` is a number from 1e-6 to 1. Leave `min_clusters` or `alpha` out, or
 give `null`, when you have not chosen it. The helper has no minimum and no
-alpha of its own.
+alpha of its own. `min_clusters` counts the clusters of both labels
+together. A label with a single cluster is accepted, and the outcome is then
+never `pass`.
 
 Before any draw, clusters are sorted by name and the values inside a cluster
 are sorted from low to high. The result does not depend on the order in the
@@ -70,24 +72,28 @@ python3 scripts/analyze.py examples/input.json
 
 The result in `examples/output.json` has `outcome` equal to `pass`. The
 example is invented. In name order the clusters are ann with control values
-0 and 2, bee with control value 2, and cy with playback values 4 and 8.
-`seed` is 1, `resamples` is 4, `interval` is 0.5, `min_clusters` is 2 and
+0 and 2, bee with control value 2, cy with playback values 4 and 8, and dee
+with playback value 6. `seed` is 5, `resamples` is 4, `interval` is 0.5, `min_clusters` is 2 and
 `alpha` is 0.25.
 
 By hand, the control mean is (0 + 2 + 2) / 3 = 4/3 and the playback mean is
-(4 + 8) / 2 = 6, so the difference is 14/3. The first cluster resample of
-seed 1 draws ann, cy and cy. Control is then 0 and 2, mean 1, and playback
-is 4, 8, 4 and 8, mean 6, so the difference is 5. One later resample draws
-only control and is dropped. The other two equal 14/3. The three defined
-differences sorted are 14/3, 14/3 and 5. At level 0.5 the tail share is 1/4,
-the integer part of (1/4) * 3 is 0, and the interval is the first and the
-last defined value, 14/3 to 5. The naive interval, from resampling the five
-observations, is 8/3 to 22/3. Both stand above 0.
+(4 + 8 + 6) / 3 = 6, so the difference is 14/3. The first cluster resample of
+seed 5 draws cy, cy, dee and dee. It has no control and is dropped. The
+second draws each cluster once, 14/3. The third draws dee, cy, dee and ann:
+control is 0 and 2, mean 1, and playback is 6, 4, 8 and 6, mean 6, so the
+difference is 5. The fourth draws bee, ann, cy and cy: control mean 4/3 and
+playback mean 6, again 14/3. The three defined differences sorted are 14/3,
+14/3 and 5. At level 0.5 the tail share is 1/4, the integer part of
+(1/4) * 3 is 0, and the interval is the first and the last defined value,
+14/3 to 5. The four naive resamples of the six observations give 6, 6, 4 and
+22/5. The integer part of (1/4) * 4 is 1, so the naive interval is the second
+and the third in order, 22/5 to 6. Both stand above 0.
 
-One of the four cluster-label permutations has absolute difference at least
-14/3, so `cluster_p` is (1 + 1) / 5 = 2/5. Two of the four observation-label
-permutations do, so `naive_p` is 3/5. Neither is below 0.25, and 3 clusters
-is not below 2. The outcome is `pass`.
+The four cluster-label permutations have absolute differences 1/2, 2, 1/2 and
+2, and the four observation-label permutations 2/3, 2/3, 2/3 and 2. None is
+at least 14/3, so `cluster_p` and `naive_p` are both (1 + 0) / 5 = 1/5. Both
+are below 0.25. Each label has 2 clusters, and 4 clusters is not below 2. The
+outcome is `pass`.
 
 Draws use only `random.Random(seed).random()`. An index among n items is the
 integer part of that draw times n. Permutations are Fisher-Yates from the
@@ -95,7 +101,8 @@ last position. The stream is the cluster bootstrap, then the naive
 bootstrap, then the cluster permutations, then the observation permutations.
 A dropped resample still consumes its draws. The output holds:
 
-- `cluster_count` and `observation_count`.
+- `cluster_count` and `observation_count`. `cluster_count_low` and
+  `cluster_count_high` are the clusters of `label_low` and of `label_high`.
 - `label_low` and `label_high`, in code-point order, and
   `observed_difference`, the signed difference of their means.
 - `cluster_interval` and `naive_interval`: the rank interval, or `null` when
@@ -111,13 +118,15 @@ Each number is the float nearest to the fraction. A reason prints six
 decimals. The outcomes are:
 
 - `finding`: `cluster_count` is below `min_clusters`; or both intervals were
-  computed and they disagree on whether 0 is inside; or `alpha` was declared
+  compared and they disagree on whether 0 is inside; or `alpha` was declared
   and the two p-values disagree on whether the p-value is below `alpha`.
   Counts and both results are still returned.
 - `undetermined`: `min_clusters` or `alpha` was not declared, or a bootstrap
   produced no resample that kept both labels, so that interval is `null` and
-  was not compared.
-- `pass`: both limits were declared, both intervals were computed, the
+  was not compared; or a label has a single cluster, so the intervals were not
+  compared; or `alpha` is at or below 1 / (1 + `resamples`), the smallest
+  p-value there can be, so the p-values were not judged.
+- `pass`: both limits were declared, both intervals were compared, the
   intervals agree about 0, the p-values agree about `alpha`, and the cluster
   count is not below `min_clusters`.
 
@@ -138,8 +147,9 @@ is the usual cost of treating clips as replicates. A cluster count below
 intervals are still computed.
 
 An `undetermined` result still returns every number that could be computed.
-Declare the missing limit, or raise `resamples`, if every resample missed a
-label. Return the clusters, the seed, the limits and why you chose them, and
+Declare the missing limit. Raise `resamples` if every resample missed a label
+or if no p-value could fall below `alpha`. For a label with one cluster, add
+clusters: do not report the cluster interval, which is too narrow. Return the clusters, the seed, the limits and why you chose them, and
 the whole output.
 
 ## Related skills
@@ -155,8 +165,17 @@ the whole output.
   1/g, and no permutation inside a selected cluster. The text read here does
   not state a percentile interval, a p-value, a naive observation bootstrap,
   or a minimum number of clusters. Those rows in `references/sources.md` are
-  marked `no`. The direct PDF download returned 403; the definition was read
-  from the PDF text a search index returned.
+  marked `no`, and so are the two rows of the paper itself: the direct PDF
+  download returned 403, and the definition was read only from the PDF text a
+  search index returned.
+- A label with one cluster has no variance between clusters to resample.
+  Every resample that keeps the label holds copies of that one cluster, so its
+  mean never moves. With one cluster in each label the cluster interval has
+  width zero, whatever the spread inside the clusters. The interval is still
+  returned, and it is not compared with the naive one.
+- The smallest p-value is 1 / (1 + `resamples`). An `alpha` of 0.05 needs at
+  least 20 resamples, and the bound on the product then allows at most 10000
+  observations.
 - Mundry and Sommer, in the abstract that is open, say that a discriminant
   analysis of several calls from each subject is pseudoreplication and that
   a permutation procedure is the alternative. The steps of that procedure

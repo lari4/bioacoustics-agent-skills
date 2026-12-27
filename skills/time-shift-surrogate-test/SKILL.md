@@ -16,13 +16,21 @@ Test whether one animal begins during another's songs more often than timing sur
 
 Supply `method`, `statistic`, `seed` and `events`. `method` is `sample-gaps`,
 `keep-gaps` or `keep-song-order`. `statistic` is `count` or `duration`.
-`events` holds 2 to 400 objects, and the names are exactly two individuals.
-Each individual has 1 to 200 songs. A song has `individual`, `start` and
-`end`. A time is at most 1e10 seconds in size. `end` is after `start`. Songs
-of one individual may abut and may not overlap. `seed` is a whole number from
-0 to 4294967295.
+`seed` is a whole number from 0 to 4294967295.
 
-`start` and `end` are the window. Leave either out, or give `null`, and it
+`events` holds 2 to 400 songs in the shared event format of
+`docs/skill-contract.md`. A song has `recording`, `start_s`, `end_s` and
+`label`. `label` names the singer, and the labels are exactly two individuals
+with 1 to 200 songs each. All songs come from one recording, because the times
+count from its start: two recordings are malformed. A time is at most 1e10
+seconds in size. `end_s` is after `start_s`. Songs of one individual may abut
+and may not overlap. `low_hz`, `high_hz`, `score`, `channel` and `source_row`
+are optional and may be `null`. They take no part in the test. One that is
+given is checked: a frequency is at most 1e9 in size, a score at most 1e12,
+and a channel or a row is a whole number from 0 to 1e15.
+
+`start` and `end` are the window, in seconds from the start of the same
+recording. Leave either out, or give `null`, and it
 becomes the earliest onset or the latest offset in the table. A song outside
 the window is malformed. `resamples` is a whole number from 1 to 5000. Leave
 it out, or give `null`, to use 1000. `resamples` times the two song counts
@@ -45,8 +53,8 @@ Follow `examples/input.json`.
 
 ## Procedure
 
-1. Name the two singers and give each song a start and an end in the same
-   window. Choose `method`, `statistic`, `resamples`, `seed` and `alpha`
+1. Put the name of the singer in `label` and give each song a start and an
+   end in the same recording. Choose `method`, `statistic`, `resamples`, `seed` and `alpha`
    before you look at the p-value.
 2. Run the local check. It reads one JSON file and does not read audio.
 3. Read both directions. The target is the singer who was randomized. The
@@ -102,9 +110,10 @@ are 0, 0, 1 and 0. The 1 is the song that starts at 1, inside a's [0, 2].
 
 The observed counts are both 1. a's second song starts at 3, inside b. b
 starts at 1, inside a's first song. A randomized count greater than or equal
-to 1 happens once in four for each direction, so both p-values are 1/4 and
-both means are 1/4. `alpha` is 1/4. A p-value equal to `alpha` is not below
-it, and 1/4 is not above 3/4. The outcome is `pass`.
+to 1 happens once in four for each direction, so both values of `p_value` are
+1/4 and both means are 1/4. All four counts are less than or equal to 1, so
+both values of `p_value_less` are 1. `alpha` is 1/4. A p-value equal to
+`alpha` is not below it, and neither is 1. The outcome is `pass`.
 
 The output holds:
 
@@ -112,22 +121,22 @@ The output holds:
   An omitted `alpha` is `null`.
 - `individuals`, in code-point order, each with its song count.
 - `directions`, target a against reference b, then the swap. Each has
-  `observed`, `expected` and `p_value`. `expected` is the mean of the
-  randomized values. `p_value` is the share of those values that are greater
-  than or equal to `observed`.
+  `observed`, `expected`, `p_value` and `p_value_less`. `expected` is the mean
+  of the randomized values. `p_value` is the share of those values that are
+  greater than or equal to `observed`, and `p_value_less` the share that are
+  less than or equal to it. A value that ties with `observed` is in both.
 
 The outcomes are:
 
-- `finding`: `alpha` was declared, and a direction has p strictly below
-  `alpha` (the target begins during the reference more than the surrogates)
-  or strictly above 1 - `alpha` (less than the surrogates).
-- `undetermined`: `alpha` was not declared. Both directions are still returned.
-- `pass`: `alpha` was declared and both p-values lie on the closed interval
-  from `alpha` to 1 - `alpha`.
-
-A count or a duration cannot be negative. An observed overlap of 0 is less
-than or equal to every surrogate, so that p-value is 1. With any declared
-`alpha` that is a finding of less overlap than chance.
+- `finding`: `alpha` was declared, and a direction has `p_value` strictly
+  below `alpha` (the target begins during the reference more than the
+  surrogates) or `p_value_less` strictly below `alpha` (less than the
+  surrogates).
+- `undetermined`: `alpha` was not declared, or every surrogate of a direction
+  equals the observed value, so that direction could not be decided. Both
+  directions are still returned.
+- `pass`: `alpha` was declared, both directions could be decided, and none of
+  the four p-values is below `alpha`.
 
 ## Interpretation and handoff
 
@@ -142,8 +151,9 @@ only the gaps. A singer whose timing drifts through the recording is closer
 to `keep-song-order`. A singer with a free gap length is closer to
 `sample-gaps`.
 
-A small p-value is more overlap than the surrogates. A p-value near 1 is
-less. The paper's own study used 0.025 and 0.975. This helper does not.
+A small `p_value` is more overlap than the surrogates. A small `p_value_less`
+is less. A `p_value` near 1 alone is not less overlap: it is also what many
+ties give. The paper's own study used 0.025 and 0.975. This helper does not.
 Declare the `alpha` you will stand behind.
 
 Return the method, the statistic, the seed, the resamples, both directions
@@ -164,10 +174,16 @@ and the reasons. Keep identifiable recordings and sensitive locations private.
   that flag when the onsets are equal, and a negative duration is dropped.
   The paper's sentence does not state the equal case.
 - There is no built-in alpha. The study's 0.025 and 0.975 are not copied.
-  A p-value equal to `alpha`, or equal to 1 - `alpha`, does not fail.
-- An observed overlap of 0 has p-value 1 for every seed, because the
-  statistic cannot be negative. That is avoidance under this rule, including
-  when the surrogates are also all 0.
+  A p-value equal to `alpha` does not fail.
+- The paper reads the high end of its one p-value as avoidance. That holds
+  only when ties are rare. A count takes few values, and an observed overlap
+  of 0 always has `p_value` 1, so this helper counts the lower tail by itself.
+  Two singers with little song in a long window overlap in no surrogate and
+  not in the recording: that is `undetermined`, not avoidance.
+- `label` is the singer, not the call type. The output of
+  `annotation-format-conversion` can be used as it is only when the
+  annotators wrote the individual in the label column. Otherwise replace the
+  label by the singer, and keep one recording.
 - The package also states a duty-cycle expectation, N of one singer times
   the duty cycle of the other, and a duration form that multiplies the two
   duty cycles by the window. Those are not this test. song.PhaseProfile

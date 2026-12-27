@@ -1,8 +1,9 @@
 # Sources
 
-Every source below was opened on the date in the `Checked` column. MSA and MSW
-are the between-unit and within-unit mean squares, k the number of units, N the
-number of observations and n_i the observations in unit i.
+Every source below was opened on the date in the `Checked` column, unless its
+row says that it was not. MSA and MSW are the between-unit and within-unit mean
+squares, k the number of units, N the number of observations and n_i the
+observations in unit i.
 
 | Formula or threshold | Source | Checked | Confirmed |
 | --- | --- | --- | --- |

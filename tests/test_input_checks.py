@@ -334,7 +334,7 @@ class ScaffoldTests(InputCheckTests):
 
 
 class EveryInputCheckTests(unittest.TestCase):
-    """What holds for the helper of every skill in the data-readiness category."""
+    """What holds for the helper of every template 2 skill, of any category."""
 
     @classmethod
     def setUpClass(cls):
@@ -343,12 +343,16 @@ class EveryInputCheckTests(unittest.TestCase):
         cls.NAMES = sorted(
             skill["name"]
             for skill in build_catalog(ROOT)
-            if skill["category"] == "data-readiness"
+            if skill["template"] == "2"
         )
 
     def test_there_are_input_checks(self):
-        # The loops below must not pass because they ran over nothing.
-        self.assertGreaterEqual(len(self.NAMES), 10)
+        # The loops below must not pass because they ran over nothing, or
+        # over one category only: ten data-readiness skills and the four
+        # research-quality skills on independent units.
+        self.assertGreaterEqual(len(self.NAMES), 14)
+        for name in ("pseudoreplication-audit", "time-shift-surrogate-test"):
+            self.assertIn(name, self.NAMES)
 
     def test_input_that_is_not_an_object(self):
         for name in self.NAMES:

@@ -1,7 +1,6 @@
 """Compare cluster bootstrap intervals and cluster-label permutation p-values with the naive observation-level results."""
 
 import json
-import math
 import random
 import sys
 import unicodedata
@@ -63,22 +62,22 @@ def fields_of(obj, what):
 
 
 def response_value(value, what):
-    # 0, or at least 1e-6 and at most 1e6 in size. Products of 20000 such
-    # values stay inside a float, and the means below are exact fractions.
-    ok = type(value) in (int, float) and math.isfinite(value)
-    ok = ok and (value == 0 or 1e-6 <= abs(value) <= 1e6)
+    # 0, or at least 1e-6 and at most 1e6 in size. Sums and means are exact
+    # fractions. A mean is at most 1e6 in size and a difference of two means at
+    # most 2e6, so every number that is reported fits in a float.
+    ok = type(value) in (int, float) and (value == 0 or 1e-6 <= abs(value) <= 1e6)
     check(ok, f"{what} must be 0 or from 1e-6 to 1e6 in size")
     return Fraction(str(value))
 
 
 def bounded(value, what, low, high):
-    ok = type(value) in (int, float) and math.isfinite(value) and low <= value <= high
+    ok = type(value) in (int, float) and low <= value <= high
     check(ok, f"{what} must be a number from {low} to {high}")
     return Fraction(str(value))
 
 
 def whole(value, what, low, high):
-    ok = type(value) in (int, float) and math.isfinite(value)
+    ok = type(value) in (int, float)
     check(ok and value % 1 == 0 and low <= value <= high, f"{what} must be a whole number from {low} to {high}")
     return int(value)
 
@@ -223,6 +222,7 @@ def analyze(d):
         naive_stats.append(difference(chosen, labels))
     observed_abs = abs(observed)
     cluster_labels = [label for _name, label, _values in clusters]
+    per_label = [cluster_labels.count(label) for label in labels]
     cluster_hits = 0
     for _replicate in range(resamples):
         perm = permute(rng, cluster_labels)
@@ -260,7 +260,16 @@ def analyze(d):
         unknown.append(
             "no naive resample kept both labels, so the naive interval was not computed"
         )
-    if cluster_span is not None and naive_span is not None and covers_zero(cluster_span) != covers_zero(naive_span):
+    # Every resample of a single cluster is that cluster, so its mean never
+    # moves and the cluster interval cannot be compared with the naive one.
+    for label, number in zip(labels, per_label):
+        if number == 1:
+            unknown.append(
+                f"label {label} has 1 cluster, so the cluster interval holds no variance "
+                "between its clusters and was not compared"
+            )
+    comparable = min(per_label) > 1 and cluster_span is not None and naive_span is not None
+    if comparable and covers_zero(cluster_span) != covers_zero(naive_span):
         findings.append(
             f"cluster interval {shown(cluster_span[0])} to {shown(cluster_span[1])} "
             f"and naive interval {shown(naive_span[0])} to {shown(naive_span[1])} "
@@ -268,6 +277,11 @@ def analyze(d):
         )
     if alpha is None:
         unknown.append("alpha is not declared, so the p-values were not judged")
+    elif Fraction(1, 1 + resamples) >= alpha:
+        unknown.append(
+            f"the smallest p-value of {resamples} resamples, {shown(Fraction(1, 1 + resamples))}, "
+            f"is not below alpha {shown(alpha)}, so the p-values were not judged"
+        )
     elif (cluster_p < alpha) != (naive_p < alpha):
         cluster_side = "is below" if cluster_p < alpha else "is not below"
         naive_side = "is below" if naive_p < alpha else "is not below"
@@ -275,6 +289,7 @@ def analyze(d):
             f"cluster_p {shown(cluster_p)} {cluster_side} alpha {shown(alpha)} "
             f"and naive_p {shown(naive_p)} {naive_side}"
         )
+
     def span_out(span):
         if span is None:
             return None
@@ -284,6 +299,8 @@ def analyze(d):
         "outcome": "finding" if findings else "undetermined" if unknown else "pass",
         "reasons": findings + unknown,
         "cluster_count": group,
+        "cluster_count_low": per_label[0],
+        "cluster_count_high": per_label[1],
         "observation_count": count,
         "label_low": labels[0],
         "label_high": labels[1],
