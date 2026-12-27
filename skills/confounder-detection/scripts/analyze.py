@@ -23,7 +23,9 @@ def seq(x):
 
 def compute(d):
     g = {}
-    for group, f in seq(d["rows"]):
+    # Each row must be an array: an object or a text of two parts would unpack
+    # too, into its keys or its characters.
+    for group, f in map(seq, seq(d["rows"])):
         g.setdefault(token(group), Counter())[token(f)] += 1
     a, b = g.values()
     tv = (

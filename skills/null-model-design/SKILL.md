@@ -14,7 +14,7 @@ Generate a seeded null sequence preserving label counts and length within each b
 
 ## Input contract
 
-Provide labeled bouts and an integer seed within the range of a float, about 1.8e308 in size. Declare the statistic and exchangeability assumption separately. Use the field names and nesting in [the example](examples/input.json).
+Provide labeled bouts and an integer seed from 0 to the largest float, about 1.8e308. A negative seed is refused: the generator drops the sign, so -17 would repeat the shuffle of 17. Declare the statistic and exchangeability assumption separately. Use the field names and nesting in [the example](examples/input.json).
 Confirm units and data provenance before starting. If required observations are missing,
 request them or return a plan. Never substitute example values for study data.
 

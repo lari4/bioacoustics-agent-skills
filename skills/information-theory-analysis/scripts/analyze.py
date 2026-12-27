@@ -23,7 +23,9 @@ def seq(x):
 
 
 def compute(d):
-    p = [(token(a), token(b)) for a, b in seq(d["pairs"])]
+    # Each row must be an array: an object or a text of two parts would unpack
+    # too, into its keys or its characters.
+    p = [(token(a), token(b)) for a, b in map(seq, seq(d["pairs"]))]
 
     def entropy(v):
         return -sum(n / len(p) * math.log2(n / len(p)) for n in Counter(v).values())

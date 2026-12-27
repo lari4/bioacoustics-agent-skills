@@ -7,11 +7,14 @@ command prints "Input error: ..." and exits non-zero, with no traceback.
 The inputs are: JSON nested deeper than the recursion limit, a wrong type in
 every field of the worked example in turn (number, text, list, object, null,
 boolean), numbers that overflow a float, NaN and Infinity, an empty object
-and an empty list.
+and an empty list. analyze also gets a wrong type in every element of every
+array of the worked example, and in place of a row an object and a text that
+hold as many keys or characters as the row has values.
 """
 
 import copy
 import json
+import random
 import runpy
 import subprocess
 import sys
@@ -120,6 +123,35 @@ def fields(value, path=()):
     elif isinstance(value, list):
         for index, child in enumerate(value):
             yield from fields(child, path + (index,))
+
+
+def elements(value, path=()):
+    """Yield (path, value) for every array element, including nested ones."""
+    if isinstance(value, dict):
+        for key, child in value.items():
+            yield from elements(child, path + (key,))
+    elif isinstance(value, list):
+        for index, child in enumerate(value):
+            yield path + (index,), child
+            yield from elements(child, path + (index,))
+
+
+def stand_ins(value):
+    """Yield (label, wrong value) for one array element.
+
+    Python unpacks an object into its keys and a text into its characters, so
+    a row gets one of each with as many parts as it has values: a helper that
+    unpacks a row without a check reads those parts as labels.
+    """
+    for name, replacement in KINDS.items():
+        if name != kind_of(value):
+            yield name, replacement
+    if isinstance(value, list):
+        letters = "abcdefghij"[: len(value)]
+        yield "an object of the same length", {letter: 1 for letter in letters}
+        yield "a text of the same length", letters
+    yield "a deep list", DEEP_LIST
+    yield "a deep object", DEEP_OBJECT
 
 
 def numbers(value, path=()):
@@ -282,3 +314,33 @@ class OlderHelperTests(unittest.TestCase):
                         self.assertEqual(command_problem(name, text, directory), "")
         # The loops must not pass because a worked example had no fields.
         self.assertGreaterEqual(tried, len(OLDER) * 10)
+
+    def test_wrong_type_in_an_array(self):
+        # In process only: the command turns the same ValueError into its one
+        # line, as test_hostile_inputs shows for every helper.
+        rows = 0
+        for name in OLDER:
+            example = json.loads(
+                (SKILLS / name / "examples/input.json").read_text(encoding="utf-8")
+            )
+            for path, value in elements(example):
+                rows += isinstance(value, list)
+                for label, wrong in stand_ins(value):
+                    with self.subTest(skill=name, element=show(path), wrong=label):
+                        changed = replaced(example, path, wrong)
+                        self.assertEqual(analyze_problem(self.analyze[name], changed), "")
+        # The examples hold rows, so the stand-ins of a row were tried.
+        self.assertGreater(rows, 20)
+
+    def test_seed_of_the_null_model(self):
+        # random.Random drops the sign of an integer, so -17 would repeat the
+        # shuffle of 17 under another seed. Zero is the smallest seed.
+        self.assertEqual(random.Random(-17).random(), random.Random(17).random())
+        analyze = self.analyze["null-model-design"]
+        bouts = [["a", "b", "c"], ["a"]]
+        for seed in (0, 17):
+            shuffled = analyze({"bouts": bouts, "seed": seed})["shuffled"]
+            self.assertEqual([sorted(row) for row in shuffled], bouts)
+        for seed in (-1, -17):
+            with self.subTest(seed=seed), self.assertRaises(ValueError):
+                analyze({"bouts": bouts, "seed": seed})

@@ -24,10 +24,12 @@ def seq(x):
 
 def compute(d):
     groups, all_y = {}, Counter()
-    for a, y in seq(d["train"]):
+    # Each row must be an array: an object or a text of two parts would unpack
+    # too, into its keys or its characters.
+    for a, y in map(seq, seq(d["train"])):
         groups.setdefault(token(a), Counter())[token(y)] += 1
         all_y[y] += 1
-    test = [(token(a), token(y)) for a, y in seq(d["test"])]
+    test = [(token(a), token(y)) for a, y in map(seq, seq(d["test"]))]
     return dict(
         accuracy=mean(groups.get(a, all_y).most_common(1)[0][0] == y for a, y in test),
         seen_fraction=mean(a in groups for a, y in test),
