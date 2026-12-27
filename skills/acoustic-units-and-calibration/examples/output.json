@@ -1,0 +1,16 @@
+{
+  "outcome": "pass",
+  "reasons": [],
+  "spl_rms_db": 120.0,
+  "spl_rms_reference": "dB re 1 µPa",
+  "spl_zero_to_peak_db": 140.0,
+  "spl_zero_to_peak_reference": "dB re 1 µPa",
+  "sel_db": 130.0,
+  "sel_reference": "dB re 1 µPa² s",
+  "averaging_window_s": 10.0,
+  "band_hz": [
+    100.0,
+    10000.0
+  ],
+  "combined_uncertainty_db": 0.5
+}

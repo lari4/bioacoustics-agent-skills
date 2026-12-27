@@ -1,6 +1,6 @@
 # Bioacoustics Agent Skills
 
-**27 portable skills for studying animal sounds, from field recordings to evidence review.**
+**37 portable skills for studying animal sounds, from field recordings to evidence review.**
 
 Use these workflows with whale codas, frog choruses, bat pulses, bird song,
 insect stridulation or other animal signals. Choose a method by the question,
@@ -11,8 +11,12 @@ chorus need different observation models even when the code accepts the same dat
 
 ## Try a whale example
 
-A pair of hydrophones picks up the same clicks. After synchronizing, deduplicating
-and assigning callers, how long are the gaps between consecutive animals?
+A pair of hydrophones picks up the same clicks. After
+[synchronizing](skills/recorder-clock-alignment/SKILL.md) the two clocks,
+deduplicating and assigning callers, how long are the gaps between consecutive
+animals? A larger array can also
+[locate the source](skills/tdoa-localization/SKILL.md) of a click, which gives
+a position and not yet a caller.
 You need Python 3.11+ and no other packages.
 
 ```sh
@@ -48,6 +52,42 @@ The examples are illustrative, not empirical findings. Tools consume prepared
 data (samples, features, scores or annotations). BirdNET and Perch inference
 must be performed separately with suitable models. No universal animal detector
 or translation system is included.
+
+## Before you analyse
+
+Most skills take their input on trust: clocks that agree, calibrated levels,
+labels that annotators share, a detector that finds what it reports. The
+data-readiness skills check those inputs first. In the order a study meets them:
+for the recordings,
+[recorder-clock-alignment](skills/recorder-clock-alignment/SKILL.md) fits the
+offset and drift between two recorder clocks,
+[tdoa-localization](skills/tdoa-localization/SKILL.md) locates the source of a
+call and flags arrival times that cannot belong to one call, and
+[acoustic-units-and-calibration](skills/acoustic-units-and-calibration/SKILL.md)
+turns digital levels into sound levels with their reference, or names the
+calibration constant that is missing. For the annotations,
+[annotation-format-conversion](skills/annotation-format-conversion/SKILL.md)
+reads Raven, Audacity and BirdNET tables into one event format, and
+[inter-annotator-agreement](skills/inter-annotator-agreement/SKILL.md) measures
+how far annotators agree on the labels. Before a pretrained model runs,
+[model-input-contract-check](skills/model-input-contract-check/SKILL.md)
+compares the sample rate, window, channels, embedding size and label scheme
+with the exact model version, and
+[pretraining-contamination-audit](skills/pretraining-contamination-audit/SKILL.md)
+asks whether the model may have seen the evaluation recordings in training.
+For its detections,
+[detector-performance-evaluation](skills/detector-performance-evaluation/SKILL.md)
+gives event-level precision and recall against reference annotations, and
+[score-threshold-calibration](skills/score-threshold-calibration/SKILL.md) fits
+a score threshold for one species from detections that a person checked.
+Before a derived dataset is shared,
+[creative-commons-license-propagation](skills/creative-commons-license-propagation/SKILL.md)
+reports the conditions that the Creative Commons licences of its recordings
+place on it.
+
+Each of these helpers returns `pass`, `finding` or `undetermined`. The last one
+means that a check could not be decided, for instance because a value is
+missing or you declared no limit. It is a result, and it is not a pass.
 
 <!-- catalog:start -->
 
@@ -93,6 +133,23 @@ or translation system is included.
 | [negative-result-reporting](skills/negative-result-reporting/SKILL.md) | Distinguish imprecise negative findings from intervals confined to a negligible effect region. |
 | [scientific-claim-audit](skills/scientific-claim-audit/SKILL.md) | Trace manuscript claims to evidence and flag unsupported causal or semantic language. |
 
+## Data readiness · 10
+
+| Skill | What it does |
+| --- | --- |
+| [recorder-clock-alignment](skills/recorder-clock-alignment/SKILL.md) (sources pending) | Estimate the offset and drift between two recorder clocks from shared sync events. |
+| [tdoa-localization](skills/tdoa-localization/SKILL.md) (sources pending) | Locate a sound source from arrival times at several sensors and check that the time differences are physically possible. |
+| [acoustic-units-and-calibration](skills/acoustic-units-and-calibration/SKILL.md) (sources pending) | Convert digital full-scale levels to calibrated sound levels with explicit references, or name the missing calibration constant. |
+| [annotation-format-conversion](skills/annotation-format-conversion/SKILL.md) (sources pending) | Convert Raven, Audacity or BirdNET annotation tables to one event format and flag rows that cannot be right. |
+| [inter-annotator-agreement](skills/inter-annotator-agreement/SKILL.md) (sources pending) | Measure how far annotators agree on the labels of the same items with Krippendorff's alpha and Cohen's kappa. |
+| [detector-performance-evaluation](skills/detector-performance-evaluation/SKILL.md) (sources pending) | Score a detector against reference annotations with event-level precision, recall, F1 and average precision. |
+| [score-threshold-calibration](skills/score-threshold-calibration/SKILL.md) (sources pending) | Fit a per-species score threshold for a target probability that a detection is correct. |
+| [model-input-contract-check](skills/model-input-contract-check/SKILL.md) (sources pending) | Compare the declared inputs of an audio model with a registry entry for its exact version. |
+| [pretraining-contamination-audit](skills/pretraining-contamination-audit/SKILL.md) (sources pending) | Classify evaluation recordings by whether a pretrained model may have seen them in training. |
+| [creative-commons-license-propagation](skills/creative-commons-license-propagation/SKILL.md) (sources pending) | Report the conditions that Creative Commons licences of recordings place on a derived dataset. |
+
+Sources pending: at least one formula or threshold is not yet confirmed against a primary source.
+
 <!-- catalog:end -->
 
 ## Verification
@@ -106,6 +163,9 @@ The suite checks that:
   tested on invalid values and edge cases;
 - the tables above and `skills/catalog.json` match the skill files;
 - every description says when to use the skill and names an existing alternative;
+- every data-readiness skill is linked under "Before you analyse" and named by
+  another skill;
+- every command in the [cross-taxon examples](docs/field-guide.md) runs;
 - helper scripts import only an approved list of offline standard-library modules;
 - the Python version stated here and in the skills is the lowest one tested in CI.
 

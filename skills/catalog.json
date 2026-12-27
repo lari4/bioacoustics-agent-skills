@@ -3,7 +3,7 @@
     {
       "name": "bioacoustic-analysis",
       "summary": "Audit recording quality before comparing animal calls or selecting field recordings.",
-      "description": "Audit recording quality before comparing animal calls or selecting field recordings. Use when checking field recordings for clipping, DC offset or low level, asking whether a recording is usable, or deciding which files to exclude. Not for measuring how far a call rises above background noise (use acoustic-noise-control).",
+      "description": "Audit recording quality before comparing animal calls or selecting field recordings. Use when checking field recordings for clipping, DC offset or low level, asking whether a recording is usable, or deciding which files to exclude. Not for measuring how far a call rises above background noise (use acoustic-noise-control) or for SPL and other calibrated levels (use acoustic-units-and-calibration).",
       "category": "bioacoustics",
       "status": "checked",
       "template": "1",
@@ -12,7 +12,7 @@
     {
       "name": "bird-vocalization-segmentation",
       "summary": "Segment bird calls, insect pulses or other animal signals from frame scores with hysteresis and minimum duration.",
-      "description": "Segment bird calls, insect pulses or other animal signals from frame scores with hysteresis and minimum duration. Use when turning frame-by-frame detector scores into call start and end times, setting onset and release thresholds, or dropping events that are too short. Not for filtering BirdNET detection windows by confidence (use birdnet-analysis).",
+      "description": "Segment bird calls, insect pulses or other animal signals from frame scores with hysteresis and minimum duration. Use when turning frame-by-frame detector scores into call start and end times, setting onset and release thresholds, or dropping short events. Not for filtering BirdNET detections by confidence (use birdnet-analysis) or for reading annotation tables (use annotation-format-conversion).",
       "category": "bioacoustics",
       "status": "cross-taxon-example",
       "template": "1",
@@ -39,7 +39,7 @@
     {
       "name": "birdnet-analysis",
       "summary": "Plan BirdNET inference and filter exported detection windows for manual review.",
-      "description": "Plan BirdNET inference and filter exported detection windows for manual review. Use when setting up a BirdNET run, filtering exported detections at a chosen confidence threshold or planning a manual check of detections. Not for finding clips similar to an example call (use perch-embeddings) or for call start and end times from frame scores (use bird-vocalization-segmentation).",
+      "description": "Plan BirdNET inference and filter exported detection windows for manual review. Use when setting up a BirdNET run, filtering exported detections at a chosen confidence threshold or planning manual checks. Not for clips similar to an example call (use perch-embeddings) or for call start and end times (use bird-vocalization-segmentation) or for choosing a threshold (use score-threshold-calibration).",
       "category": "bioacoustics",
       "status": "checked",
       "template": "1",
@@ -48,7 +48,7 @@
     {
       "name": "perch-embeddings",
       "summary": "Plan Perch embedding extraction and retrieve similar examples from exported vectors.",
-      "description": "Plan Perch embedding extraction and retrieve similar examples from exported vectors. Use when looking for clips that sound like an example call, ranking clips by embedding similarity, or planning how to extract Perch embeddings. Not for grouping unlabeled calls into candidate types (use unsupervised-unit-discovery) or for reviewing BirdNET species detections (use birdnet-analysis).",
+      "description": "Plan Perch embedding extraction and retrieve similar examples from exported vectors. Use when finding clips that sound like an example call, ranking clips by embedding similarity, or planning the extraction. Not for grouping unlabeled calls into types (use unsupervised-unit-discovery) or for BirdNET detections (use birdnet-analysis) or for checking model inputs (use model-input-contract-check).",
       "category": "bioacoustics",
       "status": "checked",
       "template": "1",
@@ -102,7 +102,7 @@
     {
       "name": "sequence-grammar-analysis",
       "summary": "Measure first-order transition probabilities within annotated vocal bouts.",
-      "description": "Measure first-order transition probabilities within annotated vocal bouts. Use when asking which call, note or syllable tends to follow which, or building a transition matrix from labeled songs or call sequences. Not for making shuffled sequences to compare against (use null-model-design) or for the timing of calls between animals (use turn-taking-analysis).",
+      "description": "Measure first-order transition probabilities within annotated vocal bouts. Use when asking which call, note or syllable tends to follow which, or building a transition matrix from labeled sequences. Not for shuffled sequences to compare against (use null-model-design) or for call timing between animals (use turn-taking-analysis) or for agreement between annotators (use inter-annotator-agreement).",
       "category": "animal-communication",
       "status": "checked",
       "template": "1",
@@ -111,7 +111,7 @@
     {
       "name": "turn-taking-analysis",
       "summary": "Quantify between-caller gaps and overlaps for adjacent vocalizations.",
-      "description": "Quantify between-caller gaps and overlaps for adjacent vocalizations. Use when measuring the silence between one animal's call and the next caller, or counting overlaps between consecutive calls of different animals. Not for whether responses are more frequent after a signal (use animal-communication-analysis) or for the order of call types (use sequence-grammar-analysis).",
+      "description": "Quantify between-caller gaps and overlaps for adjacent vocalizations. Use when measuring the silence between one animal's call and the next caller, or counting overlaps between callers. Not for response rates after a signal (use animal-communication-analysis) or for the order of call types (use sequence-grammar-analysis) or for recorder clock offset and drift (use recorder-clock-alignment).",
       "category": "animal-communication",
       "status": "cross-taxon-example",
       "template": "1",
@@ -192,7 +192,7 @@
     {
       "name": "data-leakage-audit",
       "summary": "Find recording, caller, session or content identifiers shared across evaluation splits.",
-      "description": "Find recording, caller, session or content identifiers shared across evaluation splits. Use when checking whether the same animal, recording or session is in both training and test data, or rechecking a split after regrouping it by animal or recording. Not for asking how well caller ID alone predicts the label (use individual-identity-control).",
+      "description": "Find recording, caller, session or content identifiers shared across evaluation splits. Use when checking whether the same animal, recording or session is in both training and test data, or rechecking a split after regrouping it. Not for how well caller ID alone predicts the label (use individual-identity-control) or for data a pretrained model may have seen (use pretraining-contamination-audit).",
       "category": "research-quality",
       "status": "checked",
       "template": "1",
@@ -242,6 +242,96 @@
       "status": "checked",
       "template": "1",
       "path": "skills/scientific-claim-audit/SKILL.md"
+    },
+    {
+      "name": "recorder-clock-alignment",
+      "summary": "Estimate the offset and drift between two recorder clocks from shared sync events.",
+      "description": "Estimate the offset and drift between two recorder clocks from shared sync events. Use when checking whether two recorders or hydrophones kept the same time, how many parts per million one clock drifted against another, or whether sync pulses fit a straight line before comparing arrival times. Not for gaps and overlaps between callers once the clocks agree (use turn-taking-analysis).",
+      "category": "data-readiness",
+      "status": "sources-pending",
+      "template": "2",
+      "path": "skills/recorder-clock-alignment/SKILL.md"
+    },
+    {
+      "name": "tdoa-localization",
+      "summary": "Locate a sound source from arrival times at several sensors and check that the time differences are physically possible.",
+      "description": "Locate a sound source from arrival times at several sensors and check that the time differences are physically possible. Use when locating a calling animal with a hydrophone or microphone array, checking whether two arrivals can belong to one call, or asking how far sound-speed and timing error move a position. Not for offset and drift between recorder clocks (use recorder-clock-alignment).",
+      "category": "data-readiness",
+      "status": "sources-pending",
+      "template": "2",
+      "path": "skills/tdoa-localization/SKILL.md"
+    },
+    {
+      "name": "acoustic-units-and-calibration",
+      "summary": "Convert digital full-scale levels to calibrated sound levels with explicit references, or name the missing calibration constant.",
+      "description": "Convert digital full-scale levels to calibrated sound levels with explicit references, or name the missing calibration constant. Use when reporting SPL, peak level or sound exposure level, checking hydrophone or microphone sensitivity, gain and ADC range, or comparing levels in air and water. Not for clipping, DC offset or low level in uncalibrated recordings (use bioacoustic-analysis).",
+      "category": "data-readiness",
+      "status": "sources-pending",
+      "template": "2",
+      "path": "skills/acoustic-units-and-calibration/SKILL.md"
+    },
+    {
+      "name": "annotation-format-conversion",
+      "summary": "Convert Raven, Audacity or BirdNET annotation tables to one event format and flag rows that cannot be right.",
+      "description": "Convert Raven, Audacity or BirdNET annotation tables to one event format and flag rows that cannot be right. Use when reading a Raven selection table, an Audacity label file or a BirdNET csv result, merging annotations from several tools, or checking events against the recording duration and sample rate. Not for filtering BirdNET detections by confidence (use birdnet-analysis).",
+      "category": "data-readiness",
+      "status": "sources-pending",
+      "template": "2",
+      "path": "skills/annotation-format-conversion/SKILL.md"
+    },
+    {
+      "name": "inter-annotator-agreement",
+      "summary": "Measure how far annotators agree on the labels of the same items with Krippendorff's alpha and Cohen's kappa.",
+      "description": "Measure how far annotators agree on the labels of the same items with Krippendorff's alpha and Cohen's kappa. Use when two or more people or models labelled the same calls, clips or segments, testing a labelling scheme before annotating a whole dataset, or reporting label reliability. Not for reading annotation files from different tools into one event table (use annotation-format-conversion).",
+      "category": "data-readiness",
+      "status": "sources-pending",
+      "template": "2",
+      "path": "skills/inter-annotator-agreement/SKILL.md"
+    },
+    {
+      "name": "detector-performance-evaluation",
+      "summary": "Score a detector against reference annotations with event-level precision, recall, F1 and average precision.",
+      "description": "Score a detector against reference annotations with event-level precision, recall, F1 and average precision. Use when comparing detected events with hand-made annotations of the same recordings, or reporting precision and recall per label at a score threshold. Not for agreement between annotators (use inter-annotator-agreement) or for filtering BirdNET detections (use birdnet-analysis).",
+      "category": "data-readiness",
+      "status": "sources-pending",
+      "template": "2",
+      "path": "skills/detector-performance-evaluation/SKILL.md"
+    },
+    {
+      "name": "score-threshold-calibration",
+      "summary": "Fit a per-species score threshold for a target probability that a detection is correct.",
+      "description": "Fit a per-species score threshold for a target probability that a detection is correct. Use when turning BirdNET or other detector scores into probabilities from hand-checked detections, or choosing the score above which a species is kept. Not for precision and recall against annotations (use detector-performance-evaluation) or for filtering at a chosen threshold (use birdnet-analysis).",
+      "category": "data-readiness",
+      "status": "sources-pending",
+      "template": "2",
+      "path": "skills/score-threshold-calibration/SKILL.md"
+    },
+    {
+      "name": "model-input-contract-check",
+      "summary": "Compare the declared inputs of an audio model with a registry entry for its exact version.",
+      "description": "Compare the declared inputs of an audio model with a registry entry for its exact version. Use when checking that sample rate, window length, channels, embedding size and label scheme fit BirdNET, Perch or another model before a run, or when looking up its licences. Not for planning a BirdNET run (use birdnet-analysis) or for ranking clips by Perch embeddings (use perch-embeddings).",
+      "category": "data-readiness",
+      "status": "sources-pending",
+      "template": "2",
+      "path": "skills/model-input-contract-check/SKILL.md"
+    },
+    {
+      "name": "pretraining-contamination-audit",
+      "summary": "Classify evaluation recordings by whether a pretrained model may have seen them in training.",
+      "description": "Classify evaluation recordings by whether a pretrained model may have seen them in training. Use when checking whether test recordings from Xeno-canto, iNaturalist or another archive were uploaded before the training data cutoff of BirdNET, Perch or another model. Not for recordings shared between train and test splits (use data-leakage-audit) or for model inputs (use model-input-contract-check).",
+      "category": "data-readiness",
+      "status": "sources-pending",
+      "template": "2",
+      "path": "skills/pretraining-contamination-audit/SKILL.md"
+    },
+    {
+      "name": "creative-commons-license-propagation",
+      "summary": "Report the conditions that Creative Commons licences of recordings place on a derived dataset.",
+      "description": "Report the conditions that Creative Commons licences of recordings place on a derived dataset. Use when checking whether recordings from Xeno-canto or another archive may be used commercially, clipped, shared or released under a chosen licence. Not for recordings a pretrained model may have seen (use pretraining-contamination-audit) or for train-test overlap (use data-leakage-audit).",
+      "category": "data-readiness",
+      "status": "sources-pending",
+      "template": "2",
+      "path": "skills/creative-commons-license-propagation/SKILL.md"
     }
   ]
 }

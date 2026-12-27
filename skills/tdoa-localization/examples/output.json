@@ -1,0 +1,17 @@
+{
+  "outcome": "pass",
+  "reasons": [],
+  "reference_sensor": "h1",
+  "impossible_pairs": [],
+  "position_m": [
+    500.0,
+    200.0
+  ],
+  "residuals_s": {
+    "h2": 0.0,
+    "h3": 0.0,
+    "h4": 0.0
+  },
+  "worst_residual_s": 0.0,
+  "largest_position_shift_m": 4.993682621
+}

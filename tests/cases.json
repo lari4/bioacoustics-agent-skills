@@ -121,5 +121,45 @@
   "scientific-claim-audit": [
     "flagged",
     1
+  ],
+  "recorder-clock-alignment": [
+    "outcome",
+    "pass"
+  ],
+  "tdoa-localization": [
+    "outcome",
+    "pass"
+  ],
+  "acoustic-units-and-calibration": [
+    "outcome",
+    "pass"
+  ],
+  "annotation-format-conversion": [
+    "outcome",
+    "pass"
+  ],
+  "inter-annotator-agreement": [
+    "outcome",
+    "finding"
+  ],
+  "detector-performance-evaluation": [
+    "outcome",
+    "finding"
+  ],
+  "score-threshold-calibration": [
+    "outcome",
+    "pass"
+  ],
+  "model-input-contract-check": [
+    "outcome",
+    "finding"
+  ],
+  "pretraining-contamination-audit": [
+    "outcome",
+    "finding"
+  ],
+  "creative-commons-license-propagation": [
+    "outcome",
+    "finding"
   ]
 }

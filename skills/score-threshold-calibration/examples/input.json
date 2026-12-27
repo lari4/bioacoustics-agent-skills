@@ -1,0 +1,30 @@
+{
+  "model": {
+    "name": "BirdNET-Analyzer",
+    "version": "2.4.0 with the BirdNET 2.4 model",
+    "settings": {
+      "sensitivity": 1.0,
+      "overlap_s": 0.0,
+      "min_conf": 0.01
+    }
+  },
+  "species": "Parus major",
+  "scale": "logit",
+  "validated": [
+    [0.0, 0],
+    [0.0, 1],
+    [0.0, 0],
+    [0.0, 0],
+    [3.0, 1],
+    [3.0, 1],
+    [3.0, 1],
+    [3.0, 0],
+    [3.0, 1],
+    [3.0, 1],
+    [3.0, 1],
+    [3.0, 1],
+    [3.0, 1],
+    [3.0, 1]
+  ],
+  "target_probability": 0.75
+}

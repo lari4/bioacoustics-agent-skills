@@ -15,7 +15,8 @@ DESCRIPTION_LIMIT = 400
 ALLOWED_MODULES = frozenset(
     (
         "bisect cmath collections csv datetime decimal fractions functools heapq io "
-        "itertools json math operator pathlib random re statistics string sys"
+        "itertools json math operator pathlib random re statistics string sys "
+        "unicodedata"
     ).split()
 )
 # Public names in allowed modules that happen to be called like another module.

@@ -1,6 +1,6 @@
 ---
 name: birdnet-analysis
-description: "Plan BirdNET inference and filter exported detection windows for manual review. Use when setting up a BirdNET run, filtering exported detections at a chosen confidence threshold or planning a manual check of detections. Not for finding clips similar to an example call (use perch-embeddings) or for call start and end times from frame scores (use bird-vocalization-segmentation)."
+description: "Plan BirdNET inference and filter exported detection windows for manual review. Use when setting up a BirdNET run, filtering exported detections at a chosen confidence threshold or planning manual checks. Not for clips similar to an example call (use perch-embeddings) or for call start and end times (use bird-vocalization-segmentation) or for choosing a threshold (use score-threshold-calibration)."
 license: MIT
 metadata:
   category: bioacoustics

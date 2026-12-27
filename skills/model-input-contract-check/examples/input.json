@@ -1,0 +1,68 @@
+{
+  "model": {
+    "name": "Invented Frog Net",
+    "version": "1.2"
+  },
+  "declared": {
+    "model_input_sample_rate_hz": 22050,
+    "window_s": 2.0,
+    "channels": 1,
+    "embedding_size": 256,
+    "label_scheme": "invented frog list 2024"
+  },
+  "recording_sample_rate_hz": 44100,
+  "checkpoint_versions": ["1.2"],
+  "registry": {
+    "checked": "2026-01-31",
+    "models": [
+      {
+        "name": "Invented Frog Net",
+        "version": "1.2",
+        "contract": {
+          "model_input_sample_rate_hz": {
+            "value": 22050,
+            "source": "https://example.org/invented-frog-net/1.2",
+            "checked": "2026-01-31"
+          },
+          "window_s": {
+            "value": 3.0,
+            "source": "https://example.org/invented-frog-net/1.2",
+            "checked": "2026-01-31"
+          },
+          "channels": {
+            "value": 1,
+            "source": "https://example.org/invented-frog-net/1.2",
+            "checked": "2026-01-31"
+          },
+          "embedding_size": {
+            "value": 256,
+            "source": "https://example.org/invented-frog-net/1.2",
+            "checked": "2026-01-31"
+          },
+          "label_scheme": {
+            "value": "Invented Frog List 2024",
+            "source": "https://example.org/invented-frog-net/1.2",
+            "checked": "2026-01-31"
+          }
+        },
+        "licenses": {
+          "code": {
+            "value": "MIT",
+            "source": "https://example.org/invented-frog-net/code",
+            "checked": "2026-01-31"
+          },
+          "weights": {
+            "value": "not stated",
+            "source": "https://example.org/invented-frog-net/1.2",
+            "checked": "2026-01-31"
+          },
+          "training_data": {
+            "value": "CC-BY-4.0",
+            "source": "https://example.org/invented-frog-net/data",
+            "checked": "2026-01-31"
+          }
+        }
+      }
+    ]
+  }
+}

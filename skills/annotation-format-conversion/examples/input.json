@@ -1,0 +1,11 @@
+{
+  "format": "raven",
+  "table": "Selection\tView\tChannel\tBegin Time (s)\tEnd Time (s)\tLow Freq (Hz)\tHigh Freq (Hz)\tDelta Time (s)\tCall type\n1\tWaveform 1\t1\t1.25\t1.75\t2000.0\t6000.0\t0.5\tsong\n1\tSpectrogram 1\t1\t1.25\t1.75\t2000.0\t6000.0\t0.5\tsong\n2\tWaveform 1\t1\t4.5\t5.0\t1500.0\t4500.0\t0.5\tcall\n2\tSpectrogram 1\t1\t4.5\t5.0\t1500.0\t4500.0\t0.5\tcall\n3\tWaveform 1\t1\t8.0\t9.5\t3000.0\t8000.0\t1.5\tsong\n3\tSpectrogram 1\t1\t8.0\t9.5\t3000.0\t8000.0\t1.5\tsong\n",
+  "source_files": 1,
+  "label_column": "Call type",
+  "recording": {
+    "name": "meadow-01.wav",
+    "duration_s": 60,
+    "sample_rate_hz": 48000
+  }
+}

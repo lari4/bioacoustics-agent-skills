@@ -1,6 +1,6 @@
 ---
 name: sequence-grammar-analysis
-description: "Measure first-order transition probabilities within annotated vocal bouts. Use when asking which call, note or syllable tends to follow which, or building a transition matrix from labeled songs or call sequences. Not for making shuffled sequences to compare against (use null-model-design) or for the timing of calls between animals (use turn-taking-analysis)."
+description: "Measure first-order transition probabilities within annotated vocal bouts. Use when asking which call, note or syllable tends to follow which, or building a transition matrix from labeled sequences. Not for shuffled sequences to compare against (use null-model-design) or for call timing between animals (use turn-taking-analysis) or for agreement between annotators (use inter-annotator-agreement)."
 license: MIT
 metadata:
   category: animal-communication

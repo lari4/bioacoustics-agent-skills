@@ -1,0 +1,29 @@
+{
+  "outcome": "pass",
+  "reasons": [],
+  "model": {
+    "name": "BirdNET-Analyzer",
+    "version": "2.4.0 with the BirdNET 2.4 model",
+    "settings": {
+      "sensitivity": 1.0,
+      "overlap_s": 0.0,
+      "min_conf": 0.01
+    }
+  },
+  "species": "Parus major",
+  "scale": "logit",
+  "target_probability": 0.75,
+  "counts": {
+    "correct": 10,
+    "incorrect": 4
+  },
+  "score_range": [
+    0.0,
+    3.0
+  ],
+  "intercept": -1.098612289,
+  "slope": 1.098612289,
+  "slope_standard_error": 0.521157307,
+  "threshold_score": 2.0,
+  "target_met_at_lowest_score": false
+}

@@ -1,0 +1,26 @@
+{
+  "outcome": "finding",
+  "reasons": [
+    "no-derivatives: 1 of 6 records under CC BY-NC-ND 4.0 may not be shared in modified form"
+  ],
+  "license_counts": {
+    "CC BY 4.0": 2,
+    "CC BY-NC-ND 4.0": 1,
+    "CC BY-NC-SA 3.0": 1,
+    "CC BY-NC-SA 4.0": 2
+  },
+  "unrecognized_records": 0,
+  "conditions": {
+    "attribution": true,
+    "non_commercial": true,
+    "no_derivatives": true,
+    "share_alike": true
+  },
+  "conflicts": [
+    {
+      "rule": "modified-sharing",
+      "license": "CC BY-NC-ND 4.0",
+      "records": 1
+    }
+  ]
+}

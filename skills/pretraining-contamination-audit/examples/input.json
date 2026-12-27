@@ -1,0 +1,39 @@
+{
+  "model": {
+    "name": "Invented Frog Net",
+    "version": "1.2"
+  },
+  "training_sources": [
+    {
+      "archive": "Invented Frog Archive",
+      "cutoff": "2024-06-30"
+    },
+    {
+      "archive": "Invented Pond Library",
+      "cutoff": null
+    }
+  ],
+  "sources_complete": true,
+  "evaluation": [
+    {
+      "archive": "invented-frog-archive",
+      "catalog_id": "IFA-1041",
+      "uploaded": "2023-11-05"
+    },
+    {
+      "archive": "Invented Frog Archive",
+      "catalog_id": "IFA-2210",
+      "uploaded": "2024-09-12"
+    },
+    {
+      "archive": "Invented Pond Library",
+      "catalog_id": "IPL-77",
+      "uploaded": "2022-03-01"
+    },
+    {
+      "archive": "Invented Marsh Collection",
+      "catalog_id": "IMC-5",
+      "uploaded": "2021-01-15"
+    }
+  ]
+}

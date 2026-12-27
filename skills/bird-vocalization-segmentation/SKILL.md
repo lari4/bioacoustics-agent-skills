@@ -1,6 +1,6 @@
 ---
 name: bird-vocalization-segmentation
-description: "Segment bird calls, insect pulses or other animal signals from frame scores with hysteresis and minimum duration. Use when turning frame-by-frame detector scores into call start and end times, setting onset and release thresholds, or dropping events that are too short. Not for filtering BirdNET detection windows by confidence (use birdnet-analysis)."
+description: "Segment bird calls, insect pulses or other animal signals from frame scores with hysteresis and minimum duration. Use when turning frame-by-frame detector scores into call start and end times, setting onset and release thresholds, or dropping short events. Not for filtering BirdNET detections by confidence (use birdnet-analysis) or for reading annotation tables (use annotation-format-conversion)."
 license: MIT
 metadata:
   category: bioacoustics

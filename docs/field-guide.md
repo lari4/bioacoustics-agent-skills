@@ -15,6 +15,40 @@ turns. With uncertain caller identity, analyze bout structure instead. For
 sperm whale codas, compare within-bout transitions to constrained shuffles;
 retain social-unit and encounter IDs when splitting data.
 
+## Recorder arrays · clocks and positions before turns
+
+The gaps above assume one clock and known callers. With a hydrophone array, or
+with microphones around a frog pond or a bird territory, check both first.
+
+```sh
+python3 skills/recorder-clock-alignment/scripts/analyze.py skills/recorder-clock-alignment/examples/input.json
+python3 skills/tdoa-localization/scripts/analyze.py skills/tdoa-localization/examples/input.json
+python3 skills/turn-taking-analysis/scripts/analyze.py examples/whales.json
+```
+
+Each command runs an invented example of its own. The helpers do not pass data
+to each other, so carry the numbers across yourself.
+
+1. Clocks. Expect `pass`: the second clock is 3 s ahead at the first sync event
+   and gains 50 parts per million. That drift alone reaches 0.25 s after
+   5000 s, the size of the overlap in step 3. Move every time to the reference
+   clock before step 2.
+2. Positions. Expect `pass`: four hydrophones place the source at (500, 200) m,
+   and the stated errors in sound speed and timing move it by about 5 m. Leave
+   the 3 s of step 1 in the arrival at any one hydrophone and the outcome is
+   `finding`: two arrivals differ by more than the time sound needs between
+   their hydrophones, and no position is solved.
+3. Turns. Expect gaps of −0.25 s and +0.50 s, as above.
+
+The source is 480 m from the first hydrophone, so the call left 0.3125 s
+before it arrived there. Take the travel time off each call before comparing
+callers at different distances. A position is not a name: saying which animal
+called needs the positions of the animals from another data stream. An
+`undetermined` outcome is not a pass. Fewer than three sync events, or three
+hydrophones in a plane, cannot be checked this way, so do not go on as if they
+had been. Sound speed changes with temperature, and in water with depth: put
+that spread into its uncertainty.
+
 ## Frogs · chorus activity
 
 ```sh

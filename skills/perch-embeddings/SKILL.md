@@ -1,6 +1,6 @@
 ---
 name: perch-embeddings
-description: "Plan Perch embedding extraction and retrieve similar examples from exported vectors. Use when looking for clips that sound like an example call, ranking clips by embedding similarity, or planning how to extract Perch embeddings. Not for grouping unlabeled calls into candidate types (use unsupervised-unit-discovery) or for reviewing BirdNET species detections (use birdnet-analysis)."
+description: "Plan Perch embedding extraction and retrieve similar examples from exported vectors. Use when finding clips that sound like an example call, ranking clips by embedding similarity, or planning the extraction. Not for grouping unlabeled calls into types (use unsupervised-unit-discovery) or for BirdNET detections (use birdnet-analysis) or for checking model inputs (use model-input-contract-check)."
 license: MIT
 metadata:
   category: bioacoustics
