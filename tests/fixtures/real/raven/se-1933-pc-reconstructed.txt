@@ -1,0 +1,4 @@
+Selection	View	Channel	Begin Time (s)	End Time (s)	Low Freq (Hz)	High Freq (Hz)	Begin Path	Begin File	End File	File Offset (s)	Quality
+1	Spectrogram 1	1	91.316000000	91.736791787	5712.863	10081.522	C:\Users\selene\buoy1_6325\241017_110039.wav	241017_110039.wav	241017_110039.wav	91.3160	m
+2	Spectrogram 1	1	92.475200000	93.036255716	8569.294	15206.296	C:\Users\selene\buoy1_6325\241017_110039.wav	241017_110039.wav	241017_110039.wav	92.4752	l
+3	Spectrogram 1	1	93.213700000	93.419970484	11089.675	13862.093	C:\Users\selene\buoy1_6325\241017_110039.wav	241017_110039.wav	241017_110039.wav	93.2137	l

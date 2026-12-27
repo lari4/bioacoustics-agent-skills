@@ -1,0 +1,4 @@
+Selection	View	Channel	Begin Time (s)	End Time (s)	Low Freq (Hz)	High Freq (Hz)	Begin Path	Begin File	End File	File Offset (s)
+1	Spectrogram 1	1	9.193832465	9.678413626	6706.638	13104.925	/Users/name/Desktop/buoy1_6325/241017_110039.wav	241017_110039.wav	241017_110039.wav	9.1938
+2	Spectrogram 1	1	13.982374963	14.387661025	9867.238	15725.910	/Users/name/Desktop/buoy1_6325/241017_110039.wav	241017_110039.wav	241017_110039.wav	13.9824
+3	Spectrogram 1	1	14.737884172	15.711451777	7169.165	15957.173	/Users/name/Desktop/buoy1_6325/241017_110039.wav	241017_110039.wav	241017_110039.wav	14.7379
