@@ -42,11 +42,12 @@ used in the rows:
   non-commercial clause. Nothing was read in the legal code of the BY, BY-NC
   and BY-ND licences before 4.0; their conditions come from their deeds.
 - Xeno-canto terms: Xeno-canto, "Terms of Use",
-  https://xeno-canto.org/about/terms . A direct request on 2026-12-25 got a
-  check that a visitor is not a bot. The page was read on 2026-12-27 in the
-  copy that the Wayback Machine made on 2026-03-03,
+  https://xeno-canto.org/about/terms . The page refused both automated
+  requests made on 2026-12-25: one got a check that a visitor is not a bot, the
+  other "Access Denied". It was read on 2026-12-25, and again on 2026-12-27, in
+  the copy that the Wayback Machine made on 2026-03-03,
   https://web.archive.org/web/20260303034608/https://xeno-canto.org/about/terms .
-  The same sentences were in the indexed text of the live page that day.
+  The same sentences were in the indexed text of the live page on 2026-12-27.
   The later copies of the Wayback Machine hold the bot check and no terms.
 
 | Formula or threshold | Source | Checked | Confirmed |
