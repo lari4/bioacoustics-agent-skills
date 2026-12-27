@@ -1,8 +1,11 @@
-"""Helpers run on real annotation files and on published calibration values.
+"""Helpers run on the shapes of real annotation files and on published values.
 
-Every expected number is computed here from the fixture text or from the
+Header lines, column names and licence strings are those of real tools and
+pages. Every table row is made up, in the shape of a real file that was run
+from a private copy. Every expected number is computed here from the fixture text or from the
 stated formula. None is copied from a helper result. The notes on each file
-are in tests/fixtures/real/SOURCES.md.
+are in tests/fixtures/real/SOURCES.md, and the results on the real files are
+in docs/real-file-check.md.
 """
 
 import json
@@ -22,12 +25,12 @@ WILSON_PERFECT = {1: 0.206549, 2: 0.34238, 3: 0.438503}
 DURATION_MISSING = "recording.duration_s is not given: no end was checked"
 RATE_MISSING = "recording.sample_rate_hz is not given: no frequency checked"
 EMPTY = "the table has a header row and no data rows"
-# Hydrophone 177.0 dB re 1 µPa/V from MPL TM 645, entered as the reciprocal
-# unit the helper accepts. The level is 20*log10(fraction * V0 / p0) - M - gain.
+# MPL TM 645 gives hydrophone calibrations from 177.0 to 177.2 dB re 1 µPa/V.
+# The lowest, 177.0, is entered as the reciprocal unit the helper accepts. The level is 20*log10(fraction * V0 / p0) - M - gain.
 # fraction = 1, V0 = 1 V zero-to-peak, water p0 = 1 µPa, so the level is -M - gain.
 HYDROPHONE_DB = -177.0
 SHEET_GAIN_DB = -1.8  # The sign written next to "system gain" in the memo.
-MAPPED_GAIN_DB = 1.8  # The sign that recovers the memo's 175.2 end-to-end level.
+MAPPED_GAIN_DB = 1.8  # The sign that gives the memo's end-to-end level, ~175.
 
 
 def text(name):
@@ -92,14 +95,14 @@ def level_input(gain_db, sensitivity):
 
 
 class RealFileTests(unittest.TestCase):
-    """Real tables, published licence strings and one calibration memo."""
+    """Tables in real shapes, published licence strings and one calibration memo."""
 
-    def test_audacity_point_labels_from_label_to_cue(self):
-        table = text("audacity/label-to-cue-points.txt")
+    def test_audacity_point_labels(self):
+        table = text("audacity/point-labels-made-up.txt")
         rows = [line.split("\t") for line in table.splitlines() if line]
-        self.assertEqual(len(rows), 7)  # Seven labels, counted in the file.
+        self.assertEqual(len(rows), 4)  # Four labels, counted in the file.
         result = convert(
-            "audacity", table, recording={"name": "label-to-cue"}
+            "audacity", table, recording={"name": "made-up"}
         )
         # Audacity writes a point label with the same start and end. The
         # helper's rule says the start is not before the end, so the outcome
@@ -110,11 +113,11 @@ class RealFileTests(unittest.TestCase):
         self.assertEqual(result["reasons"], expected + [DURATION_MISSING])
         self.assertEqual(result["columns_not_carried"], [])
         self.assertEqual(result["rows_collapsed"], 0)
-        self.assertEqual(len(result["events"]), 7)
-        for event, row, number in zip(result["events"], rows, range(1, 8)):
+        self.assertEqual(len(result["events"]), len(rows))
+        for number, (event, row) in enumerate(zip(result["events"], rows), 1):
             self.assertEqual(list(event), list(EVENT_KEYS))
             start = float(Fraction(row[0]))
-            self.assertEqual(event["recording"], "label-to-cue")
+            self.assertEqual(event["recording"], "made-up")
             self.assertEqual(event["start_s"], start)
             self.assertEqual(event["end_s"], start)  # The two cells are the same text.
             self.assertEqual(event["label"], row[2])
@@ -122,10 +125,10 @@ class RealFileTests(unittest.TestCase):
             self.assertEqual(event["source_row"], number)
 
     def test_one_point_label_is_rejected_by_detector(self):
-        # Smallest input that shows the handoff failure: the first real line.
-        line = text("audacity/label-to-cue-points.txt").splitlines()[0]
+        # Smallest input that shows the handoff failure: the first line.
+        line = text("audacity/point-labels-made-up.txt").splitlines()[0]
         result = convert(
-            "audacity", line + "\n", recording={"name": "label-to-cue"}
+            "audacity", line + "\n", recording={"name": "made-up"}
         )
         # No duration was declared, so that reason follows the finding.
         self.assertEqual(
@@ -164,14 +167,14 @@ class RealFileTests(unittest.TestCase):
         self.assertEqual(second["high_hz"], float(Fraction("500.000000")))
 
     def test_birdnet_lite_semicolon_file_is_not_a_comma_table(self):
-        table = text("birdnet/birdnet-lite-result.csv")
+        table = text("birdnet/lite-shape-made-up.csv")
         lines = table.splitlines()
-        self.assertEqual(len(lines), 21)  # Header plus 20 detections.
+        self.assertEqual(len(lines), 4)  # Header plus three detections.
         self.assertNotIn(",", lines[0])
         result = convert("birdnet", table)
         # The comma reader sees each semicolon line as one field. None of the
-        # five required headers is a column. The order is the order of those
-        # five names in the skill: Start, End, Confidence, File, Scientific name.
+        # five required headers is a column. The order is the helper's own: it
+        # is the BIRDNET tuple in its analyze.py, and SKILL.md states no order.
         missing = [
             "Start (s)",
             "End (s)",
@@ -289,28 +292,32 @@ class RealFileTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "is not a number"):
             convert("audacity", table)
 
-    def test_stack_exchange_pc_table(self):
-        header, rows = table_rows("raven/se-1933-pc-reconstructed.txt")
+    def test_raven_offset_equal_to_the_begin_time(self):
+        header, rows = table_rows("raven/offset-equals-begin-made-up.txt")
         self.assertEqual(len(rows), 3)
-        bare = convert("raven", text("raven/se-1933-pc-reconstructed.txt"), label_column="Quality")
+        bare = convert("raven", text("raven/offset-equals-begin-made-up.txt"), label_column="Quality")
         self.assertEqual(bare["outcome"], "undetermined")
         self.assertEqual(bare["reasons"], [DURATION_MISSING, RATE_MISSING])
         self.assertEqual(bare["columns_not_carried"], ["View", "Begin Path", "End File"])
         self.assertEqual(bare["rows_collapsed"], 0)
+        self.assertEqual(len(bare["events"]), len(rows))
         # 120 s and 48000 Hz are not in the table. The highest high frequency
-        # in the file is 15206.296 Hz, under half of 48000, and every end is
+        # in the file is 14800.250 Hz, under half of 48000, and every end is
         # under 120 s. The supplied name is ignored: Begin File is present.
         result = convert(
             "raven",
-            text("raven/se-1933-pc-reconstructed.txt"),
+            text("raven/offset-equals-begin-made-up.txt"),
             label_column="Quality",
             recording={"name": "not-used.wav", "duration_s": 120, "sample_rate_hz": 48000},
         )
         self.assertEqual(result["outcome"], "pass")
         self.assertEqual(result["reasons"], [])
-        for event, row, number in zip(result["events"], rows, (2, 3, 4)):
+        self.assertEqual(result["rows_collapsed"], 0)
+        self.assertEqual(len(result["events"]), len(rows))
+        # The header is line 1, so the first selection is on line 2.
+        for number, (event, row) in enumerate(zip(result["events"], rows), 2):
             start, end = file_times(row["File Offset (s)"], row["Begin Time (s)"], row["End Time (s)"])
-            # In this paste the offset is the begin time with fewer decimals.
+            # In this table the offset is the begin time with fewer decimals.
             self.assertEqual(Fraction(row["File Offset (s)"]), Fraction(row["Begin Time (s)"]))
             self.assertEqual(event["recording"], row["Begin File"])
             self.assertNotEqual(event["recording"], "not-used.wav")
@@ -325,25 +332,27 @@ class RealFileTests(unittest.TestCase):
             self.assertEqual(event["source_row"], number)
             self.assertEqual(list(event), list(EVENT_KEYS))
 
-    def test_stack_exchange_mac_table_has_no_label(self):
-        _, rows = table_rows("raven/se-1933-mac-reconstructed.txt")
+    def test_raven_rounded_offset_and_no_label(self):
+        _, rows = table_rows("raven/rounded-offset-made-up.txt")
         result = convert(
             "raven",
-            text("raven/se-1933-mac-reconstructed.txt"),
+            text("raven/rounded-offset-made-up.txt"),
             recording={"duration_s": 120, "sample_rate_hz": 48000},
         )
         self.assertEqual(result["outcome"], "pass")
         self.assertEqual(result["rows_collapsed"], 0)
+        self.assertEqual(len(rows), 3)
+        self.assertEqual(len(result["events"]), len(rows))
         for event, row in zip(result["events"], rows):
             start, end = file_times(
                 row["File Offset (s)"], row["Begin Time (s)"], row["End Time (s)"]
             )
-            # The Mac offset is shorter than Begin Time, so the end is not the end cell.
+            # The offset has fewer decimals than Begin Time, so the end is not the end cell.
             self.assertNotEqual(Fraction(row["File Offset (s)"]), Fraction(row["Begin Time (s)"]))
             self.assertEqual(event["start_s"], start)
             self.assertEqual(event["end_s"], end)
             self.assertIsNone(event["label"])
-            self.assertEqual(event["recording"], "241017_110039.wav")
+            self.assertEqual(event["recording"], row["Begin File"])
         with self.assertRaisesRegex(ValueError, "label must be text"):
             run(
                 "detector-performance-evaluation",
@@ -396,10 +405,10 @@ class RealFileTests(unittest.TestCase):
             ["source_files is above 1 without Begin File and File Offset (s)"],
         )
 
-    def test_user_command_on_the_pc_table(self):
+    def test_user_command_on_a_raven_table(self):
         data = {
             "format": "raven",
-            "table": text("raven/se-1933-pc-reconstructed.txt"),
+            "table": text("raven/offset-equals-begin-made-up.txt"),
             "source_files": 1,
             "label_column": "Quality",
         }
@@ -409,22 +418,27 @@ class RealFileTests(unittest.TestCase):
         self.assertEqual(done.returncode, 0, done.stderr)
         self.assertEqual(json.loads(done.stdout), load("annotation-format-conversion")(data))
 
-    def test_detector_accepts_pc_events_when_the_caller_adds_scores(self):
-        _, rows = table_rows("raven/se-1933-pc-reconstructed.txt")
-        reference = []
-        for row in rows:
-            start, end = file_times(
+    def test_detector_accepts_raven_events_when_the_caller_adds_scores(self):
+        _, rows = table_rows("raven/offset-equals-begin-made-up.txt")
+        reference = convert(
+            "raven",
+            text("raven/offset-equals-begin-made-up.txt"),
+            label_column="Quality",
+            recording={"duration_s": 120, "sample_rate_hz": 48000},
+        )["events"]
+        # The events go on as the converter returned them, with every key and
+        # with both frequencies. What they must hold is read from the file.
+        self.assertEqual(len(reference), len(rows))
+        for event, row in zip(reference, rows):
+            times = file_times(
                 row["File Offset (s)"], row["Begin Time (s)"], row["End Time (s)"]
             )
-            reference.append(
-                {
-                    "recording": row["Begin File"],
-                    "start_s": start,
-                    "end_s": end,
-                    "label": row["Quality"],
-                }
-            )
-        # The two "l" selections do not overlap: 93.036255716 s is before 93.2137 s.
+            self.assertEqual(list(event), list(EVENT_KEYS))
+            self.assertEqual((event["start_s"], event["end_s"]), times)
+            self.assertEqual(event["label"], row["Quality"])
+            self.assertEqual(event["low_hz"], float(Fraction(row["Low Freq (Hz)"])))
+            self.assertEqual(event["high_hz"], float(Fraction(row["High Freq (Hz)"])))
+        # The two "l" selections do not overlap: 42.901020304 s is before 43.08 s.
         self.assertLess(reference[1]["end_s"], reference[2]["start_s"])
         # 0.9 is not in the Raven table. The table has no score column.
         detections = [{**event, "score": 0.9} for event in reference]
@@ -459,24 +473,29 @@ class RealFileTests(unittest.TestCase):
         self.assertEqual(result["labels"]["m"]["precision_interval"], [WILSON_PERFECT[1], 1.0])
         self.assertEqual(result["labels"]["l"]["recall_interval"], [WILSON_PERFECT[2], 1.0])
         self.assertEqual(
-            result["recordings"]["241017_110039.wav"],
+            result["recordings"]["made-up.wav"],
             {"true_positives": 3, "false_positives": 0, "false_negatives": 0},
         )
 
     def test_converter_output_is_not_an_agreement_input(self):
         converted = convert(
             "raven",
-            text("raven/se-1933-pc-reconstructed.txt"),
+            text("raven/offset-equals-begin-made-up.txt"),
             label_column="Quality",
         )
         with self.assertRaises(KeyError):
             run("inter-annotator-agreement", **converted)
-        qualities = [row["Quality"] for _, rows in [table_rows("raven/se-1933-pc-reconstructed.txt")] for row in rows]
+        # The user command ends the same input with one line of text.
+        with tempfile.TemporaryDirectory() as folder:
+            done = command("inter-annotator-agreement", write_input(folder, converted))
+        self.assertEqual(done.returncode, 1)
+        self.assertEqual(done.stderr.strip(), "Input error: 'labels'")
+        _, rows = table_rows("raven/offset-equals-begin-made-up.txt")
+        qualities = [row["Quality"] for row in rows]
         self.assertEqual(qualities, ["m", "l", "l"])
         with self.assertRaisesRegex(ValueError, "two or more raters"):
-            run("inter-annotator-agreement", labels={"selene": qualities})
-        # The second list is not a second annotator. No second real labelling
-        # of these three selections was found. Alpha is 0 because the second
+            run("inter-annotator-agreement", labels={"rater-1": qualities})
+        # The second list is not a second annotator. Alpha is 0 because the second
         # list is "l" three times: two items agree and one does not, and the
         # chance agreement of those margins is the same 2/3.
         # observed = 2/3. Chance for kappa is (1*0 + 2*3) / 9 = 2/3.
@@ -484,7 +503,7 @@ class RealFileTests(unittest.TestCase):
         # and 20 / (6*5) = 2/3, so alpha is 0 as well.
         result = run(
             "inter-annotator-agreement",
-            labels={"selene": qualities, "not-a-second-annotator": ["l", "l", "l"]},
+            labels={"rater-1": qualities, "not-a-second-annotator": ["l", "l", "l"]},
             minimum_alpha=0.8,
         )
         self.assertEqual(result["outcome"], "finding")
@@ -544,6 +563,18 @@ class RealFileTests(unittest.TestCase):
             result["reasons"],
             [f"licence not recognized: 1 of 1 records: {json.dumps(title)}"],
         )
+        # The spelled-out name is not a form the helper reads, so the last word
+        # is not the cause. The abbreviation of the same licence is read.
+        for name, counts in (
+            (title.removesuffix(" International"), {}),
+            ("CC BY-NC-SA 4.0", {"CC BY-NC-SA 4.0": 1}),
+        ):
+            other = run(
+                "creative-commons-license-propagation",
+                intended_use={"commercial": False, "modify": False, "redistribute": False},
+                records=[{"id": 1, "recordist": None, "license": name}],
+            )
+            self.assertEqual(other["license_counts"], counts, name)
 
     def test_xeno_canto_is_not_a_converter_format(self):
         # Not a fetched recording. The API was not called.
@@ -563,9 +594,10 @@ class RealFileTests(unittest.TestCase):
             copied["reasons"],
             ["uncertainties_db and max_uncertainty_db not declared, so the uncertainty was not judged"],
         )
-        # Mapped sign: gain entered as +1.8. Level = 177.0 - 1.8 = 175.2,
-        # the memo's end-to-end figure. This is not the sign the memo writes
-        # next to "system gain".
+        # Mapped sign: gain entered as +1.8. Level = 177.0 - 1.8 = 175.2 by
+        # this sum. The memo itself gives its end-to-end calibrations as
+        # "~175 dB re 1 µPa/V" and does not write 175.2. This is not the sign
+        # the memo writes next to "system gain".
         mapped = run(
             "acoustic-units-and-calibration", **level_input(MAPPED_GAIN_DB, HYDROPHONE_DB)
         )
