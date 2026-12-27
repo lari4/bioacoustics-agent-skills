@@ -244,6 +244,42 @@
       "path": "skills/scientific-claim-audit/SKILL.md"
     },
     {
+      "name": "pseudoreplication-audit",
+      "summary": "Name the independent unit and the effective sample size of nested observations.",
+      "description": "Name the independent unit and the effective sample size of nested observations. Use when asking how many individuals, sites or encounters a set of clips represents, or whether a reported test counted clips rather than units. Not for identifiers shared across evaluation splits (use data-leakage-audit) or for imbalance of a nuisance factor (use confounder-detection).",
+      "category": "research-quality",
+      "status": "sources-pending",
+      "template": "2",
+      "path": "skills/pseudoreplication-audit/SKILL.md"
+    },
+    {
+      "name": "clustered-resampling-inference",
+      "summary": "Compare cluster bootstrap intervals and cluster-label permutation p-values with the naive observation-level results.",
+      "description": "Compare cluster bootstrap intervals and cluster-label permutation p-values with the naive observation-level results. Use when several clips from one playback, site or individual should stay together in an interval or a p-value. Not for an exact sign-flip of paired differences (use permutation-testing) or for an effective sample size (use pseudoreplication-audit).",
+      "category": "research-quality",
+      "status": "sources-pending",
+      "template": "2",
+      "path": "skills/clustered-resampling-inference/SKILL.md"
+    },
+    {
+      "name": "grouped-split-design",
+      "summary": "Build a stratified split in which each individual, site, recorder and date stays inside one test fold.",
+      "description": "Build a stratified split in which each individual, site, recorder and date stays inside one test fold. Use when assigning clips to folds before a model is scored. Not for a split that already exists (use data-leakage-audit).",
+      "category": "research-quality",
+      "status": "sources-pending",
+      "template": "2",
+      "path": "skills/grouped-split-design/SKILL.md"
+    },
+    {
+      "name": "time-shift-surrogate-test",
+      "summary": "Test whether one animal begins during another's songs more often than timing surrogates.",
+      "description": "Test whether one animal begins during another's songs more often than timing surrogates. Use when comparing observed overlap with gap-preserving or gap-resampling nulls for two singers. Not for shuffling call labels inside a bout (use null-model-design).",
+      "category": "research-quality",
+      "status": "sources-pending",
+      "template": "2",
+      "path": "skills/time-shift-surrogate-test/SKILL.md"
+    },
+    {
       "name": "recorder-clock-alignment",
       "summary": "Estimate the offset and drift between two recorder clocks from shared sync events.",
       "description": "Estimate the offset and drift between two recorder clocks from shared sync events. Use when checking whether two recorders or hydrophones kept the same time, how many parts per million one clock drifted against another, or whether sync pulses fit a straight line before comparing arrival times. Not for gaps and overlaps between callers once the clocks agree (use turn-taking-analysis).",

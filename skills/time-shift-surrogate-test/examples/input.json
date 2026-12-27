@@ -1,0 +1,14 @@
+{
+  "method": "keep-song-order",
+  "statistic": "count",
+  "resamples": 4,
+  "seed": 1,
+  "alpha": 0.25,
+  "start": 0,
+  "end": 20,
+  "events": [
+    {"individual": "b", "start": 1, "end": 5},
+    {"individual": "a", "start": 3, "end": 4},
+    {"individual": "a", "start": 0, "end": 2}
+  ]
+}

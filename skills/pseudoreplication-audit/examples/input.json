@@ -1,0 +1,16 @@
+{
+  "levels": ["individual"],
+  "unit": "individual",
+  "response": "value",
+  "observations": [
+    {"individual": "a", "value": 1},
+    {"individual": "a", "value": 1},
+    {"individual": "a", "value": 1},
+    {"individual": "b", "value": 2},
+    {"individual": "b", "value": 2},
+    {"individual": "c", "value": 4}
+  ],
+  "test_n": 6,
+  "max_top_share": 0.5,
+  "min_effective_n": 3
+}

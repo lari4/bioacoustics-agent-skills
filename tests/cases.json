@@ -122,6 +122,22 @@
     "flagged",
     1
   ],
+  "pseudoreplication-audit": [
+    "outcome",
+    "finding"
+  ],
+  "clustered-resampling-inference": [
+    "outcome",
+    "pass"
+  ],
+  "grouped-split-design": [
+    "outcome",
+    "pass"
+  ],
+  "time-shift-surrogate-test": [
+    "outcome",
+    "pass"
+  ],
   "recorder-clock-alignment": [
     "outcome",
     "pass"
