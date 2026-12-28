@@ -186,20 +186,35 @@ numbers. The helper reads a whole number as the contract says, so `1.0` is
   `group`, `label` and `predicted`; optional `min_balanced_accuracy_gain` and
   `min_macro_f1_gain`, each from -1 to 1.
 - **Core**: scores are pooled: one confusion table over all out-of-fold
-  predictions, not one per fold. From it, per-label recall and F1, balanced
-  accuracy and macro-F1. The baseline predicts the most frequent true label
-  for every clip: its balanced accuracy is 1/K for K true labels, and its
-  macro-F1 is computed from the counts. Each gain is the score minus its
-  baseline. Separately, the list of groups that appear in more than one fold.
+  predictions, not one per fold. From it, per-label recall, balanced
+  accuracy and macro-F1. Macro-F1 is the averaged F1, the arithmetic mean
+  of the per-class F1 scores. The baseline predicts the most frequent true
+  label for every clip: its balanced accuracy is 1/K for K true labels,
+  and its macro-F1 uses the same class set as the probe. Each gain is the
+  score minus its baseline. Separately, the list of groups that appear in
+  more than one fold.
 - **Outcomes**: `finding` when a group is in two folds, or a gain is below
   its declared minimum; `undetermined` when a minimum is not declared, when
   there is one fold, so the group check has nothing to compare, or when there
   is one true label; `pass` otherwise. A probe below the baseline has a
   negative gain and cannot pass a minimum of 0.
-- **To settle from the sources**: which of the two published macro-F1
-  formulas is computed; how a label that is predicted but never true enters
-  each score; the tie rule for the most frequent label. State each in
-  `SKILL.md`.
+- **Settled (Task 1)**: compute the averaged F1, Opitz and Burst equation
+  (2). Their section 4 recommends it. Equation (3) is the other published
+  formula and is not computed. A label predicted but never true is left
+  out of balanced accuracy, because scikit-learn 1.8.0 drops a class whose
+  confusion-matrix row sums to zero. It stays in macro-F1: equation (1)
+  sets its F1 to 0 when a denominator is zero, and equation (2) still
+  averages over all n classes. The class set is every label that occurs
+  as a true label or as a prediction, and the baseline uses that same set,
+  so the extra label contributes 0 to both macro-F1 scores. Opitz and Burst
+  define the set as one classifier's own class set and do not discuss a
+  baseline, so the shared set is a rule of the helper and will be a row
+  marked `no`. The baseline's balanced accuracy stays 1/K, because that
+  average runs over true labels only. A tie for the most frequent label is
+  not stated by either source. The helper chooses the smallest tied label:
+  a whole number before a name, whole numbers by value, names by NFC text
+  in Python string order. That rule will be a row marked `no`. State each
+  of these in `SKILL.md`.
 - **Boundary**: `detector-performance-evaluation` matches detected events to
   annotated events in time. This skill scores one predicted label per clip.
 - **Not in this plan**: scores per fold; a grouped bootstrap interval; a
@@ -210,7 +225,45 @@ numbers. The helper reads a whole number as the contract says, so `1.0` is
   and Burst (2019, arXiv) for the two macro-F1 formulas, and the scikit-learn
   source of `balanced_accuracy_score` at a named release. Brodersen and
   colleagues (2010) treat two classes only, so that paper alone is not
-  enough.
+  enough. The opened texts below correct nothing in those names. Brodersen
+  and colleagues (2010) and Kelleher, Mac Namee and D'Arcy (2015) were not
+  opened, so the two-class claim was not rechecked.
+- **Sources read (Task 1), balanced accuracy**: the source writes "It is
+  defined as the average of recall obtained on each class." The code sets
+  `per_class` to the diagonal of the confusion matrix divided by the row
+  sums, drops NaN entries, and returns their mean. `adjusted=False` is the
+  unadjusted score. Recall of a class is that ratio, and balanced accuracy
+  is the mean of the recalls that remain. Document: scikit-learn 1.8.0,
+  released 2025-12-10, `sklearn/metrics/_classification.py`,
+  `balanced_accuracy_score`, lines 2840-2932. Address:
+  https://raw.githubusercontent.com/scikit-learn/scikit-learn/1.8.0/sklearn/metrics/_classification.py.
+  Open substitute, the reference implementation at tag 1.8.0, read
+  2026-12-28. No open published text of the multiclass formula was found.
+  The two works the function cites were not opened.
+- **Sources read (Task 1), macro-F1, both variants**: row i of the confusion
+  matrix is the predicted class and column j is the true class. The source
+  writes `P_i = m_ii / sum_x m_ix`, `R_i = m_ii / sum_x m_xi`,
+  `F1_i = 2 * P_i * R_i / (P_i + R_i)`, and `P_i`, `R_i`, `F1_i` are 0 when
+  the denominator is zero. That is equation (1). Equation (2), averaged F1,
+  is `F_1 = (1/n) * sum_x F1_x`. Equation (3), F1 of averages, is the
+  harmonic mean of the mean precision and the mean recall. n is the size of
+  the class set `C = {1, ..., n}`. Here `P_i` is precision, `R_i` is recall,
+  and the helper's macro-F1 is equation (2). Document: Juri Opitz and
+  Sebastian Burst (2019), "Macro F1 and Macro F1", arXiv 1911.03347,
+  sections Preliminaries, Averaged F1, F1 of averages, and section 4,
+  Discussion and conclusion. Address:
+  https://ar5iv.labs.arxiv.org/html/1911.03347.
+  Primary source, opened, read 2026-12-28. The HTML shows no version number.
+- **Sources read (Task 1), linear probing**: the source writes "in linear
+  probing only the final layer of the model of the network will be trained"
+  and "Linear probing trains a single linear layer on top of 1D embeddings".
+  It does not state balanced accuracy or macro-F1. Document: Raphael
+  Schwinger, Paria Vali Zadeh, Lukas Rauch, Mats Kurz, Tom Hauschild, Sam
+  Lapp and Sven Tomforde, "Foundation Models for Bioacoustics - a
+  Comparative Review", arXiv 2508.01277, introduction and the probing
+  section. Address: https://ar5iv.labs.arxiv.org/html/2508.01277.
+  Primary text of the review named above, opened, read 2026-12-28. Not a
+  formula source.
 - **Related skills at Task 2**: `perch-embeddings`, `grouped-split-design`,
   `data-leakage-audit`, `clustered-resampling-inference`.
 
@@ -237,9 +290,13 @@ numbers. The helper reads a whole number as the contract says, so `1.0` is
   its declared limit; `undetermined` when a limit is not declared, the
   prediction columns are absent, or the factor has one value; `pass`
   otherwise. A prediction column present in some rows only is malformed.
-- **To settle**: the lookup is scored on the rows it was built from, so it is
-  an upper bound. Say so under Gotchas, or score it leave-one-out. A tie for
-  the most frequent label needs a stated rule.
+- **Settled (Task 1)**: the lookup is scored on the rows it was built from.
+  Under Gotchas it is an upper bound, not a prediction on held-out rows.
+  Leave-one-out is not used. No opened source defines this lookup, so the
+  choice is a rule of the helper and will be a row marked `no`. A tie for
+  the most frequent label of a factor value, and for the overall most
+  frequent label, uses the same rule as `linear-probe-evaluation`. No
+  opened source states it. It will be a row marked `no`.
 - **Boundary**: `individual-identity-control` runs the same kind of lookup
   with the caller as the key and a separate test table. Here the key is
   equipment or place, and the second number comes from the model's own
@@ -249,6 +306,37 @@ numbers. The helper reads a whole number as the contract says, so `1.0` is
 - **Sources to open**, for the concept: Stowell and colleagues (2019),
   https://doi.org/10.1098/rsif.2018.0940; Roch and colleagues (2015),
   https://doi.org/10.1121/1.4904507.
+- **Sources read (Task 1), concept**: the source writes "if one territory
+  is close to a river and another is not, then a black-box classifier
+  might use the sounds of the river itself or of the fauna living near the
+  river to distinguish the two individuals, rather than the sounds that
+  the individuals themselves make." The preceding sentence says studies
+  "might have failed to separate effects of target signal and potentially
+  confounding effects of particular recording conditions and background
+  sound". That confirms a shortcut from the site and the background. It
+  does not say the classifier learns the recorder. Document: Dan Stowell,
+  Tereza Petrusková, Martin Šálek and Pavel Linhart (2019), "Automatic
+  acoustic identification of individuals in multiple species: improving
+  identification across recording conditions", Journal of the Royal Society
+  Interface 16:20180940. Open text: Europe PMC full text of PMC6505557,
+  the paragraph on acoustic confounds. Address:
+  https://www.ebi.ac.uk/europepmc/webservices/rest/PMC6505557/fullTextXML.
+  Primary paper, open full text, read 2026-12-28. The Royal Society PDF
+  was closed: 403.
+- **Sources read (Task 1), not opened**: Roch and colleagues (2015), doi
+  10.1121/1.4904507. The publisher page returned 403 on 2026-12-28, and
+  OpenAlex lists no open full text. The title in that metadata record is
+  "Compensating for the effects of site and equipment variation on
+  delphinid species identification from their echolocation clicks", Journal
+  of the Acoustical Society of America 137(1):22-29. The metadata is not a
+  reading. No opened full text says a classifier can learn the recorder or
+  the microphone. The methods of Stowell name the authors' own microphone
+  and recorder, and do not say the classifier learns them. The concept is
+  confirmed for the site and the background. The stop rule does not fire.
+- **Sources read (Task 1), helper's own measures**: lookup accuracy,
+  majority accuracy, their difference (the lookup gain), and pooled
+  accuracy minus held-out accuracy (the held-out drop). Each will be a row
+  marked `no`.
 - **Related skills at Task 3**: `individual-identity-control`,
   `confounder-detection`, `grouped-split-design`, `linear-probe-evaluation`.
 
@@ -278,8 +366,11 @@ numbers. The helper reads a whole number as the contract says, so `1.0` is
   of the smaller of the two record counts. With at most 50 steps and 100000
   records it stays within a fixed multiple of the input. The helper checks
   the two bounds before it builds a set.
-- **To settle**: whether dependence is followed through a chain of selection
-  steps. If it is not, say so under Gotchas.
+- **Settled (Task 1)**: dependence is not followed through a chain. The
+  caller lists every selection step a test depends on, including a step
+  that affects the test only through another step. Neither opened source
+  defines a chain of steps. Say so under Gotchas. This is a rule of the
+  helper and will be a row marked `no`.
 - **Boundary**: `data-leakage-audit` compares the splits of one model
   evaluation by identifier. This skill compares the steps of an analysis: the
   step that chose and the step that tested.
@@ -290,7 +381,43 @@ numbers. The helper reads a whole number as the contract says, so `1.0` is
   https://doi.org/10.1038/nn.2303, for which an author manuscript may be in
   PubMed Central; Gao, Bien and Witten (2024),
   https://doi.org/10.1080/01621459.2022.2116331, for which a preprint may be
-  on arXiv. Neither open copy was located yet.
+  on arXiv. Neither open copy was located yet. Both were located and read
+  on 2026-12-28, as recorded below. The journal version of Gao was not the
+  text read.
+- **Sources read (Task 1), concept**: the source writes that "double
+  dipping" is "the use of the same data set for selection and selective
+  analysis" and that it "will give distorted descriptive statistics and
+  invalid statistical inference whenever the results statistics are not
+  inherently independent of the selection criteria under the null
+  hypothesis." It also writes: "One way to ensure statistical independence
+  of the results under the null hypothesis is to use an independent data
+  set for the final analysis of the selected channels." And: "Using the
+  same data to train and test a linear classifier can lead us to believe
+  that there is information about the stimulus in regions where actually
+  there is none." Document: Nikolaus Kriegeskorte and colleagues (2009),
+  "Circular analysis in systems neuroscience – the dangers of double
+  dipping", Nature Neuroscience 12(5):535-540. Open text: the author
+  manuscript, abstract and introduction. Address:
+  https://pmc.ncbi.nlm.nih.gov/articles/PMC2841687/.
+  Primary source, opened, read 2026-12-28.
+- **Sources read (Task 1), a case the share misses**: the source writes
+  "this problem persists even if two separate and independent data sets
+  are used to define the groups and to test for a difference in their
+  means." Later: "by assigning test observations to clusters, we have once
+  again used the data to select a null hypothesis to test" and "sample
+  splitting does not provide a valid way to test the hypothesis". The
+  helper's shared-record share is zero when the two sets are disjoint, so
+  it does not catch that case. Say so under Gotchas. The corrected p-value
+  stays under "Not in this plan". Document: Lucy L. Gao, Jacob Bien and
+  Daniela Witten, "Selective Inference for Hierarchical Clustering",
+  arXiv 2012.02936, abstract and section 1. Address:
+  https://ar5iv.labs.arxiv.org/html/2012.02936.
+  Open text of the paper named above, read 2026-12-28. The HTML shows no
+  version number. The JASA article was not opened. An earlier request for
+  the PMC XML of PMC11036349 returned HTTP 500.
+- **Sources read (Task 1), helper's own measure**: the count of records
+  shared by a test and one selection step it depends on, divided by the
+  record count of the test. It will be a row marked `no`.
 - **Related skills at Task 4**: `data-leakage-audit`,
   `unsupervised-unit-discovery`, `score-threshold-calibration`,
   `hypothesis-falsification`.
@@ -312,10 +439,26 @@ numbers. The helper reads a whole number as the contract says, so `1.0` is
   malformed: the formula would give an effect of 0 or below.
 - **Core**: a two-sided test of the difference of two means. For each
   intraclass correlation: the design effect, the effective sample size per
-  group and the minimum detectable standardized difference.
-- **Quantiles**: from `statistics.NormalDist`, taken in the lower tail, as
-  `-inv_cdf(alpha / 2)`. `inv_cdf(1 - alpha / 2)` raises for a small `alpha`,
-  because 1 minus a small number is 1 in a float.
+  group and the minimum detectable standardized difference. The source
+  writes the sample size, and the helper solves it for the standardized
+  difference. Equation (1) is `DE = 1 + (n - 1) * rho` and equation (2) is
+  `m = [(Z_{1-alpha/2} + Z_{1-beta})^2 * 2 * sigma^2 / Delta^2] * DE`,
+  written here in ASCII. The source prints rho as a Greek letter, and the
+  subscripts as 1 minus alpha over 2 and 1 minus beta. `Z_x` is the x'th
+  percentage point of the standard normal, `Delta` the difference in means,
+  `sigma^2` the variance, `n` the individuals per cluster and `m` the
+  observations per group. Here `n` is `clips_per_individual` and `m` is
+  `individuals_per_group * clips_per_individual`. Pagel's `m` is the
+  cluster size, so it matches this `n`, not this `m`. The effective sample
+  size per group is `m / DE`. The helper reports
+  `Delta / sigma = (Z_{1-alpha/2} + Z_{1-beta}) * sqrt(2 * DE / m)`,
+  with `Z_{1-alpha/2} = -NormalDist().inv_cdf(alpha / 2)` and
+  `Z_{1-beta} = -NormalDist().inv_cdf(1 - power)`. That rearrangement is
+  the helper's. The opened text gives no worked number for equation (2).
+- **Quantiles**: from `statistics.NormalDist`, both taken in the lower tail.
+  `Z_{1-alpha/2} = -inv_cdf(alpha / 2)` and
+  `Z_{1-beta} = -inv_cdf(1 - power)`. `inv_cdf(1 - alpha / 2)` raises for a
+  small `alpha`, because 1 minus a small number is 1 in a float.
 - **Comparison rule**: each minimum detectable effect is rounded to three
   decimals, and the rounded number is compared with the limit, as the
   contract allows for a value that several operations produced. The worked
@@ -324,11 +467,21 @@ numbers. The helper reads a whole number as the contract says, so `1.0` is
 - **Outcomes**: `finding` when the rounded effect exceeds the smallest effect
   of interest at any listed correlation; `undetermined` when the smallest
   effect of interest is not declared; `pass` otherwise.
-- **To settle from the sources**: whether a correction for few individuals
-  per group is stated in an open text. Normal quantiles understate the
-  detectable effect when the groups are small. Without a sourced correction,
-  say so under Gotchas and give the number of individuals below which the
-  source warns, if it gives one.
+- **Settled (Task 1)**: the helper applies no small-sample correction.
+  Rutterford, Copas and Eldridge write that when the number of clusters is
+  small, normal approximations will likely underestimate the required
+  sample size, and that the normal can be replaced by a t or a non-central
+  t. They give no degrees of freedom for equation (2), and no count of
+  clusters below which the warning starts. ⚠️ That replacement is not an
+  evaluable formula in the opened text, so it is not part of the core.
+  They also write that Snedecor and Cochran suggest adding one cluster per
+  arm at the 5% level when the number of clusters is small. That addition
+  is incorporated in Hayes equations 7, 8 and 14, a coefficient-of-variation
+  form, and "could be added" to the other formulae. It is not written out
+  for equation (2). The helper does not apply it. Under Gotchas: normal
+  quantiles understate the detectable effect when the number of clusters
+  is small, and the source gives no count below which the warning starts.
+  That statement will be a row marked `no`.
 - **Not in this plan**: seeded simulation of power; one-sided tests; paired
   and count designs; stimulus exemplars as a second random factor; unequal
   cluster sizes.
@@ -338,7 +491,43 @@ numbers. The helper reads a whole number as the contract says, so `1.0` is
   not yet opened: Rutterford, Copas and Eldridge (2015), International Journal
   of Epidemiology. The design effect itself has a confirmed row in
   `skills/pseudoreplication-audit/references/sources.md` (Pagel and
-  colleagues 2011); reopen it and record a new date.
+  colleagues 2011); reopen it and record a new date. Rutterford, Copas and
+  Eldridge (2015) is the right paper. Johnson does not state this formula.
+- **Sources read (Task 1), design effect**: Pagel and colleagues (2011),
+  Trials 12:151, Background: "The increase in variance due to clustering,
+  or design effect, is given by 1 + (m - 1) ICC, where m is the average
+  cluster size". With equal sizes, that m is `clips_per_individual`.
+  Open text: Europe PMC full text of PMC3136407. Address:
+  https://www.ebi.ac.uk/europepmc/webservices/rest/PMC3136407/fullTextXML.
+  Primary paper, reopened, read 2026-12-28. The PMC HTML was a challenge
+  page and was not the text read. The same form is Rutterford equation (1),
+  `DE = 1 + (n - 1) * rho`, attributed there to Donner, Birkett and Buck.
+  Donner, Birkett and Buck was not opened.
+- **Sources read (Task 1), minimum detectable effect**: Rutterford, Copas
+  and Eldridge (2015), "Methods for sample size determination in cluster
+  randomized trials", International Journal of Epidemiology 44(3):1051,
+  equation (2), in the paragraphs that introduce the design effect. The
+  formula is the one in the core above. Open text: Europe PMC full text of
+  PMC4521133, which is the full text of this paper. Address:
+  https://www.ebi.ac.uk/europepmc/webservices/rest/PMC4521133/fullTextXML.
+  Primary paper, open full text, read 2026-12-28. The publisher HTML was
+  closed: 403, at
+  https://academic.oup.com/ije/article/44/3/1051/632956.
+  No worked plug-in of equation (2) is in the opened text.
+- **Sources read (Task 1), Johnson**: Paul C. D. Johnson, Sarah J. E. Barry,
+  Heather M. Ferguson and Pie Müller (2015), "Power analysis for
+  generalized linear mixed models in ecology and evolution", Methods in
+  Ecology and Evolution 6(2):133. Open text: Europe PMC full text of
+  PMC4394709, searched for this formula, and pages 1-4 of the Strathprints
+  PDF. Addresses:
+  https://www.ebi.ac.uk/europepmc/webservices/rest/PMC4394709/fullTextXML
+  and
+  https://strathprints.strath.ac.uk/63870/1/Johnson_etal_MEE_2015_Power_analysis_for_generalized_linear_mixed_models_in_ecology_and_evolution.pdf.
+  Read 2026-12-28. The paper does not state this minimum detectable effect.
+  It says analytical formulae exist for the simplest Gaussian GLMMs
+  (Snijders and Bosker 1993) and that more general formulae are not
+  available, and it recommends simulation. Snijders and Bosker (1993) was
+  not opened. Simulation stays under "Not in this plan".
 - **Related skills at Task 5**: `hypothesis-falsification`,
   `pseudoreplication-audit`, `clustered-resampling-inference`.
 
@@ -359,14 +548,34 @@ numbers. The helper reads a whole number as the contract says, so `1.0` is
 - **Core**: the silhouette of each item, its mean per cluster and overall;
   the adjusted Rand index between `labels` and `other_labels`.
 - **Outcomes**: `finding` when a score is below its declared limit;
-  `undetermined` when a limit is not declared, there is one cluster, every
-  item is its own cluster, `other_labels` is absent, or the adjusted Rand
-  index has a zero denominator; `pass` otherwise.
-- **To settle from the sources**: the silhouette of an item alone in its
-  cluster; the silhouette of an item whose mean distance to its own cluster
-  and to the nearest other cluster are both 0, as for duplicates, where the
-  ratio is 0/0; whether a matrix that is not symmetric or has a diagonal that
-  is not zero is malformed input.
+  `undetermined` when a limit is not declared, when `labels` has one
+  cluster (the silhouette's `b(i)` is then undefined), when `other_labels`
+  is absent, or when the adjusted Rand denominator is zero; `pass`
+  otherwise. A singleton has silhouette 0, including when every item is
+  its own cluster, and that 0 is compared with the limit. The earlier
+  undetermined outcome for every item its own cluster is dropped, because
+  Rousseeuw sets that silhouette to 0.
+- **Settled (Task 1)**: an item alone in its cluster has `s(i) = 0`, and
+  that 0 enters the average. Rousseeuw writes: "When cluster A contains
+  only a single object it is unclear how a(i) should be defined, and then
+  we simply set s(i) equal to zero." This needs another cluster, because
+  `b(i)` is undefined when there is only one. When `a(i) = b(i)`, including
+  both zero, the middle branch sets `s(i) = 0`, so the 0/0 ratio is not
+  left undefined. A non-zero diagonal is malformed: scikit-learn 1.8.0
+  raises `ValueError` for a precomputed matrix with a non-zero diagonal
+  (lines 286-298). A zero diagonal is valid. Rousseeuw defines `a(i)` from
+  the other objects, so the self-dissimilarity is not used. A matrix that
+  is not symmetric is malformed. That is a rule of the helper and will be
+  a row marked `no`. The formula uses one dissimilarity and does not say
+  to average the two directions. The sentence "It was imposed that the
+  dissimilarities had to be symmetric" describes the survey behind Table 1,
+  not a general rejection rule. A zero denominator of the adjusted Rand
+  index stays `undetermined`. Vinh states no value for it. scikit-learn
+  1.8.0 returns 1.0 when there are no disagreeing pairs (lines 458-460),
+  which covers that case and also ordinary identical partitions. The
+  helper does not copy that guard. Ordinary identical partitions still
+  give 1 from the displayed formula. That outcome will be a row marked
+  `no`.
 - **Noise label**: tools such as HDBSCAN write -1 for items in no cluster.
   The helper gives no label a special meaning. Say under Gotchas that the
   caller removes such items or accepts them as one cluster.
@@ -375,7 +584,8 @@ numbers. The helper reads a whole number as the contract says, so `1.0` is
   and the index does not depend on the names.
 - **Not in this plan**: normalized mutual information; bootstrap stability by
   Jaccard similarity, which needs the clustering to be run again; scores over
-  several values of k; a table of cluster against nuisance factor.
+  several values of k; a table of cluster against nuisance factor. Hennig
+  (2007) was not opened, so the Jaccard item is not worded from that paper.
 - **Sources to open**: Hubert and Arabie (1985),
   https://doi.org/10.1007/BF01908075; Hennig (2007),
   https://doi.org/10.1016/j.csda.2006.11.025, only to word what is left out.
@@ -383,7 +593,62 @@ numbers. The helper reads a whole number as the contract says, so `1.0` is
   and not yet opened: Rousseeuw (1987), Journal of Computational and Applied
   Mathematics 20, for the silhouette; Vinh, Epps and Bailey (2010), Journal of
   Machine Learning Research 11, and the scikit-learn source at a named
-  release, as open texts of the adjusted Rand index.
+  release, as open texts of the adjusted Rand index. Rousseeuw (1987) and
+  Vinh, Epps and Bailey (2010) are the right papers. Hubert and Arabie
+  (1985) and Hennig (2007) were not opened.
+- **Sources read (Task 1), silhouette**: `a(i)` is the average
+  dissimilarity of i to all other objects of its cluster A. `d(i, C)` is
+  the average dissimilarity of i to all objects of another cluster C.
+  `b(i)` is the minimum of those `d(i, C)`. Then `s(i) = 1 - a(i)/b(i)`
+  if `a(i) < b(i)`, `s(i) = 0` if `a(i) = b(i)`, and
+  `s(i) = b(i)/a(i) - 1` if `a(i) > b(i)`. One formula:
+  `s(i) = (b(i) - a(i)) / max{a(i), b(i)}`. The average silhouette width
+  of a cluster is the average of `s(i)` for objects in that cluster. The
+  overall average is the average of `s(i)` over all objects. In Fig. 2
+  that overall average is 0.28. Document: Peter J. Rousseeuw (1987),
+  "Silhouettes: a graphical aid to the interpretation and validation of
+  cluster analysis", Journal of Computational and Applied Mathematics
+  20:53-65, section 2, pages 55-56, and page 59 for the averages. Open
+  archive PDF. Address:
+  https://wis.kuleuven.be/statdatascience/robust/papers/publications-1987/rousseeuw-silhouettes-jcam-sciencedirectopenarchiv.pdf.
+  Primary source, opened, read 2026-12-28.
+- **Sources read (Task 1), silhouette implementation**: scikit-learn 1.8.0,
+  released 2025-12-10, `sklearn/metrics/cluster/_unsupervised.py`.
+  `silhouette_score`, lines 64-67, writes `(b - a) / max(a, b)`.
+  `silhouette_samples`, lines 315-323, divides within-cluster distances by
+  the cluster size minus 1 and replaces NaN with 0. The comment says NaN
+  values are for clusters of size 1 and should be 0. Lines 286-298 reject
+  a non-zero diagonal. Address:
+  https://raw.githubusercontent.com/scikit-learn/scikit-learn/1.8.0/sklearn/metrics/cluster/_unsupervised.py.
+  Open substitute for the diagonal check and the singleton NaN, read
+  2026-12-28. The formula's primary source is Rousseeuw.
+- **Sources read (Task 1), adjusted Rand index**: `N11` is the number of
+  pairs in the same cluster in both U and V, `N00` the pairs in different
+  clusters in both, `N01` the pairs in the same cluster in U and different
+  clusters in V, and `N10` the pairs in different clusters in U and the
+  same cluster in V. The source writes
+  `ARI(U, V) = 2 * (N00 * N11 - N01 * N10) / [(N00 + N01) * (N01 + N11) + (N00 + N10) * (N10 + N11)]`.
+  "The ARI is bounded above by 1, and equals 0 when the RI equals its
+  expected value". Document: Nguyen Xuan Vinh, Julien Epps and James Bailey
+  (2010), "Information Theoretic Measures for Clusterings Comparison:
+  Variants, Properties, Normalization and Correction for Chance", Journal
+  of Machine Learning Research 11:2837-2854, page 2839. Address:
+  https://jmlr.org/papers/volume11/vinh10a/vinh10a.pdf.
+  Primary open text of the formula, opened, read 2026-12-28. Hubert and
+  Arabie (1985), doi 10.1007/BF01908075, was not opened: the Springer page
+  returned 503, and no open PDF was found. Vinh attributes the pair counts
+  and the index to that paper.
+- **Sources read (Task 1), adjusted Rand implementation**: scikit-learn
+  1.8.0, `adjusted_rand_score`, lines 360-462, returns
+  `2.0 * (tp * tn - fn * fp) / ((tp + fn) * (fn + tn) + (tp + fp) * (fp + tn))`,
+  with `tp = N11`, `tn = N00`, `fn = N01` and `fp = N10`. Address:
+  https://raw.githubusercontent.com/scikit-learn/scikit-learn/1.8.0/sklearn/metrics/cluster/_supervised.py.
+  Tag 1.8.0, released 2025-12-10, read 2026-12-28. Supporting open
+  implementation of the same formula.
+- **Sources read (Task 1), not opened**: Hennig (2007), doi
+  10.1016/j.csda.2006.11.025. A fetch of the discovery page returned a
+  challenge page, not the paper, and no open PDF was found. It is not a
+  formula of the core.
 - **Related skills at Task 6**: `unsupervised-unit-discovery`,
   `inter-annotator-agreement`, `confounder-detection`,
   `circular-analysis-audit`.
@@ -406,23 +671,23 @@ numbers. The helper reads a whole number as the contract says, so `1.0` is
 This task writes no code and has no tests. Its result is the skill blocks
 above, corrected.
 
-- [ ] for each skill, open every source named in its block and read the
+- [x] for each skill, open every source named in its block and read the
       section that states each formula or concept of the core
-- [ ] where a source is closed, find an open text of the same formula or
+- [x] where a source is closed, find an open text of the same formula or
       concept and read it; record which text was read, with its version or
       date and the section
-- [ ] record under each skill block, for each published formula of the core:
+- [x] record under each skill block, for each published formula of the core:
       the formula as the source writes it, the source and section, and the
       date
-- [ ] record under `recorder-site-shortcut-probe` and
+- [x] record under `recorder-site-shortcut-probe` and
       `circular-analysis-audit` the sentence of a source that states the
       concept, and list the measures that are the helper's own
-- [ ] settle each item under "To settle" and write the decision into the
+- [x] settle each item under "To settle" and write the decision into the
       block
-- [ ] mark with ⚠️ every published formula for which no open text was found,
+- [x] mark with ⚠️ every published formula for which no open text was found,
       and remove it from the core of that skill; if a skill loses its whole
       core, or no source confirms its concept, stop and report before Task 2
-- [ ] commit the plan
+- [x] commit the plan
 
 ### Task 2: Add `linear-probe-evaluation`
 
