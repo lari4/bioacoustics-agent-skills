@@ -140,17 +140,21 @@ you set, and you have at least as many clusters as you required. It does not
 mean the difference is real, and it does not replace a model that keeps the
 clusters.
 
-With a `finding`, report the cluster interval and `cluster_p`, not the naive
-ones. A naive interval that excludes 0 while the cluster interval includes it
-is the usual cost of treating clips as replicates. A cluster count below
-`min_clusters` means you asked not to interpret so few clusters; the
-intervals are still computed.
+Whatever the outcome, if `cluster_count_low` or `cluster_count_high` is 1, do
+not report the cluster interval as a result. It is too narrow, and with one
+cluster in each label its width is zero. Say that the label has one cluster
+and that the intervals were not compared, and add clusters.
+
+With a `finding`, and at least two clusters in each label, report the cluster
+interval and `cluster_p`, not the naive ones. A naive interval that excludes 0
+while the cluster interval includes it is the usual cost of treating clips as
+replicates. A cluster count below `min_clusters` means you asked not to
+interpret so few clusters; the intervals are still computed.
 
 An `undetermined` result still returns every number that could be computed.
 Declare the missing limit. Raise `resamples` if every resample missed a label
-or if no p-value could fall below `alpha`. For a label with one cluster, add
-clusters: do not report the cluster interval, which is too narrow. Return the clusters, the seed, the limits and why you chose them, and
-the whole output.
+or if no p-value could fall below `alpha`. Return the clusters, the seed, the
+limits and why you chose them, and the whole output.
 
 ## Related skills
 
