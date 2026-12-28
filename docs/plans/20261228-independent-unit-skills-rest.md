@@ -333,6 +333,12 @@ numbers. The helper reads a whole number as the contract says, so `1.0` is
   the microphone. The methods of Stowell name the authors' own microphone
   and recorder, and do not say the classifier learns them. The concept is
   confirmed for the site and the background. The stop rule does not fire.
+  Added by the supervisor: Task 3 looks once more for an open text that
+  says a classifier can learn the recorder or the microphone, such as a
+  paper on device mismatch in acoustic classification. If none is opened,
+  `references/sources.md` gets a row marked `no` for the recorder, with
+  Roch and colleagues (2015) named as not opened, and `## Gotchas` says
+  that the opened source speaks of the site and the background only.
 - **Sources read (Task 1), helper's own measures**: lookup accuracy,
   majority accuracy, their difference (the lookup gain), and pooled
   accuracy minus held-out accuracy (the held-out drop). Each will be a row
@@ -551,10 +557,16 @@ numbers. The helper reads a whole number as the contract says, so `1.0` is
   `undetermined` when a limit is not declared, when `labels` has one
   cluster (the silhouette's `b(i)` is then undefined), when `other_labels`
   is absent, or when the adjusted Rand denominator is zero; `pass`
-  otherwise. A singleton has silhouette 0, including when every item is
-  its own cluster, and that 0 is compared with the limit. The earlier
-  undetermined outcome for every item its own cluster is dropped, because
-  Rousseeuw sets that silhouette to 0.
+  otherwise. A singleton among larger clusters has silhouette 0, and that 0
+  enters the averages. When every item is its own cluster the silhouette
+  check is `undetermined`: each value would be 0 by convention and no
+  distance inside a cluster was measured, so a limit of 0 or below would
+  pass a clustering that was not scored. Changed after Task 1 by the
+  supervisor. scikit-learn 1.8.0 refuses the same case:
+  `check_number_of_labels`, lines 31-45 of
+  `sklearn/metrics/cluster/_unsupervised.py`, accepts 2 to n - 1 labels for
+  n items. Read 2026-12-28. Rousseeuw's rule for a single object is kept
+  for a singleton beside other clusters.
 - **Settled (Task 1)**: an item alone in its cluster has `s(i) = 0`, and
   that 0 enters the average. Rousseeuw writes: "When cluster A contains
   only a single object it is unclear how a(i) should be defined, and then
