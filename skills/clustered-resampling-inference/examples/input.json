@@ -1,0 +1,13 @@
+{
+  "clusters": [
+    {"name": "ann", "label": "control", "values": [0, 2]},
+    {"name": "bee", "label": "control", "values": [2]},
+    {"name": "cy", "label": "playback", "values": [4, 8]},
+    {"name": "dee", "label": "playback", "values": [6]}
+  ],
+  "seed": 5,
+  "interval": 0.5,
+  "resamples": 4,
+  "min_clusters": 2,
+  "alpha": 0.25
+}

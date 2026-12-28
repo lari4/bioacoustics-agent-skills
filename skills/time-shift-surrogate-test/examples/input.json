@@ -1,0 +1,14 @@
+{
+  "method": "keep-song-order",
+  "statistic": "count",
+  "resamples": 4,
+  "seed": 1,
+  "alpha": 0.25,
+  "start": 0,
+  "end": 20,
+  "events": [
+    {"recording": "dawn.wav", "start_s": 1, "end_s": 5, "label": "b"},
+    {"recording": "dawn.wav", "start_s": 3, "end_s": 4, "label": "a"},
+    {"recording": "dawn.wav", "start_s": 0, "end_s": 2, "label": "a"}
+  ]
+}

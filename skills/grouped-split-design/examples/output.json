@@ -1,0 +1,209 @@
+{
+  "outcome": "pass",
+  "reasons": [],
+  "record_count": 7,
+  "group_count": 4,
+  "label_count": 2,
+  "n_splits": 2,
+  "seed": 1,
+  "fold_record_limit": 4,
+  "labels": [
+    {
+      "label": "call",
+      "records": 3
+    },
+    {
+      "label": "song",
+      "records": 4
+    }
+  ],
+  "groups": [
+    {
+      "group": 0,
+      "fold": 0,
+      "records": 3,
+      "factors": [
+        {
+          "factor": "date",
+          "values": [
+            "d1",
+            "d2",
+            "d3"
+          ]
+        },
+        {
+          "factor": "individual",
+          "values": [
+            "a"
+          ]
+        },
+        {
+          "factor": "recorder",
+          "values": [
+            "r1"
+          ]
+        },
+        {
+          "factor": "site",
+          "values": [
+            "east"
+          ]
+        }
+      ],
+      "labels": [
+        {
+          "label": "song",
+          "records": 3
+        }
+      ]
+    },
+    {
+      "group": 1,
+      "fold": 1,
+      "records": 2,
+      "factors": [
+        {
+          "factor": "date",
+          "values": [
+            "d4",
+            "d5"
+          ]
+        },
+        {
+          "factor": "individual",
+          "values": [
+            "b"
+          ]
+        },
+        {
+          "factor": "recorder",
+          "values": [
+            "r2"
+          ]
+        },
+        {
+          "factor": "site",
+          "values": [
+            "west"
+          ]
+        }
+      ],
+      "labels": [
+        {
+          "label": "call",
+          "records": 2
+        }
+      ]
+    },
+    {
+      "group": 2,
+      "fold": 1,
+      "records": 1,
+      "factors": [
+        {
+          "factor": "date",
+          "values": [
+            "d6"
+          ]
+        },
+        {
+          "factor": "individual",
+          "values": [
+            "c"
+          ]
+        },
+        {
+          "factor": "recorder",
+          "values": [
+            "r3"
+          ]
+        },
+        {
+          "factor": "site",
+          "values": [
+            "north"
+          ]
+        }
+      ],
+      "labels": [
+        {
+          "label": "song",
+          "records": 1
+        }
+      ]
+    },
+    {
+      "group": 3,
+      "fold": 0,
+      "records": 1,
+      "factors": [
+        {
+          "factor": "date",
+          "values": [
+            "d7"
+          ]
+        },
+        {
+          "factor": "individual",
+          "values": [
+            "d"
+          ]
+        },
+        {
+          "factor": "recorder",
+          "values": [
+            "r4"
+          ]
+        },
+        {
+          "factor": "site",
+          "values": [
+            "south"
+          ]
+        }
+      ],
+      "labels": [
+        {
+          "label": "call",
+          "records": 1
+        }
+      ]
+    }
+  ],
+  "folds": [
+    {
+      "fold": 0,
+      "group_count": 2,
+      "record_count": 4,
+      "labels": [
+        {
+          "label": "call",
+          "test_records": 1,
+          "train_records": 2
+        },
+        {
+          "label": "song",
+          "test_records": 3,
+          "train_records": 1
+        }
+      ]
+    },
+    {
+      "fold": 1,
+      "group_count": 2,
+      "record_count": 3,
+      "labels": [
+        {
+          "label": "call",
+          "test_records": 2,
+          "train_records": 1
+        },
+        {
+          "label": "song",
+          "test_records": 1,
+          "train_records": 3
+        }
+      ]
+    }
+  ]
+}

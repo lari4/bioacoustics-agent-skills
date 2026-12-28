@@ -1,0 +1,15 @@
+{
+  "factors": ["individual", "site", "recorder", "date"],
+  "label": "label",
+  "n_splits": 2,
+  "seed": 1,
+  "records": [
+    {"individual": "d", "site": "south", "recorder": "r4", "date": "d7", "label": "call"},
+    {"individual": "a", "site": "east", "recorder": "r1", "date": "d1", "label": "song"},
+    {"individual": "c", "site": "north", "recorder": "r3", "date": "d6", "label": "song"},
+    {"individual": "b", "site": "west", "recorder": "r2", "date": "d4", "label": "call"},
+    {"individual": "a", "site": "east", "recorder": "r1", "date": "d2", "label": "song"},
+    {"individual": "b", "site": "west", "recorder": "r2", "date": "d5", "label": "call"},
+    {"individual": "a", "site": "east", "recorder": "r1", "date": "d3", "label": "song"}
+  ]
+}

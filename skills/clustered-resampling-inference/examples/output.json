@@ -1,0 +1,28 @@
+{
+  "outcome": "pass",
+  "reasons": [],
+  "cluster_count": 4,
+  "cluster_count_low": 2,
+  "cluster_count_high": 2,
+  "observation_count": 6,
+  "label_low": "control",
+  "label_high": "playback",
+  "observed_difference": 4.666666666666667,
+  "cluster_interval": [
+    4.666666666666667,
+    5.0
+  ],
+  "naive_interval": [
+    4.4,
+    6.0
+  ],
+  "cluster_p": 0.2,
+  "naive_p": 0.2,
+  "defined_cluster_resamples": 3,
+  "defined_naive_resamples": 4,
+  "resamples": 4,
+  "seed": 5,
+  "interval": 0.5,
+  "min_clusters": 2,
+  "alpha": 0.25
+}
