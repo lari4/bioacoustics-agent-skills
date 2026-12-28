@@ -1,0 +1,13 @@
+{
+  "factor": "site",
+  "rows": [
+    {"site": "river", "label": "a", "predicted_pooled": "a", "predicted_held_out": "b"},
+    {"site": "river", "label": "a", "predicted_pooled": "a", "predicted_held_out": "b"},
+    {"site": "river", "label": "a", "predicted_pooled": "a", "predicted_held_out": "a"},
+    {"site": "forest", "label": "b", "predicted_pooled": "b", "predicted_held_out": "a"},
+    {"site": "forest", "label": "b", "predicted_pooled": "b", "predicted_held_out": "a"},
+    {"site": "forest", "label": "a", "predicted_pooled": "a", "predicted_held_out": "a"}
+  ],
+  "max_lookup_gain": 0,
+  "max_held_out_drop": 0
+}

@@ -292,21 +292,30 @@ numbers. The helper reads a whole number as the contract says, so `1.0` is
   or how far accuracy falls on a held-out site or recorder. Not for labels
   predicted by which animal is calling (use individual-identity-control) or
   for imbalance of a factor between two groups (use confounder-detection)."
-- **Input**: `factor`, the name of the nuisance field; `rows`, 1 to 100000
-  objects, one per clip, with `label`, the factor value, and optionally
-  `predicted_pooled` and `predicted_held_out`; optional `max_lookup_gain` and
-  `max_held_out_drop`, each from 0 to 1. `factor` may not be `label`,
-  `predicted_pooled` or `predicted_held_out`.
+- **Input**: `factor`, a name of 1 to 1000 characters, not equal to
+  `label`, `predicted_pooled` or `predicted_held_out`; `rows`, 1 to 100000
+  objects, one per clip, each with `label` and the factor value, and
+  optionally `predicted_pooled` and `predicted_held_out`. Each of those is a
+  name or a whole number from 0 to 1e15. A prediction column is all or
+  nothing across rows. Optional `max_lookup_gain` and `max_held_out_drop`,
+  each a number from 0 to 1, or absent or null.
 - **Core**: (1) accuracy of predicting each clip's label as the most frequent
   label of its factor value, the accuracy of the overall most frequent label,
   and their difference, the lookup gain; (2) accuracy of `predicted_pooled`
   minus accuracy of `predicted_held_out`, the held-out drop, where the second
   column comes from folds that hold out one whole factor value. Both are
   measures this helper defines.
-- **Outcomes**: `finding` when the lookup gain or the held-out drop exceeds
-  its declared limit; `undetermined` when a limit is not declared, the
-  prediction columns are absent, or the factor has one value; `pass`
-  otherwise. A prediction column present in some rows only is malformed.
+- **Outcomes**: `finding` when there are two or more factor values and the
+  lookup gain exceeds `max_lookup_gain`, or when both prediction columns
+  are present and the held-out drop exceeds `max_held_out_drop`. A finding
+  wins over a check that did not run. `undetermined` when the factor has
+  one value (the lookup is not judged; the drop still is), when a limit is
+  absent or null, or when a prediction column is absent (the drop is then
+  null). `pass` only when every check ran and none failed. A negative drop
+  does not exceed a limit of 0 or more. A value equal to its limit does not
+  fail. The comparison uses `Fraction(str(x))`. One true label is not a
+  separate undetermined case. A prediction column present in some rows only
+  is malformed.
 - **Settled (Task 1)**: the lookup is scored on the rows it was built from.
   Under Gotchas it is an upper bound, not a prediction on held-out rows.
   Leave-one-out is not used. No opened source defines this lookup, so the
@@ -360,6 +369,41 @@ numbers. The helper reads a whole number as the contract says, so `1.0` is
   majority accuracy, their difference (the lookup gain), and pooled
   accuracy minus held-out accuracy (the held-out drop). Each will be a row
   marked `no`.
+- **Settled (Task 3)**: output keys, in order, for every outcome:
+  `outcome`, `reasons`, `factor`, `row_count`, `factor_value_count`,
+  `majority_label`, `majority_accuracy`, `lookup_accuracy`, `lookup_gain`,
+  `lookups`, `pooled_accuracy`, `held_out_accuracy`, `held_out_drop`. A
+  value that was not computed is null, not omitted. `lookups` is the list
+  of `[factor value, chosen label]`, sorted by the tie order of the factor
+  value, so a tie is visible. The accuracy uses the tied count, so the
+  choice does not change it. With one factor value the gain is 0 and the
+  lookup numbers are still returned. Reasons are a fixed set of at most
+  four lines: the lookup finding, the drop finding, one factor value, an
+  undeclared lookup maximum, absent prediction columns, an undeclared drop
+  maximum. They do not grow with the rows, so the 20-line cap from the
+  review of pull request 6 has nothing to apply to. A reason prints six
+  decimals of the float nearest to the fraction, and a name as JSON writes
+  text. A whole number runs from 0 to 1e15. `1.0` and `2e1` are those
+  integers. A whole number past what a float holds raises `ValueError`,
+  not `OverflowError`. The row bound is checked before any row is read.
+  The lookup stays the upper bound settled in Task 1.
+- **Sources read (Task 3), recorder**: looked again for an open text that
+  says a classifier can learn the recorder or the microphone. Two
+  device-mismatch papers were opened. Neither says that. Michał Kośmider,
+  "Spectrum Correction: Acoustic Scene Classification with Mismatched
+  Recording Devices", arXiv 2105.11856, section 1,
+  https://ar5iv.labs.arxiv.org/html/2105.11856, read 2026-12-28, says
+  models do not generalize across recording devices and that solutions
+  make models less sensitive to characteristics of the recording device.
+  Paul Primus, Hamid Eghbal-zadeh, David Eitelsebner, Khaled Koutini,
+  Andreas Arzt and Gerhard Widmer, arXiv 1909.02869v1, section 1 and
+  section 3, https://ar5iv.labs.arxiv.org/html/1909.02869v1, read
+  2026-12-28, say time-aligned recordings differ only due to device
+  characteristics. The HTML pages show no version beyond the arXiv
+  identifiers. Their equations were not used. Roch and colleagues (2015)
+  was not opened. The recorder row in `references/sources.md` stays `no`.
+  `## Gotchas` says the opened source speaks of the site and the background
+  only.
 - **Related skills at Task 3**: `individual-identity-control`,
   `confounder-detection`, `grouped-split-design`, `linear-probe-evaluation`.
 
@@ -774,32 +818,32 @@ above, corrected.
 - Modify: `tests/test_input_checks.py`
 - Regenerate: `README.md`, `skills/catalog.json`
 
-- [ ] write `references/sources.md` from the Task 1 record: `yes` rows for
+- [x] write `references/sources.md` from the Task 1 record: `yes` rows for
       the concept, `no` rows that say the helper defines the lookup gain and
       the held-out drop
-- [ ] build an invented example in which the site predicts the label better
+- [x] build an invented example in which the site predicts the label better
       than the majority does and the held-out accuracy falls; derive both
       accuracies and both differences by hand; write the two example files
-- [ ] write tests: the worked example; `pass`; `finding` for the lookup gain
+- [x] write tests: the worked example; `pass`; `finding` for the lookup gain
       and for the held-out drop; a value equal to its limit; a tie for the
       most frequent label of a factor value
-- [ ] write tests: `undetermined` for each undeclared limit, for absent
+- [x] write tests: `undetermined` for each undeclared limit, for absent
       prediction columns and for a factor with one value; a held-out accuracy
       above the pooled one gives a negative drop and no finding
-- [ ] write tests for malformed input: `factor` that no row carries; `factor`
+- [x] write tests for malformed input: `factor` that no row carries; `factor`
       equal to `label`, `predicted_pooled` or `predicted_held_out`; a
       prediction column present in some rows only; empty `rows`; wrong types;
       100000 rows and 100001
-- [ ] add the skill to `NAMED` in `tests/test_input_checks.py`; if the helper
+- [x] add the skill to `NAMED` in `tests/test_input_checks.py`; if the helper
       defines `apart`, raise the count and its comment
-- [ ] implement `scripts/analyze.py` within the size rule
-- [ ] write `SKILL.md` with the draft description, checked again; state the
+- [x] implement `scripts/analyze.py` within the size rule
+- [x] write `SKILL.md` with the draft description, checked again; state the
       bound that a lookup scored on its own rows gives, or the leave-one-out
       rule, as settled in Task 1; name the helper's own measures under
       `## Gotchas`
-- [ ] add the `tests/cases.json` entry; run `python3 tools/catalog.py`
-- [ ] run the suite on Python 3.11 and 3.13 - must pass before Task 4
-- [ ] commit: `feat: add recorder-site-shortcut-probe`
+- [x] add the `tests/cases.json` entry; run `python3 tools/catalog.py`
+- [x] run the suite on Python 3.11 and 3.13 - must pass before Task 4
+- [x] commit: `feat: add recorder-site-shortcut-probe`
 
 ### Task 4: Add `circular-analysis-audit`
 

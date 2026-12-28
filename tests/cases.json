@@ -142,6 +142,10 @@
     "outcome",
     "finding"
   ],
+  "recorder-site-shortcut-probe": [
+    "outcome",
+    "finding"
+  ],
   "recorder-clock-alignment": [
     "outcome",
     "pass"

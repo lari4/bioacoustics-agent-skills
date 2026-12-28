@@ -1,6 +1,6 @@
 # Bioacoustics Agent Skills
 
-**42 portable skills for studying animal sounds, from field recordings to evidence review.**
+**43 portable skills for studying animal sounds, from field recordings to evidence review.**
 
 Use these workflows with whale codas, frog choruses, bat pulses, bird song,
 insect stridulation or other animal signals. Choose a method by the question,
@@ -119,7 +119,7 @@ missing or you declared no limit. It is a result, and it is not a pass.
 | [cross-species-comparison](skills/cross-species-comparison/SKILL.md) | Compare a common acoustic trait across species while weighting individuals equally. |
 | [compositionality-testing](skills/compositionality-testing/SKILL.md) | Test generalization to unseen call combinations using paired predictions from competing models. |
 
-## Research quality · 14
+## Research quality · 15
 
 | Skill | What it does |
 | --- | --- |
@@ -137,6 +137,7 @@ missing or you declared no limit. It is a result, and it is not a pass.
 | [grouped-split-design](skills/grouped-split-design/SKILL.md) (sources pending) | Build a stratified split in which each individual, site, recorder and date stays inside one test fold. |
 | [time-shift-surrogate-test](skills/time-shift-surrogate-test/SKILL.md) (sources pending) | Test whether one animal begins during another's songs more often than timing surrogates. |
 | [linear-probe-evaluation](skills/linear-probe-evaluation/SKILL.md) (sources pending) | Score a linear probe on frozen embeddings against the majority baseline on grouped folds. |
+| [recorder-site-shortcut-probe](skills/recorder-site-shortcut-probe/SKILL.md) (sources pending) | Measure how much of a classification score recorder or site alone could explain. |
 
 ## Data readiness · 10
 
