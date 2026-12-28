@@ -13,10 +13,11 @@ def check(ok):
 
 
 def integer(x):
-    check(type(x) is int)
-    # random.Random takes an int of any size. The limit is a rule of this
-    # helper, stated in SKILL.md: a seed beyond the range of a float is
-    # refused, as the other helpers refuse any number beyond it.
+    # random.Random drops the sign, so -17 would repeat the shuffle of 17.
+    check(type(x) is int and x >= 0)
+    # It takes an int of any size. The upper limit is a rule of this helper,
+    # stated in SKILL.md: a seed beyond the range of a float is refused, as
+    # the other helpers refuse any number beyond it.
     try:
         float(x)
     except OverflowError:

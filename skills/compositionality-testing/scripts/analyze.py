@@ -28,10 +28,12 @@ def seq(x):
 
 
 def compute(d):
-    seen = {(token(a), token(b)) for a, b in seq(d["train"])}
+    # Each row must be an array: an object or a text of two parts would unpack
+    # too, into its keys or its characters.
+    seen = {(token(a), token(b)) for a, b in map(seq, seq(d["train"]))}
     left, right = map(set, zip(*seen))
     gains = []
-    for a, b, y, p, q in seq(d["test"]):
+    for a, b, y, p, q in map(seq, seq(d["test"])):
         check(a in left and b in right and (a, b) not in seen)
         gains.append(abs(num(y) - num(q)) - abs(y - num(p)))
     return dict(mae_gain=mean(gains), n=len(gains))
