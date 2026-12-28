@@ -283,6 +283,29 @@ class StudyPowerPlanningTests(InputCheckTests):
         self.assertEqual(output["effects"][0]["design_effect"], float(Fraction(1)))
         self.assertEqual(output["effects"][0]["effective_n"], float(Fraction(20)))
 
+    def test_one_minus_power_is_taken_from_the_decimal_that_was_written(self):
+        # power 0.999999999999 leaves a tail of 1e-12. The float difference
+        # 1 - 0.999999999999 is 9.99978e-13, which is another quantile.
+        # By an independent route, bisection on 0.5 * erfc(z / sqrt(2)):
+        # the tail 1e-12 gives z = 7.034483825, and 9.99978e-13 gives
+        # 7.034486910. Z at 0.975 is 1.959963985, so the sums are 8.994447810
+        # and 8.994450895. With 3 individuals of 17 clips and a correlation of
+        # 0.5: DE = 1 + 16 * 0.5 = 9, m = 51, factor sqrt(18 / 51) =
+        # 0.594088526. The products are 5.343498 and 5.343500, which round to
+        # 5.343 and to 5.344. The first is the effect.
+        z = 7.034483825301132
+        self.assertAlmostEqual(0.5 * math.erfc(z / math.sqrt(2)) / 1e-12, 1, places=9)
+        output = self.analyze(
+            planned(
+                individuals_per_group=3,
+                clips_per_individual=17,
+                alpha=0.05,
+                power=0.999999999999,
+                icc_values=[0.5],
+            )
+        )
+        self.assertEqual(output["effects"][0]["minimum_detectable_effect"], 5.343)
+
     def test_both_ends_of_every_range(self):
         # Counts at each end. The design effect and the effective sample
         # size are exact fractions. The third decimal of a very large or

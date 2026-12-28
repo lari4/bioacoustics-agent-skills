@@ -135,8 +135,10 @@ not a sample size for unequal clusters, a paired test, or a count outcome.
   minimum detectable effect as a standardized difference, is this helper's
   rearrangement of the sample-size equation. The opened text does not write
   that solved form. The lower tail is also this helper's choice: both
-  quantiles are minus the quantile of a small probability. No opened text
-  says which tail to evaluate. The rounding half up to three decimals, and
+  quantiles are minus the quantile of a small probability. Each small
+  probability, alpha / 2 and 1 - power, is formed from the decimal that was
+  written, so a power of 0.999999999999 leaves a tail of 1e-12. No opened
+  text says which tail to evaluate. The rounding half up to three decimals, and
   the comparison of that rounded number, are the comparison rule of this
   helper. No source sets them. The numeric ranges, including 1 to 20
   correlations, are bounds of this helper. No source states them. The

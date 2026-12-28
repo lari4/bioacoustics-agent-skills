@@ -69,10 +69,12 @@ def separation(alpha, power):
     """Z at 1 - alpha/2 plus Z at 1 - beta, both from the lower tail.
 
     inv_cdf refuses 0 and 1. The probability passed here is the small one:
-    alpha/2, and 1 - power.
+    alpha/2, and 1 - power. Both are formed from the decimals that were
+    written, so 1 - 0.999999999999 is 1e-12 and not the float difference.
     """
     dist = NormalDist()
-    return math.fsum((-dist.inv_cdf(float(alpha) / 2), -dist.inv_cdf(1 - float(power))))
+    tails = (Fraction(str(alpha)) / 2, 1 - Fraction(str(power)))
+    return math.fsum(-dist.inv_cdf(float(tail)) for tail in tails)
 
 
 def rows(clips, observations, iccs, zone):
