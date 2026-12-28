@@ -183,8 +183,9 @@ numbers. The helper reads a whole number as the contract says, so `1.0` is
   detector-performance-evaluation) or for building the folds (use
   grouped-split-design)."
 - **Input**: `predictions`, 1 to 100000 objects, one per clip, with `fold`,
-  `group`, `label` and `predicted`; optional `min_balanced_accuracy_gain` and
-  `min_macro_f1_gain`, each from -1 to 1.
+  `group`, `label` and `predicted`. Each of those four is a name or a whole
+  number from 0 to 1e15. Optional `min_balanced_accuracy_gain` and
+  `min_macro_f1_gain`, each a number from -1 to 1, or absent or null.
 - **Core**: scores are pooled: one confusion table over all out-of-fold
   predictions, not one per fold. From it, per-label recall, balanced
   accuracy and macro-F1. Macro-F1 is the averaged F1, the arithmetic mean
@@ -193,11 +194,15 @@ numbers. The helper reads a whole number as the contract says, so `1.0` is
   and its macro-F1 uses the same class set as the probe. Each gain is the
   score minus its baseline. Separately, the list of groups that appear in
   more than one fold.
-- **Outcomes**: `finding` when a group is in two folds, or a gain is below
-  its declared minimum; `undetermined` when a minimum is not declared, when
-  there is one fold, so the group check has nothing to compare, or when there
-  is one true label; `pass` otherwise. A probe below the baseline has a
-  negative gain and cannot pass a minimum of 0.
+- **Outcomes**: `finding` when a group is in two or more folds, or a gain is
+  below its declared minimum; `undetermined` when a minimum is absent or
+  null, when there is one fold, or when there is one true label; `pass` only
+  when every check ran and none failed. A finding wins: one true label does
+  not hide a gain below its minimum, and that result still cannot be a pass.
+  One fold skips only the group check, `groups_in_two_folds` is then null,
+  and the gains are still judged. A probe below the baseline has a negative
+  gain and cannot pass a minimum of 0. A gain equal to its minimum does not
+  fail. The comparison uses `Fraction(str(x))`.
 - **Settled (Task 1)**: compute the averaged F1, Opitz and Burst equation
   (2). Their section 4 recommends it. Equation (3) is the other published
   formula and is not computed. A label predicted but never true is left
@@ -215,6 +220,18 @@ numbers. The helper reads a whole number as the contract says, so `1.0` is
   a whole number before a name, whole numbers by value, names by NFC text
   in Python string order. That rule will be a row marked `no`. State each
   of these in `SKILL.md`.
+- **Settled (Task 2)**: a fold, a group, a label or a prediction that is a
+  whole number runs from 0 to 1e15 inclusive. A negative whole number is
+  malformed. `1.0` and `2e1` are the integers they equal. The bound is the
+  contract's count range, so a comparison never overflows a float; a whole
+  number past it raises `ValueError`, not `OverflowError`. Reasons of the
+  group check stop at 20, then one line says how many more groups are not
+  listed. The list in the output still holds every such group. A reason
+  prints six decimals of the float nearest to the fraction. There is no
+  per-label table: the class set can be as large as the row bound, and the
+  output would then grow with the input. Task 1 left the priority between
+  one true label and a finding unstated; the outcome rule above is the one
+  the helper uses.
 - **Boundary**: `detector-performance-evaluation` matches detected events to
   annotated events in time. This skill scores one predicted label per clip.
 - **Not in this plan**: scores per fold; a grouped bootstrap interval; a
@@ -715,33 +732,33 @@ above, corrected.
 - Modify: `tests/test_input_checks.py`
 - Regenerate: `README.md`, `skills/catalog.json`
 
-- [ ] write `references/sources.md` from the Task 1 record, one row per
+- [x] write `references/sources.md` from the Task 1 record, one row per
       formula and per number that `SKILL.md` quotes
-- [ ] build an invented example with three labels of unequal size, two folds
+- [x] build an invented example with three labels of unequal size, two folds
       and one group in both folds, small enough to derive every count by hand;
       write `examples/input.json` and `examples/output.json` from the hand
       derivation
-- [ ] write tests: the worked example; `pass` with both gains met; `finding`
+- [x] write tests: the worked example; `pass` with both gains met; `finding`
       for each gain and for a shared group; a gain equal to its minimum; a
       probe that scores below the baseline against a minimum of 0
-- [ ] write tests: `undetermined` for each undeclared minimum, for one fold
+- [x] write tests: `undetermined` for each undeclared minimum, for one fold
       and for one true label; a label predicted but never true, as settled in
       Task 1; every output key present with `null` where not computed
-- [ ] write tests for malformed input: empty `predictions`, a missing field,
+- [x] write tests for malformed input: empty `predictions`, a missing field,
       a label of the wrong type, a minimum outside -1 to 1, a fold given as
       `1.5`, names that differ only in spaces or joiners, 100000 rows and
       100001
-- [ ] add the skill to `NAMED` in `tests/test_input_checks.py`; if the helper
+- [x] add the skill to `NAMED` in `tests/test_input_checks.py`; if the helper
       defines `apart`, raise the count and its comment
-- [ ] implement `scripts/analyze.py` within the size rule; counts and scores
+- [x] implement `scripts/analyze.py` within the size rule; counts and scores
       in `fractions`
-- [ ] write `SKILL.md` with the draft description, checked again: all six
+- [x] write `SKILL.md` with the draft description, checked again: all six
       sections, the output keys under `## Local check`, the hand derivation,
       the gaps under `## Gotchas`
-- [ ] add the `tests/cases.json` entry after `time-shift-surrogate-test`; run
+- [x] add the `tests/cases.json` entry after `time-shift-surrogate-test`; run
       `python3 tools/catalog.py`
-- [ ] run the suite on Python 3.11 and 3.13 - must pass before Task 3
-- [ ] commit: `feat: add linear-probe-evaluation`
+- [x] run the suite on Python 3.11 and 3.13 - must pass before Task 3
+- [x] commit: `feat: add linear-probe-evaluation`
 
 ### Task 3: Add `recorder-site-shortcut-probe`
 

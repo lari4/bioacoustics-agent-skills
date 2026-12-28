@@ -280,6 +280,15 @@
       "path": "skills/time-shift-surrogate-test/SKILL.md"
     },
     {
+      "name": "linear-probe-evaluation",
+      "summary": "Score a linear probe on frozen embeddings against the majority baseline on grouped folds.",
+      "description": "Score a linear probe on frozen embeddings against the majority baseline on grouped folds. Use when reporting balanced accuracy or macro-F1 of a classifier trained on Perch, BirdNET or other embeddings, or asking whether it beats guessing the commonest class. Not for matching detections to annotated events (use detector-performance-evaluation) or for building the folds (use grouped-split-design).",
+      "category": "research-quality",
+      "status": "sources-pending",
+      "template": "2",
+      "path": "skills/linear-probe-evaluation/SKILL.md"
+    },
+    {
       "name": "recorder-clock-alignment",
       "summary": "Estimate the offset and drift between two recorder clocks from shared sync events.",
       "description": "Estimate the offset and drift between two recorder clocks from shared sync events. Use when checking whether two recorders or hydrophones kept the same time, how many parts per million one clock drifted against another, or whether sync pulses fit a straight line before comparing arrival times. Not for gaps and overlaps between callers once the clocks agree (use turn-taking-analysis).",

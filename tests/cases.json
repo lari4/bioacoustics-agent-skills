@@ -138,6 +138,10 @@
     "outcome",
     "pass"
   ],
+  "linear-probe-evaluation": [
+    "outcome",
+    "finding"
+  ],
   "recorder-clock-alignment": [
     "outcome",
     "pass"

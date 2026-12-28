@@ -97,6 +97,7 @@ NAMED = (
     "detector-performance-evaluation",
     "grouped-split-design",
     "inter-annotator-agreement",
+    "linear-probe-evaluation",
     "model-input-contract-check",
     "pretraining-contamination-audit",
     "pseudoreplication-audit",
@@ -797,8 +798,8 @@ class NameTests(unittest.TestCase):
         self.assertGreater(sum(alike), 100)
         self.assertGreater(len(alike) - sum(alike), 50)
         have = [name for name in NAMED if "apart" in module(name)]
-        # By hand: the nine helpers that count or compare names of one kind.
-        self.assertEqual(len(have), 9)
+        # By hand: the ten helpers that count or compare names of one kind.
+        self.assertEqual(len(have), 10)
         for name in have:
             apart = module(name)["apart"]
             for (a, b), refused in zip(pairs, alike):
