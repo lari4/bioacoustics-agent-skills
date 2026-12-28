@@ -143,6 +143,8 @@ Keep identifiable recordings and sensitive locations private.
 
 - `data-leakage-audit`: when a split already exists and the question is whether a group appears on both sides.
 - `clustered-resampling-inference`: when the question is an interval or a p-value that keeps each individual's clips together, rather than which fold to train on.
+- `linear-probe-evaluation`: when the question is whether a linear probe on exported predictions beats the majority baseline, rather than how to assign the folds.
+- `recorder-site-shortcut-probe`: when the question is how much of a classification score a site or a recorder alone could explain, rather than which fold to train on.
 
 ## Gotchas
 

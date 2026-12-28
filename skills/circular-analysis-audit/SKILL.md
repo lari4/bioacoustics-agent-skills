@@ -143,6 +143,7 @@ does not echo the record lists.
 - `unsupervised-unit-discovery`: when the question is how to find call types by clustering.
 - `score-threshold-calibration`: when the question is which score to treat as a detection.
 - `hypothesis-falsification`: when the question is whether an obtained interval meets a prediction.
+- `cluster-validation-indices`: when the question is whether a clustering is separated and whether two partitions agree, rather than whether the records that chose the clusters also test them.
 
 ## Gotchas
 

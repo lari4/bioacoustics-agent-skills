@@ -157,6 +157,7 @@ them, and the whole output. The helper does not echo the response values.
 - `data-leakage-audit`: when the question is whether the same recording or individual appears on both sides of an evaluation split.
 - `confounder-detection`: when the question is whether a nuisance factor is unbalanced between the classes of a comparison.
 - `clustered-resampling-inference`: when the question is an interval or a p-value that keeps every clip of one individual together.
+- `study-power-planning`: when the question is how many individuals and clips per individual to record before a study, rather than the effective sample size of clips already recorded.
 
 ## Gotchas
 

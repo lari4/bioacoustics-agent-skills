@@ -161,6 +161,7 @@ does not echo the rows.
 - `grouped-split-design`: when the question is how to build folds that keep each group inside one fold.
 - `data-leakage-audit`: when the question is whether the same recording or individual appears on both sides of a split.
 - `clustered-resampling-inference`: when the question is an interval that keeps every clip of one group together.
+- `recorder-site-shortcut-probe`: when the question is how much of a classification score a site or a recorder alone could explain, rather than whether the probe beats the majority baseline.
 
 ## Gotchas
 

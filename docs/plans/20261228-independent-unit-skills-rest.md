@@ -1080,24 +1080,24 @@ The descriptions of `unsupervised-unit-discovery`, `perch-embeddings`,
 `individual-identity-control`, `hypothesis-falsification` and
 `data-leakage-audit` are not changed.
 
-- [ ] in the three template 2 skills from pull request 6, add a
+- [x] in the three template 2 skills from pull request 6, add a
       `## Related skills` bullet: `pseudoreplication-audit` to
       `study-power-planning`, `clustered-resampling-inference` to
       `linear-probe-evaluation`, `grouped-split-design` to
       `linear-probe-evaluation` and to `recorder-site-shortcut-probe`
-- [ ] add the pointers that would have looked forward: in
+- [x] add the pointers that would have looked forward: in
       `linear-probe-evaluation` a bullet for `recorder-site-shortcut-probe`,
       in `circular-analysis-audit` a bullet for `cluster-validation-indices`
-- [ ] add a pointer to the description of `confounder-detection`, which has
+- [x] add a pointer to the description of `confounder-detection`, which has
       72 free characters. Candidate, 71 characters: ` or for a score a site
       could explain (use recorder-site-shortcut-probe)` before the final
       period. `docs/skill-contract.md` quotes this description under
       "## Description" and a test compares the two, so change both in this
       commit
-- [ ] check by search that each of the five new skills is named by at least
+- [x] check by search that each of the five new skills is named by at least
       one other skill; no test requires this for `research-quality`
-- [ ] run `python3 tools/catalog.py`, then the suite on Python 3.11 and 3.13
-- [ ] commit: `docs: point to the five new skills from their neighbours`
+- [x] run `python3 tools/catalog.py`, then the suite on Python 3.11 and 3.13
+- [x] commit: `docs: point to the five new skills from their neighbours`
 
 ### Task 8: Verify acceptance criteria
 

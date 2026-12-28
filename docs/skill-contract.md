@@ -140,7 +140,7 @@ Two descriptions that pass, for `confounder-detection` and for
 `acoustic-feature-extraction`:
 
 ```text
-Screen for imbalance in a categorical nuisance factor between two groups. Use when asking whether recorder model, site, season or another category is unevenly spread between two groups of calls, or which categories occur in only one group. Not for labels that depend on which animal is calling (use individual-identity-control).
+Screen for imbalance in a categorical nuisance factor between two groups. Use when asking whether recorder model, site, season or another category is unevenly spread between two groups of calls, or which categories occur in only one group. Not for labels that depend on which animal is calling (use individual-identity-control) or for a score a site could explain (use recorder-site-shortcut-probe).
 ```
 
 ```text
