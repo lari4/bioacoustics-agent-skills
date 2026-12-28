@@ -54,8 +54,9 @@ Follow `examples/input.json`.
 ## Procedure
 
 1. Put the name of the singer in `label` and give each song a start and an
-   end in the same recording. Choose `method`, `statistic`, `resamples`, `seed` and `alpha`
-   before you look at the p-value.
+   end in the same recording. Choose `method`, `statistic`, `resamples`,
+   `seed` and `alpha` before you look at the p-value. `alpha` must be above
+   1 / (1 + `resamples`), or no p-value is judged.
 2. Run the local check. It reads one JSON file and does not read audio.
 3. Read both directions. The target is the singer who was randomized. The
    reference stays as observed. With a `finding`, the reasons say which
@@ -121,23 +122,29 @@ The output holds:
   An omitted `alpha` is `null`.
 - `individuals`, in code-point order, each with its song count.
 - `directions`, target a against reference b, then the swap. Each has
-  `observed`, `expected`, `p_value` and `p_value_less`. `expected` is the mean
-  of the randomized values. `p_value` is the share of those values that are
+  `observed`, `expected`, `p_value` and `p_value_less`. With `count`,
+  `observed` is the number of target songs that begin inside a reference song.
+  With `duration` it is the seconds for which those songs overlap the
+  reference. A target song that began before the reference song adds nothing,
+  so 0 is not the absence of overlap: for a [0, 9] and b [1, 10] it is 0 with
+  a as the target and 8 with b. `expected` is the mean of the randomized
+  values, in the same unit. `p_value` is the share of those values that are
   greater than or equal to `observed`, and `p_value_less` the share that are
   less than or equal to it. A value that ties with `observed` is in both.
 
 A reason names a singer as JSON writes text: in double quotes, with a
 backslash before a double quote and before a backslash. The outcomes are:
 
-- `finding`: `alpha` was declared, and a direction has `p_value` strictly
+- `finding`: the p-values were judged, and a direction has `p_value` strictly
   below `alpha` (the target begins during the reference more than the
   surrogates) or `p_value_less` strictly below `alpha` (less than the
   surrogates).
-- `undetermined`: `alpha` was not declared, or every surrogate of a direction
-  equals the observed value, so that direction could not be decided. Both
-  directions are still returned.
-- `pass`: `alpha` was declared, both directions could be decided, and none of
-  the four p-values is below `alpha`.
+- `undetermined`: `alpha` was not declared; or it is not above
+  1 / (1 + `resamples`), so no p-value was judged; or every surrogate of a
+  direction equals the observed value, so that direction could not be decided.
+  Both directions are still returned.
+- `pass`: the p-values were judged, both directions could be decided, and
+  none of the four p-values is below `alpha`.
 
 ## Interpretation and handoff
 
@@ -174,6 +181,16 @@ and the reasons. Keep identifiable recordings and sensitive locations private.
 - A shared onset does not count. The code flags the pair and then overwrites
   that flag when the onsets are equal, and a negative duration is dropped.
   The paper's sentence does not state the equal case.
+- A p-value here is a plain share of the surrogates, as in the package, so it
+  can be 0. With few surrogates that happens by chance: the observed value
+  lies beyond all of them about once in 1 + `resamples` times. An `alpha` that
+  is not above that share is therefore `undetermined`. The default of 1000
+  resamples serves an `alpha` of 0.001 and more, and 0.05 needs at least 20.
+  Just above the limit one p-value can fall below `alpha` by chance almost
+  twice as often as `alpha` says, so use many more resamples than the least.
+- Two directions with two tails are four comparisons with `alpha`. There is
+  no correction for that, so a `finding` by chance is more frequent than
+  `alpha`. Declare a smaller `alpha` when that matters.
 - There is no built-in alpha. The study's 0.025 and 0.975 are not copied.
   A p-value equal to `alpha` does not fail.
 - The paper reads the high end of its one p-value as avoidance. That holds

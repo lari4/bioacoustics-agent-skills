@@ -254,6 +254,19 @@ def analyze(d):
     observed_songs = {name: songs for name, songs, _lengths, _gaps in animals}
     directions = []
     findings, unknown = [], []
+    # A p-value here is a share of the surrogates and can be 0. By chance alone
+    # the observed value lies beyond all of them about once in 1 + resamples
+    # times, so an alpha that is not above this cannot be judged.
+    chance = Fraction(1, 1 + resamples)
+    judged = alpha is not None and chance < alpha
+    if alpha is None:
+        unknown.append("no alpha was declared")
+    elif not judged:
+        unknown.append(
+            f"{resamples} resamples are too few for alpha {decimals(alpha)}: by chance alone "
+            f"no surrogate reaches the observed value with a probability of {decimals(chance)}, "
+            "so the p-values were not judged"
+        )
     names = [name for name, _songs, _lengths, _gaps in animals]
     for target, reference in ((names[0], names[1]), (names[1], names[0])):
         obs_count, obs_duration = directed(observed_songs[target], observed_songs[reference])
@@ -269,17 +282,17 @@ def analyze(d):
         p_less = Fraction(sum(stat <= observed for stat in stats), resamples)
         mean = sum((Fraction(stat) for stat in stats), Fraction(0)) / resamples
         pair = show(target), show(reference)
-        if alpha is not None and p == p_less == 1:
+        if judged and p == p_less == 1:
             unknown.append(
                 f"every surrogate of {pair[0]} against {pair[1]} equals the observed "
                 "value, so this direction was not decided"
             )
-        if alpha is not None and p < alpha:
+        if judged and p < alpha:
             findings.append(
                 f"{pair[0]} overlaps {pair[1]} more than chance: "
                 f"p {decimals(p)} is below alpha {decimals(alpha)}"
             )
-        if alpha is not None and p_less < alpha:
+        if judged and p_less < alpha:
             findings.append(
                 f"{pair[0]} overlaps {pair[1]} less than chance: "
                 f"p {decimals(p_less)} is below alpha {decimals(alpha)}"
@@ -294,8 +307,6 @@ def analyze(d):
                 "p_value_less": float(p_less),
             }
         )
-    if alpha is None:
-        unknown.append("no alpha was declared")
     return {
         "outcome": "finding" if findings else "undetermined" if unknown else "pass",
         "reasons": findings + unknown,

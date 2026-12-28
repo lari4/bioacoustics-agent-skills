@@ -227,6 +227,67 @@ class TimeShiftSurrogateTests(InputCheckTests):
             '"b" overlaps "a" more than chance: p 0.250000 is below alpha 0.500000',
         )
 
+    def test_too_few_resamples_for_alpha_is_undetermined(self):
+        # By hand, the first surrogate of a counts 0 and the observed count is
+        # 1, so with one surrogate p is 0, which is below any alpha. By chance
+        # alone that happens once in 1 + 1 times.
+        few = self.analyze(timing(WORKED, resamples=1, alpha=1e-6))
+        self.assertEqual(few["directions"][0]["p_value"], 0.0)
+        self.assert_outcome(few, "undetermined")
+        self.assertEqual(
+            few["reasons"],
+            [
+                "1 resamples are too few for alpha 0.000001: by chance alone no surrogate "
+                "reaches the observed value with a probability of 0.500000, so the p-values "
+                "were not judged"
+            ],
+        )
+        # Equal to 1 / (1 + 4) is not above it. The worked example, with both
+        # p-values at 1/4, is judged from there on.
+        for alpha, outcome in ((0.2, "undetermined"), (0.200001, "pass"), (0.250001, "finding")):
+            with self.subTest(alpha=alpha):
+                self.assertEqual(self.analyze(timing(WORKED, alpha=alpha))["outcome"], outcome)
+        # Too few resamples say nothing about a tie either: one reason only.
+        tie = timing((("a", 0, 20), ("b", 5, 6)), method="sample-gaps", resamples=5, alpha=0.05)
+        self.assertEqual(len(self.analyze(tie)["reasons"]), 1)
+
+    def test_unrelated_singers_are_seldom_a_finding(self):
+        # 120 pairs drawn as sample-gaps draws them: six songs of 1.9 s, put
+        # between uniform points on 58 s of silence. Each of the four shares
+        # is below 0.05 in at most 2 of 41 pairs by equal ranks, so 24 of 120
+        # bounds the pairs with at least one. 5 resamples cannot judge 0.05,
+        # and without that rule a share of 0 made many pairs a finding.
+        rng = random.Random(3)
+        for resamples, most in ((5, 0), (40, 24)):
+            found = 0
+            for seed in range(120):
+                events = []
+                for name in "ab":
+                    points = sorted(rng.random() * 58 for _ in range(6))
+                    for number, point in enumerate(points):
+                        at = round(point + 2 * number, 3)
+                        events.append((name, at, round(at + 1.9, 3)))
+                data = timing(
+                    events,
+                    end=70,
+                    method="sample-gaps",
+                    statistic="duration",
+                    resamples=resamples,
+                    seed=seed,
+                    alpha=0.05,
+                )
+                found += self.analyze(data)["outcome"] == "finding"
+            with self.subTest(resamples=resamples):
+                self.assertLessEqual(found, most)
+
+    def test_duration_counts_only_songs_that_begin_inside(self):
+        # The case that SKILL.md states: a [0, 9] and b [1, 10] overlap for
+        # 8 s. a began first, so only the direction of b holds them.
+        output = self.analyze(
+            timing((("a", 0, 9), ("b", 1, 10)), statistic="duration", alpha=None)
+        )
+        self.assertEqual([row["observed"] for row in output["directions"]], [0.0, 8.0])
+
     def test_surrogates_that_all_tie_decide_nothing(self):
         # One song of 1 s for each singer, far apart, and only two gaps to
         # exchange. By hand, a is at [0, 1] or [99999, 100000] and b at
@@ -280,7 +341,7 @@ class TimeShiftSurrogateTests(InputCheckTests):
 
     def test_a_singer_in_a_reason_is_written_as_json(self):
         events = (('bird "2"', 0, 20), ("é \\", 5, 6))
-        output = self.analyze(timing(events, method="sample-gaps", resamples=5, alpha=0.05))
+        output = self.analyze(timing(events, method="sample-gaps", resamples=20, alpha=0.05))
         self.assertIn(
             'every surrogate of "é \\\\" against "bird \\"2\\"" equals the observed value, '
             "so this direction was not decided",

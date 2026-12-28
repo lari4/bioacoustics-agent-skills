@@ -92,13 +92,17 @@ def put(data, path, value):
 # registry field. docs/skill-contract.md, "Text", is not about those.
 NAMED = (
     "annotation-format-conversion",
+    "clustered-resampling-inference",
     "creative-commons-license-propagation",
     "detector-performance-evaluation",
+    "grouped-split-design",
     "inter-annotator-agreement",
     "model-input-contract-check",
     "pretraining-contamination-audit",
+    "pseudoreplication-audit",
     "score-threshold-calibration",
     "tdoa-localization",
+    "time-shift-surrogate-test",
 )
 
 
@@ -707,6 +711,11 @@ class NameTests(unittest.TestCase):
                 # A table for str.translate that drops the two.
                 self.assertEqual("a\u200cb\u200dc".translate(names["JOINERS"]), "abc")
 
+    def test_no_helper_that_reads_names_is_left_out(self):
+        # The loops over NAMED hold for a new helper only when it is listed.
+        reads = [s["name"] for s in build_catalog(ROOT) if "form" in module(s["name"])]
+        self.assertEqual(sorted(reads), list(NAMED))
+
     def test_the_error_names_the_character_and_its_place(self):
         # The same words in every helper: the place of the first character
         # that is no part of a name, counted from 1 in the NFC form, of how
@@ -788,8 +797,8 @@ class NameTests(unittest.TestCase):
         self.assertGreater(sum(alike), 100)
         self.assertGreater(len(alike) - sum(alike), 50)
         have = [name for name in NAMED if "apart" in module(name)]
-        # By hand: the five helpers that count or compare names of one kind.
-        self.assertEqual(len(have), 5)
+        # By hand: the nine helpers that count or compare names of one kind.
+        self.assertEqual(len(have), 9)
         for name in have:
             apart = module(name)["apart"]
             for (a, b), refused in zip(pairs, alike):

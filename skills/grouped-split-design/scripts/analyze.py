@@ -65,13 +65,9 @@ def fields_of(obj, what):
 
 
 def whole(value, what, low, high):
-    ok = type(value) in (int, float) and math_finite(value)
+    ok = type(value) in (int, float)
     check(ok and value % 1 == 0 and low <= value <= high, f"{what} must be a whole number from {low} to {high}")
     return int(value)
-
-
-def math_finite(value):
-    return value == value and value not in (float("inf"), float("-inf"))
 
 
 def read(d):
