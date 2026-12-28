@@ -1,0 +1,4 @@
+Selection	View	Channel	Begin Time (s)	End Time (s)	Low Freq (Hz)	High Freq (Hz)	Begin Path	Begin File	End File	File Offset (s)
+1	Spectrogram 1	1	8.123456789	8.654321098	6400.250	12800.500	/Users/name/recordings/site-1/made-up.wav	made-up.wav	made-up.wav	8.1235
+2	Spectrogram 1	1	12.987654321	13.456789012	9500.125	15100.750	/Users/name/recordings/site-1/made-up.wav	made-up.wav	made-up.wav	12.9877
+3	Spectrogram 1	1	15.246813579	16.135792468	7000.500	15600.250	/Users/name/recordings/site-1/made-up.wav	made-up.wav	made-up.wav	15.2468

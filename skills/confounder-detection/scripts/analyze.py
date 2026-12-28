@@ -21,9 +21,11 @@ def seq(x):
     return x
 
 
-def analyze(d):
+def compute(d):
     g = {}
-    for group, f in seq(d["rows"]):
+    # Each row must be an array: an object or a text of two parts would unpack
+    # too, into its keys or its characters.
+    for group, f in map(seq, seq(d["rows"])):
         g.setdefault(token(group), Counter())[token(f)] += 1
     a, b = g.values()
     tv = (
@@ -34,6 +36,18 @@ def analyze(d):
         / 2
     )
     return dict(total_variation=tv, unsupported=sorted(set(a) ^ set(b)), counts=g)
+
+
+def analyze(d):
+    # Malformed input raises ValueError or KeyError and nothing else.
+    try:
+        if not isinstance(d, dict):
+            raise ValueError("Invalid input: check the constraints in SKILL.md")
+        return compute(d)
+    except (ValueError, KeyError):
+        raise
+    except Exception:
+        raise ValueError("Invalid input: check the constraints in SKILL.md") from None
 
 
 if __name__ == "__main__":
@@ -50,5 +64,6 @@ if __name__ == "__main__":
         AttributeError,
         ArithmeticError,
         IndexError,
+        RecursionError,
     ) as error:
         sys.exit(f"Input error: {error}")

@@ -31,7 +31,7 @@ def vec(x):
     return [num(v) for v in seq(x)]
 
 
-def analyze(d):
+def compute(d):
     x = [vec(v) for v in seq(d["vectors"])]
     k = integer(d["k"])
     check(1 <= k <= len(set(map(tuple, x))) and len(set(map(len, x))) == 1)
@@ -52,6 +52,18 @@ def analyze(d):
     raise ValueError("No convergence after 100 iterations")
 
 
+def analyze(d):
+    # Malformed input raises ValueError or KeyError and nothing else.
+    try:
+        if not isinstance(d, dict):
+            raise ValueError("Invalid input: check the constraints in SKILL.md")
+        return compute(d)
+    except (ValueError, KeyError):
+        raise
+    except Exception:
+        raise ValueError("Invalid input: check the constraints in SKILL.md") from None
+
+
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         sys.exit("Usage: python3 analyze.py INPUT.json")
@@ -66,5 +78,6 @@ if __name__ == "__main__":
         AttributeError,
         ArithmeticError,
         IndexError,
+        RecursionError,
     ) as error:
         sys.exit(f"Input error: {error}")

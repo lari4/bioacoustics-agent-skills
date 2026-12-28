@@ -158,7 +158,12 @@ class AcousticUnitsAndCalibrationTests(InputCheckTests):
         self.assertEqual(example_output(self.NAME), expected)
 
     def test_air_with_a_zero_to_peak_full_scale(self):
-        # By hand: see AIR.
+        # By hand, from AIR. 0.002 of 1 V is 0.002 V and 0.02 of 1 V is 0.02 V.
+        # In air the reference is 20 µPa, and -40 dB re 1 V/Pa is -160 dB re
+        # 1 V/µPa. 20 * log10(0.002 / 20) = -80, so the RMS level is
+        # -80 - (-160) = 80 dB re 20 µPa. 20 * log10(0.02 / 20) = -60, so the
+        # peak level is -60 - (-160) = 100 dB. A window of 100 s adds
+        # 10 * log10(100) = 20 dB: the exposure level is 100 dB.
         output = run(self.NAME, **self.AIR)
         self.assert_outcome(output, "pass")
         self.assertEqual(self.levels(output), [80.0, 100.0, 100.0])

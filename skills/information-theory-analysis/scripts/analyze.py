@@ -22,8 +22,10 @@ def seq(x):
     return x
 
 
-def analyze(d):
-    p = [(token(a), token(b)) for a, b in seq(d["pairs"])]
+def compute(d):
+    # Each row must be an array: an object or a text of two parts would unpack
+    # too, into its keys or its characters.
+    p = [(token(a), token(b)) for a, b in map(seq, seq(d["pairs"]))]
 
     def entropy(v):
         return -sum(n / len(p) * math.log2(n / len(p)) for n in Counter(v).values())
@@ -40,6 +42,18 @@ def analyze(d):
     )
 
 
+def analyze(d):
+    # Malformed input raises ValueError or KeyError and nothing else.
+    try:
+        if not isinstance(d, dict):
+            raise ValueError("Invalid input: check the constraints in SKILL.md")
+        return compute(d)
+    except (ValueError, KeyError):
+        raise
+    except Exception:
+        raise ValueError("Invalid input: check the constraints in SKILL.md") from None
+
+
 if __name__ == "__main__":
     if len(sys.argv) != 2:
         sys.exit("Usage: python3 analyze.py INPUT.json")
@@ -54,5 +68,6 @@ if __name__ == "__main__":
         AttributeError,
         ArithmeticError,
         IndexError,
+        RecursionError,
     ) as error:
         sys.exit(f"Input error: {error}")

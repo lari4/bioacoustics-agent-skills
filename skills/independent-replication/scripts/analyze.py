@@ -30,7 +30,7 @@ def tokens(x):
     return [token(v) for v in seq(x)]
 
 
-def analyze(d):
+def compute(d):
     a, b = d["original"], d["replication"]
     overlap = set(tokens(a["ids"])) & set(tokens(b["ids"]))
     delta = num(b["effect"]) - num(a["effect"])
@@ -42,6 +42,18 @@ def analyze(d):
         delta=delta,
         within_tolerance=abs(delta) <= t,
     )
+
+
+def analyze(d):
+    # Malformed input raises ValueError or KeyError and nothing else.
+    try:
+        if not isinstance(d, dict):
+            raise ValueError("Invalid input: check the constraints in SKILL.md")
+        return compute(d)
+    except (ValueError, KeyError):
+        raise
+    except Exception:
+        raise ValueError("Invalid input: check the constraints in SKILL.md") from None
 
 
 if __name__ == "__main__":
@@ -58,5 +70,6 @@ if __name__ == "__main__":
         AttributeError,
         ArithmeticError,
         IndexError,
+        RecursionError,
     ) as error:
         sys.exit(f"Input error: {error}")

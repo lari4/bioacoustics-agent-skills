@@ -584,7 +584,12 @@ class TdoaLocalizationTests(InputCheckTests):
                 output["largest_position_shift_m"], self.shift(data), places=6
             )
             shifts.append(self.shift(data))
-        # Independent calculation, quoted in SKILL.md: about 5 m and 3.3 km.
+        # Independent calculation, one input at a time: sound speed ±8 m/s and
+        # each arrival ±0.001 s, solved by Cramer's rule as in exact_position().
+        # The source at (500, 200) moves by 4.9937 m, which is 4.99 m at two
+        # decimals, and the source at (500, 20200) moves by 3293.68 m, which
+        # is 3293.7 m at one decimal. SKILL.md quotes these as about 5 m and
+        # 3.3 km.
         self.assertAlmostEqual(shifts[0], 4.99, places=2)
         self.assertAlmostEqual(shifts[1], 3293.7, places=1)
 

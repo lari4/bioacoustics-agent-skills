@@ -1,0 +1,4 @@
+Start (s);End (s);Scientific name;Common name;Confidence
+3.0;6.0;Genus exemplum;Example bird;0.5123
+4.5;7.5;Genus exemplum;Example bird;0.2875
+4.5;7.5;Genus alterum;Other example bird;0.75

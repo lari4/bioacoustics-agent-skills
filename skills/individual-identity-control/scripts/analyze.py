@@ -22,17 +22,31 @@ def seq(x):
     return x
 
 
-def analyze(d):
+def compute(d):
     groups, all_y = {}, Counter()
-    for a, y in seq(d["train"]):
+    # Each row must be an array: an object or a text of two parts would unpack
+    # too, into its keys or its characters.
+    for a, y in map(seq, seq(d["train"])):
         groups.setdefault(token(a), Counter())[token(y)] += 1
         all_y[y] += 1
-    test = [(token(a), token(y)) for a, y in seq(d["test"])]
+    test = [(token(a), token(y)) for a, y in map(seq, seq(d["test"]))]
     return dict(
         accuracy=mean(groups.get(a, all_y).most_common(1)[0][0] == y for a, y in test),
         seen_fraction=mean(a in groups for a, y in test),
         training_counts=groups,
     )
+
+
+def analyze(d):
+    # Malformed input raises ValueError or KeyError and nothing else.
+    try:
+        if not isinstance(d, dict):
+            raise ValueError("Invalid input: check the constraints in SKILL.md")
+        return compute(d)
+    except (ValueError, KeyError):
+        raise
+    except Exception:
+        raise ValueError("Invalid input: check the constraints in SKILL.md") from None
 
 
 if __name__ == "__main__":
@@ -49,5 +63,6 @@ if __name__ == "__main__":
         AttributeError,
         ArithmeticError,
         IndexError,
+        RecursionError,
     ) as error:
         sys.exit(f"Input error: {error}")

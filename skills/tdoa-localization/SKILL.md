@@ -210,14 +210,19 @@ still a finding. A value that exceeds its limit is never printed below it.
 ## Interpretation and handoff
 
 A `pass` shows that the arrival times fit one position to within the declared
-residual, and that the stated errors in sound speed and timing move that
-position by no more than the declared distance. It does not show that the
-position is right: a wrong sensor position, a clock offset shared by several
-sensors, or a second caller can fit as well.
+residual, and that moving the sound speed or any one arrival time by its stated
+uncertainty, with the other inputs unchanged, moves that position by no more
+than the declared distance. It does not show that the position is right: a wrong
+sensor position, a clock offset shared by several sensors, or a second caller
+can fit as well.
 
-The shift is not a confidence region. It moves one input at a time and leaves
-the sensor positions where they are. Report it as "the position moves by up to
-this much", not as a standard error.
+The shift is not a confidence region, and it is not a limit on the total error.
+It moves one input at a time and leaves the sensor positions where they are.
+Errors in several inputs at once can move the position further. In the worked
+example the shift is 4.99 m, but a sound speed of 1544 m/s together with an
+arrival at `h4` that is 0.001 s later, both within the stated uncertainties,
+moves the position by 6.82 m. Report the shift as "an error in one input moves
+the position by up to this much", not as a standard error.
 
 With a `finding` for an impossible pair, go back to the arrivals of the named
 sensors. With a `finding` for a residual or a shift, do not use the position to
@@ -246,10 +251,12 @@ hydrophones in a plane cannot be checked this way.
   sensors, the order of the sensors and the reference sensor, the shift when
   a variant has no position, the form of a sensor name, the 20 pairs that the
   reasons name, and what the command refuses when it reads the file.
-  Wahlberg, Møhl and Madsen (2001) could be read only as an abstract, and
-  Spiesberger and Fristrup (1990) could not be opened. So the first three are
-  this helper's own simple checks, not a published error analysis. The other
-  nine are arithmetic and rules of this helper.
+  Wahlberg, Møhl and Madsen (2001) was read again on 2026-12-27 only as an
+  abstract: the publisher's page says "Available to Purchase". The abstract
+  describes a linear error propagation, not the one-at-a-time re-solves this
+  helper makes. Spiesberger and Fristrup (1990) was not opened. So the first
+  three are this helper's own simple checks, not a published error analysis.
+  The other nine are arithmetic and rules of this helper.
 - The shift leaves out sensor position error. In the one array study whose
   abstract could be read, that error had the largest impact on the position.
 - Sound speed is not one number. In sea water it is about 1500 m/s and rises by
@@ -260,8 +267,8 @@ hydrophones in a plane cannot be checked this way.
   sensors. The path to a sensor is then longer than its horizontal part, and
   the solution reads the whole path as horizontal.
 - Geometry is poor outside the array. In the layout of the worked example the
-  same uncertainties move a source inside the array by 5 m and a source 20 km
-  to the north by 3.3 km.
+  same uncertainties, applied to one input at a time, move a source inside the
+  array by 5 m and a source 20 km to the north by 3.3 km.
 - Some layouts fix no position at all: sensors on one line in 2-D or in one
   plane in 3-D, and a source on an axis of symmetry of a four-sensor rectangle.
   The helper reports these as ill-conditioned.
