@@ -1,0 +1,32 @@
+{
+  "outcome": "finding",
+  "reasons": [
+    "minimum_detectable_effect 1.621 at icc 1.000000 exceeds smallest_effect_of_interest 1.500000"
+  ],
+  "individuals_per_group": 8,
+  "clips_per_individual": 2,
+  "alpha": 0.05,
+  "power": 0.9,
+  "observations_per_group": 16,
+  "smallest_effect_of_interest": 1.5,
+  "effects": [
+    {
+      "icc": 0.0,
+      "design_effect": 1.0,
+      "effective_n": 16.0,
+      "minimum_detectable_effect": 1.146
+    },
+    {
+      "icc": 0.5,
+      "design_effect": 1.5,
+      "effective_n": 10.666666666666666,
+      "minimum_detectable_effect": 1.404
+    },
+    {
+      "icc": 1.0,
+      "design_effect": 2.0,
+      "effective_n": 8.0,
+      "minimum_detectable_effect": 1.621
+    }
+  ]
+}

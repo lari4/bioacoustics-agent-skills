@@ -150,6 +150,10 @@
     "outcome",
     "finding"
   ],
+  "study-power-planning": [
+    "outcome",
+    "finding"
+  ],
   "recorder-clock-alignment": [
     "outcome",
     "pass"

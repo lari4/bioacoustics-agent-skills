@@ -525,7 +525,9 @@ numbers. The helper reads a whole number as the contract says, so `1.0` is
   1e-12 to 0.5; `power`, above `alpha` and at most 1 - 1e-12; `icc_values`,
   1 to 20 numbers from 0 to 1; optionally `smallest_effect_of_interest`, in
   standard deviations, from 1e-6 to 1000. A `power` not above `alpha` is
-  malformed: the formula would give an effect of 0 or below.
+  malformed. For this two-sided formula the sum of the quantiles is zero
+  when power equals alpha/2, not when power equals alpha. The rejection is
+  the input rule above: power must be above alpha.
 - **Core**: a two-sided test of the difference of two means. For each
   intraclass correlation: the design effect, the effective sample size per
   group and the minimum detectable standardized difference. The source
@@ -546,8 +548,11 @@ numbers. The helper reads a whole number as the contract says, so `1.0` is
   the helper's. The opened text gives no worked number for equation (2).
 - **Quantiles**: from `statistics.NormalDist`, both taken in the lower tail.
   `Z_{1-alpha/2} = -inv_cdf(alpha / 2)` and
-  `Z_{1-beta} = -inv_cdf(1 - power)`. `inv_cdf(1 - alpha / 2)` raises for a
-  small `alpha`, because 1 minus a small number is 1 in a float.
+  `Z_{1-beta} = -inv_cdf(1 - power)`. `statistics.NormalDist.inv_cdf` refuses
+  0 and 1, and 1 minus a small enough alpha is 1 in a float. At the smallest
+  allowed alpha, 1e-12, both tails return a number and they are not equal.
+  The helper still uses the lower tail, so the probability passed in stays
+  the small one.
 - **Comparison rule**: each minimum detectable effect is rounded to three
   decimals, and the rounded number is compared with the limit, as the
   contract allows for a value that several operations produced. The worked
@@ -617,6 +622,42 @@ numbers. The helper reads a whole number as the contract says, so `1.0` is
   (Snijders and Bosker 1993) and that more general formulae are not
   available, and it recommends simulation. Snijders and Bosker (1993) was
   not opened. Simulation stays under "Not in this plan".
+- **Sources read (Task 5), normal percentage points**: NIST/SEMATECH
+  e-Handbook of Statistical Methods, section 1.3.6.7.1, "Cumulative
+  Distribution Function of the Standard Normal Distribution". Critical
+  values: p = 0.975, Z = +1.960; p = 0.900, Z = +1.282. Area from 0 to z,
+  five decimals: 0.47441 at 1.95, 0.47500 at 1.96, 0.47558 at 1.97, 0.47615
+  at 1.98, 0.39796 at 1.27, 0.39973 at 1.28, 0.40147 at 1.29, 0.40320 at
+  1.30. Address:
+  https://www.itl.nist.gov/div898/handbook/eda/section3/eda3671.htm.
+  Read 2026-12-29. The opened Rutterford text has no worked number for
+  equation (2), so the worked example is this table, not a published plug-in.
+- **Sources read (Task 5), density**: NIST/SEMATECH e-Handbook, section
+  1.3.6.6.1, "Normal Distribution". The standard density is
+  exp(-x^2/2) / sqrt(2 * pi). The cumulative distribution and the percent
+  point function have no closed form and are computed numerically. Address:
+  https://www.itl.nist.gov/div898/handbook/eda/section3/eda3661.htm.
+  Read 2026-12-29. The helper does not evaluate the density. The worked
+  example differentiates the printed formula. The derivative is -x times
+  the density, which is negative for x above 0, so a secant bounds a
+  quantile between two tabulated areas.
+- **Settled (Task 5)**: the output keys, in this order for every outcome,
+  are `outcome`, `reasons`, `individuals_per_group`, `clips_per_individual`,
+  `alpha`, `power`, `observations_per_group`, `smallest_effect_of_interest`
+  and `effects`. `smallest_effect_of_interest` is null when the key is
+  absent or null. Each effect holds `icc`, `design_effect`, `effective_n`
+  and `minimum_detectable_effect`, sorted by the correlation.
+  `design_effect` and `effective_n` are the floats nearest to the fractions.
+  The minimum detectable effect is the computed float rounded half up to
+  three decimals, and that rounded number is compared with
+  `Fraction(str(x))`. The worked example is 8 individuals, 2 clips, alpha
+  0.05, power 0.9, correlations 0, 0.5 and 1, and a limit of 1.5. The table
+  puts the three effects in intervals that round to 1.146, 1.404 and 1.621.
+  A factor of 1 makes the effect the sum of the quantiles, whose interval
+  crosses 3.2415, so that edge does not pin one third decimal. The byte
+  ratio of output to input rises from 5 correlations to 10, because each
+  effect object is longer than the input number. The list is bounded at 20,
+  and twice the list makes at most twice the output.
 - **Related skills at Task 5**: `hypothesis-falsification`,
   `pseudoreplication-audit`, `clustered-resampling-inference`.
 
@@ -923,36 +964,36 @@ above, corrected.
 - Modify: `tests/cases.json`
 - Regenerate: `README.md`, `skills/catalog.json`
 
-- [ ] write `references/sources.md` from the Task 1 record, with a row for
+- [x] write `references/sources.md` from the Task 1 record, with a row for
       the rounding to three decimals, which is a rule of this helper
-- [ ] take the worked example from a published example in the source that was
+- [x] take the worked example from a published example in the source that was
       read, or derive it by hand with quantiles from a printed normal table;
       check that the third decimal of each effect does not depend on the
       digits the table leaves out; write the two example files
-- [ ] write tests: the worked example; a correlation of 0 gives the
+- [x] write tests: the worked example; a correlation of 0 gives the
       unclustered value; a correlation of 1 gives the value for one clip per
       individual; the effect never falls as the correlation rises, and rises
       when there is more than one clip per individual
-- [ ] write tests: `finding` when the effect at any listed correlation
+- [x] write tests: `finding` when the effect at any listed correlation
       exceeds the smallest effect of interest; `pass`; `undetermined` when it
       is not declared; a rounded effect equal to the limit does not fail
-- [ ] write tests for valid edges: `1.0` and `2e1` read as whole numbers;
+- [x] write tests for valid edges: `1.0` and `2e1` read as whole numbers;
       `alpha` of 1e-12, which the lower-tail quantile must handle; `power` of
       1 - 1e-12; both ends of each count
-- [ ] write tests for malformed input: `alpha` of 0 or above 0.5, `power`
+- [x] write tests for malformed input: `alpha` of 0 or above 0.5, `power`
       equal to or below `alpha`, a count of `1.5`, a correlation outside 0 to
       1, 21 correlations, an empty list
-- [ ] pin the whole output of the example as literal text in a test, so that
+- [x] pin the whole output of the example as literal text in a test, so that
       Python 3.11 and 3.13 are each compared with the same digits
-- [ ] implement `scripts/analyze.py` within the size rule; no name rules, and
+- [x] implement `scripts/analyze.py` within the size rule; no name rules, and
       no entry in `NAMED`
-- [ ] write `SKILL.md` with the draft description, checked again; state that
+- [x] write `SKILL.md` with the draft description, checked again; state that
       the test is two-sided, the rounding and the comparison rule, that the
       result is for equal cluster sizes, and what Task 1 settled for small
       groups
-- [ ] add the `tests/cases.json` entry; run `python3 tools/catalog.py`
-- [ ] run the suite on Python 3.11 and 3.13 - must pass before Task 6
-- [ ] commit: `feat: add study-power-planning`
+- [x] add the `tests/cases.json` entry; run `python3 tools/catalog.py`
+- [x] run the suite on Python 3.11 and 3.13 - must pass before Task 6
+- [x] commit: `feat: add study-power-planning`
 
 ### Task 6: Add `cluster-validation-indices`
 

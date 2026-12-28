@@ -1,0 +1,8 @@
+{
+  "individuals_per_group": 8,
+  "clips_per_individual": 2,
+  "alpha": 0.05,
+  "power": 0.9,
+  "icc_values": [0, 0.5, 1],
+  "smallest_effect_of_interest": 1.5
+}

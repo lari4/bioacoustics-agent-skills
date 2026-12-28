@@ -307,6 +307,15 @@
       "path": "skills/circular-analysis-audit/SKILL.md"
     },
     {
+      "name": "study-power-planning",
+      "summary": "Compute the minimum detectable effect of a planned two-group study with clips nested in individuals.",
+      "description": "Compute the minimum detectable effect of a planned two-group study with clips nested in individuals. Use when deciding how many animals and clips per animal to record before a playback or comparison study, or what effect a planned sample can detect. Not for the effective sample size of collected data (use pseudoreplication-audit) or for judging an obtained interval (use hypothesis-falsification).",
+      "category": "research-quality",
+      "status": "sources-pending",
+      "template": "2",
+      "path": "skills/study-power-planning/SKILL.md"
+    },
+    {
       "name": "recorder-clock-alignment",
       "summary": "Estimate the offset and drift between two recorder clocks from shared sync events.",
       "description": "Estimate the offset and drift between two recorder clocks from shared sync events. Use when checking whether two recorders or hydrophones kept the same time, how many parts per million one clock drifted against another, or whether sync pulses fit a straight line before comparing arrival times. Not for gaps and overlaps between callers once the clocks agree (use turn-taking-analysis).",
