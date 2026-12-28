@@ -93,6 +93,40 @@ Keep territory, date and individual IDs. Check whether a model can recognize
 the recorder instead of the motif. Use BirdNET only for supported target classes
 and validate Perch representations on the population of interest.
 
+## Birds · call types before a test of those types
+
+Clusters of unlabeled calls are not yet call types. A test of a difference
+between them is not independent of the clustering when it reuses the same
+records. Score the clusters, and count the shared records, before reporting
+the types.
+
+```sh
+python3 skills/unsupervised-unit-discovery/scripts/analyze.py skills/unsupervised-unit-discovery/examples/input.json
+python3 skills/cluster-validation-indices/scripts/analyze.py skills/cluster-validation-indices/examples/input.json
+python3 skills/circular-analysis-audit/scripts/analyze.py skills/circular-analysis-audit/examples/input.json
+```
+
+Each command runs an invented example of its own. The helpers do not pass data
+to each other, so carry the numbers across yourself.
+
+1. Types. Expect assignments 0, 0, 1 and 1, and 2 iterations. The centers are
+   (0, 0.5) and (9, 8.5). A cluster here is a candidate type.
+2. Scores. Expect `finding`: 6 items in 2 clusters, and the second partition
+   also has 2 clusters. The silhouette of a is 0.625 and the silhouette of c
+   is 0.25. Each cluster holds 3 items. The silhouette 0.513889 is below
+   min_silhouette 0.600000, and the adjusted Rand index 0.324324 is below
+   min_adjusted_rand 0.500000. Do not report the clusters as separated past
+   those limits.
+3. Records. Expect `finding`: 3 steps, 1 test and 8 records. The test
+   evaluation shares 2 of 3 records with the selection clustering, share
+   0.666667, above max_shared_share 0.000000. It shares 0 records with
+   threshold, and that share is 0.0. A share of 0.0 with one selection does
+   not make the test independent of the other.
+
+The items scored above are not the rows that were clustered, and the records
+are not those items. Run each check on the study's own files. Disjoint
+records from the same individual are still not independent.
+
 ## Unknown taxa or weak labels
 
 Start with recording quality, spectrograms and session-level activity.

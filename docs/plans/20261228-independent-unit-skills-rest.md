@@ -1131,18 +1131,18 @@ The descriptions of `unsupervised-unit-discovery`, `perch-embeddings`,
 - Move: `docs/plans/20261228-independent-unit-skills-rest.md` to
   `docs/plans/completed/`
 
-- [ ] add one scenario to `docs/field-guide.md` that chains two of the new
+- [x] add one scenario to `docs/field-guide.md` that chains two of the new
       skills with an existing one. Every code block is a `sh` block that
       holds only lines of the form
       `python3 skills/<name>/scripts/analyze.py <input>`, run on the examples
       of the skills
-- [ ] add a test to `tests/test_skills.py` for the numbers the scenario
+- [x] add a test to `tests/test_skills.py` for the numbers the scenario
       states, against the helpers and against the text of the guide, as the
       tests of the array scenario do
 - [ ] update `docs/skill-contract.md` if a rule was added or found wrong
       during the work: at least a row for a distance in the table of numeric
       ranges, if the range of `cluster-validation-indices` is to be reused
-- [ ] run the suite on Python 3.11 and 3.13
+- [x] run the suite on Python 3.11 and 3.13
 - [ ] move this plan to `docs/plans/completed/`
 - [ ] push the branch and open the pull request against `main`; in its
       description give the table of skills, every row marked `no` with its
