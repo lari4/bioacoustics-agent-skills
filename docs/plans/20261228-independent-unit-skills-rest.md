@@ -1,0 +1,746 @@
+# Independent-Unit Skills: The Remaining Five
+
+## Overview
+
+Add the five skills that complete the second group of the first wave, the
+skills that move inference from clips to independent units. Four of the nine
+were merged in pull request 6. These are the other five:
+
+| Skill | Question it answers | Core of the helper |
+| --- | --- | --- |
+| `linear-probe-evaluation` | Does a linear probe on frozen embeddings beat a trivial baseline when groups stay inside one fold? | balanced accuracy and macro-F1 from exported out-of-fold predictions, each as a gain over the majority baseline; a group in two folds is a finding |
+| `recorder-site-shortcut-probe` | How much of a classifier's score could come from the recorder or the site? | accuracy of a lookup from recorder or site alone, as a gain over the majority baseline; the drop from pooled folds to leave-one-group-out |
+| `circular-analysis-audit` | Were units, clusters or thresholds chosen on the records that later test them? | records shared between each selection step and the test that depends on it |
+| `study-power-planning` | How many individuals and clips per individual does the smallest effect of interest need? | minimum detectable effect with the design effect, and the same number over a list of intraclass correlations |
+| `cluster-validation-indices` | Is a clustering supported by the data and stable between runs? | silhouette from a distance matrix; adjusted Rand index between two partitions |
+
+Each helper holds only this core. What the research report lists beyond it is
+named under "Not in this plan" in the block of each skill.
+
+Delivered as one pull request from branch `independent-unit-skills-rest`,
+started from `origin/main` at 4875e32, in the worktree
+`.claude/worktrees/independent-unit-skills-rest`. One task and one commit per
+skill.
+
+## Context (from discovery)
+
+- **Files involved**: five new directories under `skills/`, five new modules
+  `tests/test_<name>.py`, `tests/cases.json`, `tests/test_input_checks.py`,
+  generated `skills/catalog.json` and `README.md`, the `SKILL.md` of four
+  merged skills that gain a pointer, and `docs/skill-contract.md` where it
+  quotes one of them.
+- **Contract**: `docs/skill-contract.md`. Template 2, category
+  `research-quality`. The suite enforces names, frontmatter, the description
+  form, the six sections, the sources table, the imports and the worked
+  example, through `tools/checks.py` and `tools/catalog.py`.
+- **Pattern to copy**: `skills/pseudoreplication-audit/` and
+  `tests/test_pseudoreplication_audit.py`. The test module subclasses
+  `InputCheckTests` from `tests/test_input_checks.py` and takes `run`,
+  `module`, `command`, `example_input` and `example_output` from it.
+- **Two fixed lists in `tests/test_input_checks.py`** fail for a new helper
+  until they are changed. `NAMED` (line 93) must equal, sorted, every skill
+  whose helper defines `form`. A test in `NameTests` asserts that exactly nine
+  helpers define `apart`, with a comment that says nine. Every loop over
+  `NAMED` in that module then runs on the new helper too.
+- **Helper size**: in `pseudoreplication-audit` about 110 of 267 lines are
+  the copied block (name rules, `load`, the command). The four merged helpers
+  are 267 to 357 lines against a target of 150.
+- **Room in the old descriptions**: the descriptions of
+  `unsupervised-unit-discovery`, `perch-embeddings`,
+  `individual-identity-control`, `hypothesis-falsification` and
+  `data-leakage-audit` have 1 to 39 free characters of 400. A pointer to a new
+  skill does not fit. They stay as they are.
+- **Origin of the list**: the second group of the first wave in the research
+  report on new skills (local, untracked, not part of this repository). The
+  report lists three to six calculations for each skill. This plan takes one
+  or two.
+- **What pull request 6 taught**: formulas were written before their sources
+  were opened, so 24 of 36 source rows are `no`; a tie, a single cluster and
+  an alpha too small for the resamples each gave a wrong `pass` or `finding`;
+  three helpers raised `OverflowError` for a whole number beyond a float.
+- **Baseline**: 828 tests pass on `origin/main` with Python 3.13. Python 3.11
+  was not run during planning.
+
+## Development Approach
+
+- **Testing approach**: TDD. For every skill: sources first, then the worked
+  example derived by hand, then `examples/output.json` and the tests, then the
+  helper that passes them. No expected number is copied from helper output.
+- **Source rule for a published formula**: it enters a helper only after its
+  text was opened. When the primary source is closed, look for an open text
+  of the same formula: a preprint, an author copy, or the source code of a
+  reference implementation at a named version. Cite what was read. When no
+  open text is found, the calculation stays out of the helper and is recorded
+  in this plan with ⚠️. The silhouette, the adjusted Rand index, balanced
+  accuracy, macro-F1 and the minimum detectable effect are published
+  formulas.
+- **Source rule for a measure the helper defines**: a count, a share or a
+  difference that this helper introduces is a rule of the helper. Its row in
+  `references/sources.md` is `no`, says that the helper defines it, and is
+  named under `## Gotchas`, as the share of the most active unit is in
+  `pseudoreplication-audit`. A source must still be opened and confirmed for
+  the concept the measure stands for: what a circular analysis is, what a
+  recorder or site shortcut is. The lookup gain, the held-out drop and the
+  shared share are measures of this kind.
+- **No forward references.** While Tasks 2 to 6 run, a description and a
+  `## Related skills` section name only skills that exist at that point. The
+  suite rejects a pointer to a skill that is not there. Task 7 adds the
+  pointers that would have looked forward.
+- **Size rule**: a helper is at most about 260 lines, of which about 110 are
+  the copied block. When the core does not fit, cut a calculation and record
+  it here. Do not drop an input check to save lines.
+- **Carried over from the review of pull request 6**:
+  - a whole number beyond a float raises `ValueError`, not `OverflowError`;
+  - a name inside `reasons` is written as JSON writes text;
+  - reasons of one kind stop at 20 and a line that counts the rest;
+  - an input over the stated work bound is refused before the work starts;
+  - the output has the same keys for every outcome, with `null` for a value
+    that was not computed;
+  - a comparison against a limit uses `Fraction(str(x))`, so a value equal to
+    its limit does not fail;
+  - no helper has a threshold of its own. Without a declared limit the
+    outcome is `undetermined`.
+- Complete each task before the next. Every task ends with the whole suite
+  passing on Python 3.11 and 3.13.
+- **CRITICAL: every skill task includes its tests**, for success, for each
+  outcome and for malformed input.
+- **CRITICAL: update this plan when scope changes**, including every
+  calculation dropped by the source rule or the size rule.
+
+## Testing Strategy
+
+- **Unit tests**: one module per skill, `tests/test_<name>.py`, with a class
+  that subclasses `InputCheckTests`. Each expected number carries a comment
+  that names its route: by hand, or the float nearest to a fraction written in
+  the test.
+- **Per skill, at least**: the worked example; each of `finding`,
+  `undetermined` and `pass`, checked with `check_outcome`; a value equal to
+  its limit; both ends of every numeric range; absent, `null` and wrong-type
+  values for every key; a duplicate key and an unrepresentable number through
+  the command; output size for n and 2n rows.
+- **Shared suite**: `tests/test_skills.py`, `tests/test_checks.py` and
+  `tests/test_catalog.py` pick up a new skill from `tests/cases.json` and the
+  catalog. `tests/test_input_checks.py` does not: each task for a helper that
+  reads names adds the skill to `NAMED` in sorted order and, when the helper
+  defines `apart`, raises the count of nine and its comment. Read every loop
+  over `NAMED` in that module before writing the helper, because each of them
+  will run on it.
+- **e2e tests**: none. The repository has no UI.
+- **Command**: `python3 -m unittest discover -s tests`, and the same under
+  Python 3.11 with `mise exec python@3.11 -- python -m unittest discover -s
+  tests`.
+
+## Progress Tracking
+
+- Mark completed items with `[x]` as soon as they are done.
+- Add newly discovered tasks with ➕.
+- Record blockers and dropped calculations with ⚠️.
+- Keep the skill blocks under Technical Details in step with the code.
+
+## Solution Overview
+
+Five independent skills. None imports from another or from `tools/`. Each
+keeps its own copy of `load` and the command block, as the contract requires.
+The four that read names also keep their own copy of the name rules.
+`study-power-planning` reads only numbers, has no name rules and stays out of
+`NAMED`.
+
+All five read one prepared JSON file and no audio, embeddings or models. Four
+of them work on tables that another tool exported: predictions, fold
+assignments, record lists, a distance matrix, cluster labels. That keeps each
+helper inside the standard library and makes its result exact, because every
+score there is a ratio of counts or of declared decimals.
+`study-power-planning` is the exception: it needs normal quantiles, which are
+floats, so its comparison rule is stated separately in its block.
+
+The source check for all five skills runs first, as Task 1, so that a closed
+source is found before any helper depends on it.
+
+Order of the skill tasks: from the plainest arithmetic and the most open
+sources to the least. A blocker in a later skill does not hold up an earlier
+commit.
+
+## Technical Details
+
+The input shapes and the bounds below are proposals. The task that builds a
+skill may change one when the sources or the worked example call for it, and
+records the change here. Each draft description passed `check_description`
+in `tools/checks.py` during planning and names only skills that exist on
+`origin/main`.
+
+A field that holds a fold, a group, a cluster or a label is a name or a
+whole number, in every skill below. Clustering and split tools export whole
+numbers. The helper reads a whole number as the contract says, so `1.0` is
+1, and a name and a number are never the same value.
+
+### `linear-probe-evaluation`
+
+- **Draft description** (398 characters): "Score a linear probe on frozen
+  embeddings against the majority baseline on grouped folds. Use when
+  reporting balanced accuracy or macro-F1 of a classifier trained on Perch,
+  BirdNET or other embeddings, or asking whether it beats guessing the
+  commonest class. Not for matching detections to annotated events (use
+  detector-performance-evaluation) or for building the folds (use
+  grouped-split-design)."
+- **Input**: `predictions`, 1 to 100000 objects, one per clip, with `fold`,
+  `group`, `label` and `predicted`; optional `min_balanced_accuracy_gain` and
+  `min_macro_f1_gain`, each from -1 to 1.
+- **Core**: scores are pooled: one confusion table over all out-of-fold
+  predictions, not one per fold. From it, per-label recall and F1, balanced
+  accuracy and macro-F1. The baseline predicts the most frequent true label
+  for every clip: its balanced accuracy is 1/K for K true labels, and its
+  macro-F1 is computed from the counts. Each gain is the score minus its
+  baseline. Separately, the list of groups that appear in more than one fold.
+- **Outcomes**: `finding` when a group is in two folds, or a gain is below
+  its declared minimum; `undetermined` when a minimum is not declared, when
+  there is one fold, so the group check has nothing to compare, or when there
+  is one true label; `pass` otherwise. A probe below the baseline has a
+  negative gain and cannot pass a minimum of 0.
+- **To settle from the sources**: which of the two published macro-F1
+  formulas is computed; how a label that is predicted but never true enters
+  each score; the tie rule for the most frequent label. State each in
+  `SKILL.md`.
+- **Boundary**: `detector-performance-evaluation` matches detected events to
+  annotated events in time. This skill scores one predicted label per clip.
+- **Not in this plan**: scores per fold; a grouped bootstrap interval; a
+  baseline from nuisance labels; fitting the probe.
+- **Sources to open**: the comparative review at arXiv 2508.01277 named in the
+  report; a primary text for balanced accuracy with more than two classes and
+  one for macro-F1. Candidates named from memory and not yet opened: Opitz
+  and Burst (2019, arXiv) for the two macro-F1 formulas, and the scikit-learn
+  source of `balanced_accuracy_score` at a named release. Brodersen and
+  colleagues (2010) treat two classes only, so that paper alone is not
+  enough.
+- **Related skills at Task 2**: `perch-embeddings`, `grouped-split-design`,
+  `data-leakage-audit`, `clustered-resampling-inference`.
+
+### `recorder-site-shortcut-probe`
+
+- **Draft description** (392 characters): "Measure how much of a
+  classification score recorder or site alone could explain. Use when asking
+  whether a classifier learned the microphone, the habitat or the background,
+  or how far accuracy falls on a held-out site or recorder. Not for labels
+  predicted by which animal is calling (use individual-identity-control) or
+  for imbalance of a factor between two groups (use confounder-detection)."
+- **Input**: `factor`, the name of the nuisance field; `rows`, 1 to 100000
+  objects, one per clip, with `label`, the factor value, and optionally
+  `predicted_pooled` and `predicted_held_out`; optional `max_lookup_gain` and
+  `max_held_out_drop`, each from 0 to 1. `factor` may not be `label`,
+  `predicted_pooled` or `predicted_held_out`.
+- **Core**: (1) accuracy of predicting each clip's label as the most frequent
+  label of its factor value, the accuracy of the overall most frequent label,
+  and their difference, the lookup gain; (2) accuracy of `predicted_pooled`
+  minus accuracy of `predicted_held_out`, the held-out drop, where the second
+  column comes from folds that hold out one whole factor value. Both are
+  measures this helper defines.
+- **Outcomes**: `finding` when the lookup gain or the held-out drop exceeds
+  its declared limit; `undetermined` when a limit is not declared, the
+  prediction columns are absent, or the factor has one value; `pass`
+  otherwise. A prediction column present in some rows only is malformed.
+- **To settle**: the lookup is scored on the rows it was built from, so it is
+  an upper bound. Say so under Gotchas, or score it leave-one-out. A tie for
+  the most frequent label needs a stated rule.
+- **Boundary**: `individual-identity-control` runs the same kind of lookup
+  with the caller as the key and a separate test table. Here the key is
+  equipment or place, and the second number comes from the model's own
+  predictions on a held-out site or recorder.
+- **Not in this plan**: the share of nearest neighbours from the same batch;
+  two factors at once; running the folds.
+- **Sources to open**, for the concept: Stowell and colleagues (2019),
+  https://doi.org/10.1098/rsif.2018.0940; Roch and colleagues (2015),
+  https://doi.org/10.1121/1.4904507.
+- **Related skills at Task 3**: `individual-identity-control`,
+  `confounder-detection`, `grouped-split-design`, `linear-probe-evaluation`.
+
+### `circular-analysis-audit`
+
+- **Draft description** (318 characters): "Find records that both chose an
+  analysis setting and tested the result of that choice. Use when call types,
+  clusters, features or a threshold were chosen on the data that the test
+  then uses, or checking for double dipping. Not for animals or recordings
+  shared between training and test splits (use data-leakage-audit)."
+- **Input**: `steps`, 2 to 50 objects with `name`, `role` (`selection` or
+  `test`), `records` (a list of identifiers, or `null` when it is not known)
+  and, for a test, `depends_on`, the names of the selection steps whose
+  choices it uses; optional `max_shared_share`, from 0 to 1. All steps
+  together hold at most 100000 records.
+- **Core**: for each test and each selection step it depends on, the count of
+  shared records and that count divided by the records of the test. The
+  share is a measure this helper defines.
+- **Outcomes**: `finding` when a test shares more of its records with a
+  selection step than the declared share allows; `undetermined` when the
+  share is not declared, when `records` is `null` in a test or in a step it
+  depends on, or when a test depends on no step; `pass` otherwise.
+- **Malformed input**: no test step; two steps with one name; a `depends_on`
+  name that matches no step, or that names a test; `depends_on` on a
+  selection step; an empty `records` list; a record listed twice in one step.
+- **Cost**: the work is the sum, over each test and each step it depends on,
+  of the smaller of the two record counts. With at most 50 steps and 100000
+  records it stays within a fixed multiple of the input. The helper checks
+  the two bounds before it builds a set.
+- **To settle**: whether dependence is followed through a chain of selection
+  steps. If it is not, say so under Gotchas.
+- **Boundary**: `data-leakage-audit` compares the splits of one model
+  evaluation by identifier. This skill compares the steps of an analysis: the
+  step that chose and the step that tested.
+- **Not in this plan**: split-half replication of a cluster difference;
+  overlap at the level of the individual or the site; a corrected p-value
+  after clustering.
+- **Sources to open**, for the concept: Kriegeskorte and colleagues (2009),
+  https://doi.org/10.1038/nn.2303, for which an author manuscript may be in
+  PubMed Central; Gao, Bien and Witten (2024),
+  https://doi.org/10.1080/01621459.2022.2116331, for which a preprint may be
+  on arXiv. Neither open copy was located yet.
+- **Related skills at Task 4**: `data-leakage-audit`,
+  `unsupervised-unit-discovery`, `score-threshold-calibration`,
+  `hypothesis-falsification`.
+
+### `study-power-planning`
+
+- **Draft description** (399 characters): "Compute the minimum detectable
+  effect of a planned two-group study with clips nested in individuals. Use
+  when deciding how many animals and clips per animal to record before a
+  playback or comparison study, or what effect a planned sample can detect.
+  Not for the effective sample size of collected data (use
+  pseudoreplication-audit) or for judging an obtained interval (use
+  hypothesis-falsification)."
+- **Input**: `individuals_per_group`, a whole number from 2 to 1000000;
+  `clips_per_individual`, a whole number from 1 to 1000000; `alpha`, from
+  1e-12 to 0.5; `power`, above `alpha` and at most 1 - 1e-12; `icc_values`,
+  1 to 20 numbers from 0 to 1; optionally `smallest_effect_of_interest`, in
+  standard deviations, from 1e-6 to 1000. A `power` not above `alpha` is
+  malformed: the formula would give an effect of 0 or below.
+- **Core**: a two-sided test of the difference of two means. For each
+  intraclass correlation: the design effect, the effective sample size per
+  group and the minimum detectable standardized difference.
+- **Quantiles**: from `statistics.NormalDist`, taken in the lower tail, as
+  `-inv_cdf(alpha / 2)`. `inv_cdf(1 - alpha / 2)` raises for a small `alpha`,
+  because 1 minus a small number is 1 in a float.
+- **Comparison rule**: each minimum detectable effect is rounded to three
+  decimals, and the rounded number is compared with the limit, as the
+  contract allows for a value that several operations produced. The worked
+  example is chosen so that quantiles from a printed table settle the third
+  decimal.
+- **Outcomes**: `finding` when the rounded effect exceeds the smallest effect
+  of interest at any listed correlation; `undetermined` when the smallest
+  effect of interest is not declared; `pass` otherwise.
+- **To settle from the sources**: whether a correction for few individuals
+  per group is stated in an open text. Normal quantiles understate the
+  detectable effect when the groups are small. Without a sourced correction,
+  say so under Gotchas and give the number of individuals below which the
+  source warns, if it gives one.
+- **Not in this plan**: seeded simulation of power; one-sided tests; paired
+  and count designs; stimulus exemplars as a second random factor; unequal
+  cluster sizes.
+- **Sources to open**: Johnson and colleagues (2015),
+  https://doi.org/10.1111/2041-210X.12306; a text that states the minimum
+  detectable effect with the design effect. Candidate named from memory and
+  not yet opened: Rutterford, Copas and Eldridge (2015), International Journal
+  of Epidemiology. The design effect itself has a confirmed row in
+  `skills/pseudoreplication-audit/references/sources.md` (Pagel and
+  colleagues 2011); reopen it and record a new date.
+- **Related skills at Task 5**: `hypothesis-falsification`,
+  `pseudoreplication-audit`, `clustered-resampling-inference`.
+
+### `cluster-validation-indices`
+
+- **Draft description** (384 characters): "Score a clustering by its
+  silhouette and by its agreement with a second partition of the same items.
+  Use when asking whether call types found by clustering are separated, or
+  whether two runs, two values of k or two seeds give the same clusters. Not
+  for running the clustering (use unsupervised-unit-discovery) or for
+  agreement between human annotators (use inter-annotator-agreement)."
+- **Input**: `items`, 2 to 500 names; `distances`, a square matrix in the
+  order of `items`, each entry 0 or from 1e-6 to 1e6; `labels`, the cluster
+  of each item; optionally `other_labels`, a second partition; optional
+  `min_silhouette` and `min_adjusted_rand`, each from -1 to 1. The contract
+  has no range for a distance, so `SKILL.md` gives the reason for this one:
+  it keeps every mean distance and every ratio inside a float.
+- **Core**: the silhouette of each item, its mean per cluster and overall;
+  the adjusted Rand index between `labels` and `other_labels`.
+- **Outcomes**: `finding` when a score is below its declared limit;
+  `undetermined` when a limit is not declared, there is one cluster, every
+  item is its own cluster, `other_labels` is absent, or the adjusted Rand
+  index has a zero denominator; `pass` otherwise.
+- **To settle from the sources**: the silhouette of an item alone in its
+  cluster; the silhouette of an item whose mean distance to its own cluster
+  and to the nearest other cluster are both 0, as for duplicates, where the
+  ratio is 0/0; whether a matrix that is not symmetric or has a diagonal that
+  is not zero is malformed input.
+- **Noise label**: tools such as HDBSCAN write -1 for items in no cluster.
+  The helper gives no label a special meaning. Say under Gotchas that the
+  caller removes such items or accepts them as one cluster.
+- **Boundary**: `inter-annotator-agreement` scores labels that people gave
+  from a shared list. Here the two partitions have no shared label names,
+  and the index does not depend on the names.
+- **Not in this plan**: normalized mutual information; bootstrap stability by
+  Jaccard similarity, which needs the clustering to be run again; scores over
+  several values of k; a table of cluster against nuisance factor.
+- **Sources to open**: Hubert and Arabie (1985),
+  https://doi.org/10.1007/BF01908075; Hennig (2007),
+  https://doi.org/10.1016/j.csda.2006.11.025, only to word what is left out.
+  The report names no source for the silhouette. Candidates named from memory
+  and not yet opened: Rousseeuw (1987), Journal of Computational and Applied
+  Mathematics 20, for the silhouette; Vinh, Epps and Bailey (2010), Journal of
+  Machine Learning Research 11, and the scikit-learn source at a named
+  release, as open texts of the adjusted Rand index.
+- **Related skills at Task 6**: `unsupervised-unit-discovery`,
+  `inter-annotator-agreement`, `confounder-detection`,
+  `circular-analysis-audit`.
+
+## What Goes Where
+
+- **Implementation Steps**: the source check, the five skills with their
+  tests, the catalog update and the pointers from neighbouring skills, all in
+  this repository.
+- **Post-Completion**: review, a scientific reading of the formulas, and the
+  calculations left out.
+
+## Implementation Steps
+
+### Task 1: Open the sources of all five skills
+
+**Files:**
+- Modify: `docs/plans/20261228-independent-unit-skills-rest.md`
+
+This task writes no code and has no tests. Its result is the skill blocks
+above, corrected.
+
+- [ ] for each skill, open every source named in its block and read the
+      section that states each formula or concept of the core
+- [ ] where a source is closed, find an open text of the same formula or
+      concept and read it; record which text was read, with its version or
+      date and the section
+- [ ] record under each skill block, for each published formula of the core:
+      the formula as the source writes it, the source and section, and the
+      date
+- [ ] record under `recorder-site-shortcut-probe` and
+      `circular-analysis-audit` the sentence of a source that states the
+      concept, and list the measures that are the helper's own
+- [ ] settle each item under "To settle" and write the decision into the
+      block
+- [ ] mark with ⚠️ every published formula for which no open text was found,
+      and remove it from the core of that skill; if a skill loses its whole
+      core, or no source confirms its concept, stop and report before Task 2
+- [ ] commit the plan
+
+### Task 2: Add `linear-probe-evaluation`
+
+**Files:**
+- Create: `skills/linear-probe-evaluation/SKILL.md`
+- Create: `skills/linear-probe-evaluation/LICENSE`
+- Create: `skills/linear-probe-evaluation/scripts/analyze.py`
+- Create: `skills/linear-probe-evaluation/examples/input.json`
+- Create: `skills/linear-probe-evaluation/examples/output.json`
+- Create: `skills/linear-probe-evaluation/references/sources.md`
+- Create: `tests/test_linear_probe_evaluation.py`
+- Modify: `tests/cases.json`
+- Modify: `tests/test_input_checks.py`
+- Regenerate: `README.md`, `skills/catalog.json`
+
+- [ ] write `references/sources.md` from the Task 1 record, one row per
+      formula and per number that `SKILL.md` quotes
+- [ ] build an invented example with three labels of unequal size, two folds
+      and one group in both folds, small enough to derive every count by hand;
+      write `examples/input.json` and `examples/output.json` from the hand
+      derivation
+- [ ] write tests: the worked example; `pass` with both gains met; `finding`
+      for each gain and for a shared group; a gain equal to its minimum; a
+      probe that scores below the baseline against a minimum of 0
+- [ ] write tests: `undetermined` for each undeclared minimum, for one fold
+      and for one true label; a label predicted but never true, as settled in
+      Task 1; every output key present with `null` where not computed
+- [ ] write tests for malformed input: empty `predictions`, a missing field,
+      a label of the wrong type, a minimum outside -1 to 1, a fold given as
+      `1.5`, names that differ only in spaces or joiners, 100000 rows and
+      100001
+- [ ] add the skill to `NAMED` in `tests/test_input_checks.py`; if the helper
+      defines `apart`, raise the count and its comment
+- [ ] implement `scripts/analyze.py` within the size rule; counts and scores
+      in `fractions`
+- [ ] write `SKILL.md` with the draft description, checked again: all six
+      sections, the output keys under `## Local check`, the hand derivation,
+      the gaps under `## Gotchas`
+- [ ] add the `tests/cases.json` entry after `time-shift-surrogate-test`; run
+      `python3 tools/catalog.py`
+- [ ] run the suite on Python 3.11 and 3.13 - must pass before Task 3
+- [ ] commit: `feat: add linear-probe-evaluation`
+
+### Task 3: Add `recorder-site-shortcut-probe`
+
+**Files:**
+- Create: `skills/recorder-site-shortcut-probe/SKILL.md`
+- Create: `skills/recorder-site-shortcut-probe/LICENSE`
+- Create: `skills/recorder-site-shortcut-probe/scripts/analyze.py`
+- Create: `skills/recorder-site-shortcut-probe/examples/input.json`
+- Create: `skills/recorder-site-shortcut-probe/examples/output.json`
+- Create: `skills/recorder-site-shortcut-probe/references/sources.md`
+- Create: `tests/test_recorder_site_shortcut_probe.py`
+- Modify: `tests/cases.json`
+- Modify: `tests/test_input_checks.py`
+- Regenerate: `README.md`, `skills/catalog.json`
+
+- [ ] write `references/sources.md` from the Task 1 record: `yes` rows for
+      the concept, `no` rows that say the helper defines the lookup gain and
+      the held-out drop
+- [ ] build an invented example in which the site predicts the label better
+      than the majority does and the held-out accuracy falls; derive both
+      accuracies and both differences by hand; write the two example files
+- [ ] write tests: the worked example; `pass`; `finding` for the lookup gain
+      and for the held-out drop; a value equal to its limit; a tie for the
+      most frequent label of a factor value
+- [ ] write tests: `undetermined` for each undeclared limit, for absent
+      prediction columns and for a factor with one value; a held-out accuracy
+      above the pooled one gives a negative drop and no finding
+- [ ] write tests for malformed input: `factor` that no row carries; `factor`
+      equal to `label`, `predicted_pooled` or `predicted_held_out`; a
+      prediction column present in some rows only; empty `rows`; wrong types;
+      100000 rows and 100001
+- [ ] add the skill to `NAMED` in `tests/test_input_checks.py`; if the helper
+      defines `apart`, raise the count and its comment
+- [ ] implement `scripts/analyze.py` within the size rule
+- [ ] write `SKILL.md` with the draft description, checked again; state the
+      bound that a lookup scored on its own rows gives, or the leave-one-out
+      rule, as settled in Task 1; name the helper's own measures under
+      `## Gotchas`
+- [ ] add the `tests/cases.json` entry; run `python3 tools/catalog.py`
+- [ ] run the suite on Python 3.11 and 3.13 - must pass before Task 4
+- [ ] commit: `feat: add recorder-site-shortcut-probe`
+
+### Task 4: Add `circular-analysis-audit`
+
+**Files:**
+- Create: `skills/circular-analysis-audit/SKILL.md`
+- Create: `skills/circular-analysis-audit/LICENSE`
+- Create: `skills/circular-analysis-audit/scripts/analyze.py`
+- Create: `skills/circular-analysis-audit/examples/input.json`
+- Create: `skills/circular-analysis-audit/examples/output.json`
+- Create: `skills/circular-analysis-audit/references/sources.md`
+- Create: `tests/test_circular_analysis_audit.py`
+- Modify: `tests/cases.json`
+- Modify: `tests/test_input_checks.py`
+- Regenerate: `README.md`, `skills/catalog.json`
+
+- [ ] write `references/sources.md` from the Task 1 record: `yes` rows for
+      the definition of a circular analysis and for what the sources say an
+      independent test set must be, a `no` row that says the helper defines
+      the shared share
+- [ ] build an invented example: a clustering step and a threshold step, and
+      a test that depends on both and shares records with one; count the
+      shared records by hand; write the two example files
+- [ ] write tests: the worked example; `pass` with disjoint records; `finding`
+      above the share; a share equal to its limit; a test that depends on two
+      steps reports each pair
+- [ ] write tests: `undetermined` for an undeclared share, for `records`
+      equal to `null` in a test and in a step that a test depends on, and for
+      a test that depends on no step; a finding is still reported beside an
+      undetermined pair
+- [ ] write tests for each case under "Malformed input" in the skill block,
+      and for both bounds: 50 steps and 51, 100000 records and 100001
+- [ ] write a test that the reasons stop at 20 and a count line, and one that
+      an input over a bound is refused before a set is built
+- [ ] add the skill to `NAMED` in `tests/test_input_checks.py`; if the helper
+      defines `apart`, raise the count and its comment
+- [ ] implement `scripts/analyze.py` within the size rule; set intersection
+      only, no pairwise loop over records
+- [ ] write `SKILL.md` with the draft description, checked again; say under
+      Gotchas that disjoint records from the same individual are not
+      independent and name `data-leakage-audit`
+- [ ] add the `tests/cases.json` entry; run `python3 tools/catalog.py`
+- [ ] run the suite on Python 3.11 and 3.13 - must pass before Task 5
+- [ ] commit: `feat: add circular-analysis-audit`
+
+### Task 5: Add `study-power-planning`
+
+**Files:**
+- Create: `skills/study-power-planning/SKILL.md`
+- Create: `skills/study-power-planning/LICENSE`
+- Create: `skills/study-power-planning/scripts/analyze.py`
+- Create: `skills/study-power-planning/examples/input.json`
+- Create: `skills/study-power-planning/examples/output.json`
+- Create: `skills/study-power-planning/references/sources.md`
+- Create: `tests/test_study_power_planning.py`
+- Modify: `tests/cases.json`
+- Regenerate: `README.md`, `skills/catalog.json`
+
+- [ ] write `references/sources.md` from the Task 1 record, with a row for
+      the rounding to three decimals, which is a rule of this helper
+- [ ] take the worked example from a published example in the source that was
+      read, or derive it by hand with quantiles from a printed normal table;
+      check that the third decimal of each effect does not depend on the
+      digits the table leaves out; write the two example files
+- [ ] write tests: the worked example; a correlation of 0 gives the
+      unclustered value; a correlation of 1 gives the value for one clip per
+      individual; the effect never falls as the correlation rises, and rises
+      when there is more than one clip per individual
+- [ ] write tests: `finding` when the effect at any listed correlation
+      exceeds the smallest effect of interest; `pass`; `undetermined` when it
+      is not declared; a rounded effect equal to the limit does not fail
+- [ ] write tests for valid edges: `1.0` and `2e1` read as whole numbers;
+      `alpha` of 1e-12, which the lower-tail quantile must handle; `power` of
+      1 - 1e-12; both ends of each count
+- [ ] write tests for malformed input: `alpha` of 0 or above 0.5, `power`
+      equal to or below `alpha`, a count of `1.5`, a correlation outside 0 to
+      1, 21 correlations, an empty list
+- [ ] pin the whole output of the example as literal text in a test, so that
+      Python 3.11 and 3.13 are each compared with the same digits
+- [ ] implement `scripts/analyze.py` within the size rule; no name rules, and
+      no entry in `NAMED`
+- [ ] write `SKILL.md` with the draft description, checked again; state that
+      the test is two-sided, the rounding and the comparison rule, that the
+      result is for equal cluster sizes, and what Task 1 settled for small
+      groups
+- [ ] add the `tests/cases.json` entry; run `python3 tools/catalog.py`
+- [ ] run the suite on Python 3.11 and 3.13 - must pass before Task 6
+- [ ] commit: `feat: add study-power-planning`
+
+### Task 6: Add `cluster-validation-indices`
+
+**Files:**
+- Create: `skills/cluster-validation-indices/SKILL.md`
+- Create: `skills/cluster-validation-indices/LICENSE`
+- Create: `skills/cluster-validation-indices/scripts/analyze.py`
+- Create: `skills/cluster-validation-indices/examples/input.json`
+- Create: `skills/cluster-validation-indices/examples/output.json`
+- Create: `skills/cluster-validation-indices/references/sources.md`
+- Create: `tests/test_cluster_validation_indices.py`
+- Modify: `tests/cases.json`
+- Modify: `tests/test_input_checks.py`
+- Regenerate: `README.md`, `skills/catalog.json`
+
+- [ ] write `references/sources.md` from the Task 1 record, with a row for
+      the range of a distance, which is a rule of this helper
+- [ ] build an invented example of six items on a line with whole-number
+      distances, two clusters and a second partition that moves one item;
+      derive each silhouette and the adjusted Rand index by hand in fractions;
+      write the two example files
+- [ ] write tests: the worked example; identical partitions give an adjusted
+      Rand index of 1; a partition under a renaming of its labels gives the
+      same scores; labels as whole numbers, with -1 as an ordinary label;
+      `pass`; `finding` for each limit; a score equal to its limit
+- [ ] write tests: `undetermined` for each undeclared limit, for one cluster,
+      for all singletons, for absent `other_labels` and for a zero
+      denominator of the adjusted Rand index; an item alone in its cluster
+      and two duplicate items, each as settled in Task 1
+- [ ] write tests for malformed input: a matrix that is not square, a row of
+      the wrong length, a negative distance, a distance below 1e-6 and above
+      1e6, the asymmetric and non-zero-diagonal cases as settled in Task 1,
+      label lists of the wrong length, 500 items and 501
+- [ ] write a test that an input over the item bound is refused before the
+      matrix is read
+- [ ] add the skill to `NAMED` in `tests/test_input_checks.py`; if the helper
+      defines `apart`, raise the count and its comment
+- [ ] implement `scripts/analyze.py` within the size rule; one pass over the
+      matrix, sums in `fractions`
+- [ ] write `SKILL.md` with the draft description, checked again; say under
+      Gotchas that both scores are computed on the items that were clustered
+      and name `circular-analysis-audit`; state the noise-label rule
+- [ ] add the `tests/cases.json` entry; run `python3 tools/catalog.py`
+- [ ] run the suite on Python 3.11 and 3.13 - must pass before Task 7
+- [ ] commit: `feat: add cluster-validation-indices`
+
+### Task 7: Point to the new skills from their neighbours
+
+**Files:**
+- Modify: `skills/pseudoreplication-audit/SKILL.md`
+- Modify: `skills/clustered-resampling-inference/SKILL.md`
+- Modify: `skills/grouped-split-design/SKILL.md`
+- Modify: `skills/confounder-detection/SKILL.md`
+- Modify: `docs/skill-contract.md`
+- Modify: `skills/linear-probe-evaluation/SKILL.md`
+- Modify: `skills/circular-analysis-audit/SKILL.md`
+- Regenerate: `README.md`, `skills/catalog.json`
+
+The descriptions of `unsupervised-unit-discovery`, `perch-embeddings`,
+`individual-identity-control`, `hypothesis-falsification` and
+`data-leakage-audit` are not changed.
+
+- [ ] in the three template 2 skills from pull request 6, add a
+      `## Related skills` bullet: `pseudoreplication-audit` to
+      `study-power-planning`, `clustered-resampling-inference` to
+      `linear-probe-evaluation`, `grouped-split-design` to
+      `linear-probe-evaluation` and to `recorder-site-shortcut-probe`
+- [ ] add the pointers that would have looked forward: in
+      `linear-probe-evaluation` a bullet for `recorder-site-shortcut-probe`,
+      in `circular-analysis-audit` a bullet for `cluster-validation-indices`
+- [ ] add a pointer to the description of `confounder-detection`, which has
+      72 free characters. Candidate, 71 characters: ` or for a score a site
+      could explain (use recorder-site-shortcut-probe)` before the final
+      period. `docs/skill-contract.md` quotes this description under
+      "## Description" and a test compares the two, so change both in this
+      commit
+- [ ] check by search that each of the five new skills is named by at least
+      one other skill; no test requires this for `research-quality`
+- [ ] run `python3 tools/catalog.py`, then the suite on Python 3.11 and 3.13
+- [ ] commit: `docs: point to the five new skills from their neighbours`
+
+### Task 8: Verify acceptance criteria
+
+- [ ] all five skills exist, are template 2 and `research-quality`, and each
+      has a test module and a `tests/cases.json` entry
+- [ ] every row for a published formula in every `references/sources.md` is
+      `yes`; every `no` row is a rule or a measure of the helper and says so;
+      each `no` row is named under `## Gotchas`
+- [ ] the status of each skill follows from its rows: `sources-pending` when
+      a row is `no`, `checked` otherwise
+- [ ] no expected number in an example or a test came from helper output:
+      each has a derivation in `SKILL.md` or a comment in the test
+- [ ] `NAMED` holds the four new helpers that read names and not
+      `study-power-planning`; the count of helpers with `apart` and its
+      comment agree with the code
+- [ ] `wc -l skills/*/scripts/analyze.py` for the five: each within the size
+      rule, or the excess is recorded here with its reason
+- [ ] for each helper, the bytes of output for n rows and for 2n rows: the
+      ratio to the input does not grow
+- [ ] `python3 tools/catalog.py` leaves no diff
+- [ ] the suite passes on Python 3.13 and, with `mise exec python@3.11`, on
+      Python 3.11
+- [ ] every calculation dropped along the way is listed in this plan with ⚠️
+
+### Task 9: [Final] Update documentation and open the pull request
+
+**Files:**
+- Modify: `docs/field-guide.md`
+- Modify: `tests/test_skills.py`
+- Modify: `docs/skill-contract.md` (only if a rule was added or found wrong)
+- Move: `docs/plans/20261228-independent-unit-skills-rest.md` to
+  `docs/plans/completed/`
+
+- [ ] add one scenario to `docs/field-guide.md` that chains two of the new
+      skills with an existing one. Every code block is a `sh` block that
+      holds only lines of the form
+      `python3 skills/<name>/scripts/analyze.py <input>`, run on the examples
+      of the skills
+- [ ] add a test to `tests/test_skills.py` for the numbers the scenario
+      states, against the helpers and against the text of the guide, as the
+      tests of the array scenario do
+- [ ] update `docs/skill-contract.md` if a rule was added or found wrong
+      during the work: at least a row for a distance in the table of numeric
+      ranges, if the range of `cluster-validation-indices` is to be reused
+- [ ] run the suite on Python 3.11 and 3.13
+- [ ] move this plan to `docs/plans/completed/`
+- [ ] push the branch and open the pull request against `main`; in its
+      description give the table of skills, every row marked `no` with its
+      reason, every calculation left out, and the helper line counts
+
+## Post-Completion
+
+**Review**:
+- A multi-agent review of the pull request. If the major findings do not fall
+  after about three rounds, stop and ask before another round.
+- A scientific reading of the five formula sets by someone who uses them on
+  field data. The suite checks arithmetic against hand derivations, not
+  whether the chosen formula is the right one for a study.
+
+**Left for later stages**:
+- The calculations under "Not in this plan" in each skill block: scores per
+  fold and grouped bootstrap intervals for a probe, neighbour shares by
+  batch, split-half replication, simulated power for paired and count
+  designs, normalized mutual information, bootstrap stability of clusters,
+  scores over k.
+- Pointers to the new skills from the five template 1 skills whose
+  descriptions are full. They need shorter descriptions, which is a change to
+  how those skills are chosen.
+- The source debts of the four skills merged in pull request 6.
+- The other two groups of the first wave and the with-skill and
+  without-skill task set.
