@@ -136,9 +136,11 @@ A reason names a singer as JSON writes text: in double quotes, with a
 backslash before a double quote and before a backslash. The outcomes are:
 
 - `finding`: the p-values were judged, and a direction has `p_value` strictly
-  below `alpha` (the target begins during the reference more than the
-  surrogates) or `p_value_less` strictly below `alpha` (less than the
-  surrogates).
+  below `alpha` (more than the surrogates) or `p_value_less` strictly below
+  `alpha` (less than the surrogates). What is more or less is the chosen
+  statistic. With `count`, more or fewer songs of the target begin inside a
+  reference song. With `duration`, the songs that begin there overlap the
+  reference for more or fewer seconds, and their number can be the same.
 - `undetermined`: `alpha` was not declared; or it is not above
   1 / (1 + `resamples`), so no p-value was judged; or every surrogate of a
   direction equals the observed value, so that direction could not be decided.

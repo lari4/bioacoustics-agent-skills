@@ -280,6 +280,26 @@ class TimeShiftSurrogateTests(InputCheckTests):
             with self.subTest(resamples=resamples):
                 self.assertLessEqual(found, most)
 
+    def test_a_finding_on_duration_needs_no_change_in_the_count(self):
+        # b [1, 5] has the gaps 1 and 7 in a window of 12, so a surrogate
+        # that exchanges them is [7, 11], and with seed 1 all three do. By
+        # hand, against a [0, 10], b overlaps for 4 s as observed and for 3 s
+        # in each surrogate, and it begins inside a once in all four.
+        rows = {}
+        for statistic in ("duration", "count"):
+            output = self.analyze(
+                timing(
+                    (("a", 0, 10), ("b", 1, 5)),
+                    end=12,
+                    statistic=statistic,
+                    resamples=3,
+                    alpha=0.3,
+                )
+            )
+            rows[statistic] = output["outcome"], *list(output["directions"][1].values())[2:]
+        self.assertEqual(rows["duration"], ("finding", 4.0, 3.0, 0.0, 1.0))
+        self.assertEqual(rows["count"], ("undetermined", 1, 1.0, 1.0, 1.0))
+
     def test_duration_counts_only_songs_that_begin_inside(self):
         # The case that SKILL.md states: a [0, 9] and b [1, 10] overlap for
         # 8 s. a began first, so only the direction of b holds them.
