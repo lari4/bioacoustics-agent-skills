@@ -1,0 +1,21 @@
+{
+  "steps": [
+    {
+      "name": "clustering",
+      "role": "selection",
+      "records": ["a", "b", "c"]
+    },
+    {
+      "name": "threshold",
+      "role": "selection",
+      "records": ["d", "e"]
+    },
+    {
+      "name": "evaluation",
+      "role": "test",
+      "records": ["a", "b", "f"],
+      "depends_on": ["clustering", "threshold"]
+    }
+  ],
+  "max_shared_share": 0
+}

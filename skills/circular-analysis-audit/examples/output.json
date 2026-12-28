@@ -1,0 +1,25 @@
+{
+  "outcome": "finding",
+  "reasons": [
+    "test \"evaluation\" shares 2 of 3 records with selection \"clustering\", share 0.666667, above max_shared_share 0.000000"
+  ],
+  "step_count": 3,
+  "test_count": 1,
+  "record_count": 8,
+  "pairs": [
+    {
+      "test": "evaluation",
+      "selection": "clustering",
+      "shared_count": 2,
+      "test_record_count": 3,
+      "shared_share": 0.6666666666666666
+    },
+    {
+      "test": "evaluation",
+      "selection": "threshold",
+      "shared_count": 0,
+      "test_record_count": 3,
+      "shared_share": 0.0
+    }
+  ]
+}

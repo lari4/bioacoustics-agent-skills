@@ -488,6 +488,28 @@ numbers. The helper reads a whole number as the contract says, so `1.0` is
 - **Related skills at Task 4**: `data-leakage-audit`,
   `unsupervised-unit-discovery`, `score-threshold-calibration`,
   `hypothesis-falsification`.
+- **Settled (Task 4)**: a record is a name or a whole number from 0 to
+  1e15. `1.0` and `2e1` are those integers. A step name is text. `"1"` and
+  `1` are different records. A name listed twice in `depends_on` is
+  malformed. An empty `depends_on` is undetermined, not malformed.
+  `depends_on` equal to `null` on a test is malformed. A `null` record list
+  does not count toward 100000 records. A selection with a null list that
+  no test names does not by itself make the result undetermined. When both
+  lists of a pair are null, the reason names the test. A finding is kept
+  when another pair is undetermined. Without a declared limit a computed
+  share is not a finding. The comparison uses `Fraction(str(x))`. A share
+  equal to its limit does not fail. The output keys, in this order for
+  every outcome, are `outcome`, `reasons`, `step_count`, `test_count`,
+  `record_count` and `pairs`. Each pair holds `test`, `selection`,
+  `shared_count`, `test_record_count` and `shared_share`, with `null` for a
+  value that was not computed. Pairs are sorted by the test name and then
+  the selection name. Reasons name findings, then pairs whose records are
+  not known, then tests that depend on no selection, then an undeclared
+  limit. Each of the first three lists 20 lines and then one line that
+  counts the rest. The share is a set intersection. `sources.md` also
+  records Gao's disjoint-cluster case as `yes`, and `no` rows for the
+  chain, the numeric bounds and the command's load rules. The helper
+  defines `apart`, so the count in `tests/test_input_checks.py` is twelve.
 
 ### `study-power-planning`
 
@@ -859,34 +881,34 @@ above, corrected.
 - Modify: `tests/test_input_checks.py`
 - Regenerate: `README.md`, `skills/catalog.json`
 
-- [ ] write `references/sources.md` from the Task 1 record: `yes` rows for
+- [x] write `references/sources.md` from the Task 1 record: `yes` rows for
       the definition of a circular analysis and for what the sources say an
       independent test set must be, a `no` row that says the helper defines
       the shared share
-- [ ] build an invented example: a clustering step and a threshold step, and
+- [x] build an invented example: a clustering step and a threshold step, and
       a test that depends on both and shares records with one; count the
       shared records by hand; write the two example files
-- [ ] write tests: the worked example; `pass` with disjoint records; `finding`
+- [x] write tests: the worked example; `pass` with disjoint records; `finding`
       above the share; a share equal to its limit; a test that depends on two
       steps reports each pair
-- [ ] write tests: `undetermined` for an undeclared share, for `records`
+- [x] write tests: `undetermined` for an undeclared share, for `records`
       equal to `null` in a test and in a step that a test depends on, and for
       a test that depends on no step; a finding is still reported beside an
       undetermined pair
-- [ ] write tests for each case under "Malformed input" in the skill block,
+- [x] write tests for each case under "Malformed input" in the skill block,
       and for both bounds: 50 steps and 51, 100000 records and 100001
-- [ ] write a test that the reasons stop at 20 and a count line, and one that
+- [x] write a test that the reasons stop at 20 and a count line, and one that
       an input over a bound is refused before a set is built
-- [ ] add the skill to `NAMED` in `tests/test_input_checks.py`; if the helper
+- [x] add the skill to `NAMED` in `tests/test_input_checks.py`; if the helper
       defines `apart`, raise the count and its comment
-- [ ] implement `scripts/analyze.py` within the size rule; set intersection
+- [x] implement `scripts/analyze.py` within the size rule; set intersection
       only, no pairwise loop over records
-- [ ] write `SKILL.md` with the draft description, checked again; say under
+- [x] write `SKILL.md` with the draft description, checked again; say under
       Gotchas that disjoint records from the same individual are not
       independent and name `data-leakage-audit`
-- [ ] add the `tests/cases.json` entry; run `python3 tools/catalog.py`
-- [ ] run the suite on Python 3.11 and 3.13 - must pass before Task 5
-- [ ] commit: `feat: add circular-analysis-audit`
+- [x] add the `tests/cases.json` entry; run `python3 tools/catalog.py`
+- [x] run the suite on Python 3.11 and 3.13 - must pass before Task 5
+- [x] commit: `feat: add circular-analysis-audit`
 
 ### Task 5: Add `study-power-planning`
 

@@ -298,6 +298,15 @@
       "path": "skills/recorder-site-shortcut-probe/SKILL.md"
     },
     {
+      "name": "circular-analysis-audit",
+      "summary": "Find records that both chose an analysis setting and tested the result of that choice.",
+      "description": "Find records that both chose an analysis setting and tested the result of that choice. Use when call types, clusters, features or a threshold were chosen on the data that the test then uses, or checking for double dipping. Not for animals or recordings shared between training and test splits (use data-leakage-audit).",
+      "category": "research-quality",
+      "status": "sources-pending",
+      "template": "2",
+      "path": "skills/circular-analysis-audit/SKILL.md"
+    },
+    {
       "name": "recorder-clock-alignment",
       "summary": "Estimate the offset and drift between two recorder clocks from shared sync events.",
       "description": "Estimate the offset and drift between two recorder clocks from shared sync events. Use when checking whether two recorders or hydrophones kept the same time, how many parts per million one clock drifted against another, or whether sync pulses fit a straight line before comparing arrival times. Not for gaps and overlaps between callers once the clocks agree (use turn-taking-analysis).",

@@ -146,6 +146,10 @@
     "outcome",
     "finding"
   ],
+  "circular-analysis-audit": [
+    "outcome",
+    "finding"
+  ],
   "recorder-clock-alignment": [
     "outcome",
     "pass"
