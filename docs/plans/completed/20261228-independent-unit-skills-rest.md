@@ -1101,26 +1101,30 @@ The descriptions of `unsupervised-unit-discovery`, `perch-embeddings`,
 
 ### Task 8: Verify acceptance criteria
 
-- [ ] all five skills exist, are template 2 and `research-quality`, and each
+- [x] all five skills exist, are template 2 and `research-quality`, and each
       has a test module and a `tests/cases.json` entry
-- [ ] every row for a published formula in every `references/sources.md` is
+- [x] every row for a published formula in every `references/sources.md` is
       `yes`; every `no` row is a rule or a measure of the helper and says so;
       each `no` row is named under `## Gotchas`
-- [ ] the status of each skill follows from its rows: `sources-pending` when
+- [x] the status of each skill follows from its rows: `sources-pending` when
       a row is `no`, `checked` otherwise
-- [ ] no expected number in an example or a test came from helper output:
+- [x] no expected number in an example or a test came from helper output:
       each has a derivation in `SKILL.md` or a comment in the test
-- [ ] `NAMED` holds the four new helpers that read names and not
+- [x] `NAMED` holds the four new helpers that read names and not
       `study-power-planning`; the count of helpers with `apart` and its
       comment agree with the code
-- [ ] `wc -l skills/*/scripts/analyze.py` for the five: each within the size
+- [x] `wc -l skills/*/scripts/analyze.py` for the five: each within the size
       rule, or the excess is recorded here with its reason
-- [ ] for each helper, the bytes of output for n rows and for 2n rows: the
+      ⚠️ 291, 259, 273, 185 and 268 lines, in the order of Tasks 2 to 6.
+      Three are over about 260, by 8 to 31 lines. In each the copied block
+      (name rules, `load`, the command) and the input checks take the
+      space, and no check was dropped to save lines
+- [x] for each helper, the bytes of output for n rows and for 2n rows: the
       ratio to the input does not grow
-- [ ] `python3 tools/catalog.py` leaves no diff
-- [ ] the suite passes on Python 3.13 and, with `mise exec python@3.11`, on
+- [x] `python3 tools/catalog.py` leaves no diff
+- [x] the suite passes on Python 3.13 and, with `mise exec python@3.11`, on
       Python 3.11
-- [ ] every calculation dropped along the way is listed in this plan with ⚠️
+- [x] every calculation dropped along the way is listed in this plan with ⚠️
 
 ### Task 9: [Final] Update documentation and open the pull request
 
@@ -1139,12 +1143,15 @@ The descriptions of `unsupervised-unit-discovery`, `perch-embeddings`,
 - [x] add a test to `tests/test_skills.py` for the numbers the scenario
       states, against the helpers and against the text of the guide, as the
       tests of the array scenario do
-- [ ] update `docs/skill-contract.md` if a rule was added or found wrong
+- [x] update `docs/skill-contract.md` if a rule was added or found wrong
       during the work: at least a row for a distance in the table of numeric
       ranges, if the range of `cluster-validation-indices` is to be reused
+      (no rule was added: the range of a distance is used by one skill
+      and is stated in its `SKILL.md`. The only change to the contract is
+      the quoted description of `confounder-detection`, in Task 7)
 - [x] run the suite on Python 3.11 and 3.13
-- [ ] move this plan to `docs/plans/completed/`
-- [ ] push the branch and open the pull request against `main`; in its
+- [x] move this plan to `docs/plans/completed/`
+- [x] push the branch and open the pull request against `main`; in its
       description give the table of skills, every row marked `no` with its
       reason, every calculation left out, and the helper line counts
 
