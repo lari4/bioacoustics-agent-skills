@@ -316,6 +316,15 @@
       "path": "skills/study-power-planning/SKILL.md"
     },
     {
+      "name": "cluster-validation-indices",
+      "summary": "Score a clustering by its silhouette and by its agreement with a second partition of the same items.",
+      "description": "Score a clustering by its silhouette and by its agreement with a second partition of the same items. Use when asking whether call types found by clustering are separated, or whether two runs, two values of k or two seeds give the same clusters. Not for running the clustering (use unsupervised-unit-discovery) or for agreement between human annotators (use inter-annotator-agreement).",
+      "category": "research-quality",
+      "status": "sources-pending",
+      "template": "2",
+      "path": "skills/cluster-validation-indices/SKILL.md"
+    },
+    {
       "name": "recorder-clock-alignment",
       "summary": "Estimate the offset and drift between two recorder clocks from shared sync events.",
       "description": "Estimate the offset and drift between two recorder clocks from shared sync events. Use when checking whether two recorders or hydrophones kept the same time, how many parts per million one clock drifted against another, or whether sync pulses fit a straight line before comparing arrival times. Not for gaps and overlaps between callers once the clocks agree (use turn-taking-analysis).",

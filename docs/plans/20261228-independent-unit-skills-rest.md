@@ -671,10 +671,13 @@ numbers. The helper reads a whole number as the contract says, so `1.0` is
   agreement between human annotators (use inter-annotator-agreement)."
 - **Input**: `items`, 2 to 500 names; `distances`, a square matrix in the
   order of `items`, each entry 0 or from 1e-6 to 1e6; `labels`, the cluster
-  of each item; optionally `other_labels`, a second partition; optional
-  `min_silhouette` and `min_adjusted_rand`, each from -1 to 1. The contract
-  has no range for a distance, so `SKILL.md` gives the reason for this one:
-  it keeps every mean distance and every ratio inside a float.
+  of each item, a name or a whole number from -1e15 to 1e15; optionally
+  `other_labels`, a second partition; optional `min_silhouette` and
+  `min_adjusted_rand`, each from -1 to 1. The contract has no range for a
+  distance, so `SKILL.md` gives the reason for this one: it keeps every
+  mean distance and every ratio inside a float. A label range of 0 to 1e15
+  would refuse -1, so the whole-number range is -1e15 to 1e15. `1.0` and
+  `2e1` are those integers. A name and a number are never the same label.
 - **Core**: the silhouette of each item, its mean per cluster and overall;
   the adjusted Rand index between `labels` and `other_labels`.
 - **Outcomes**: `finding` when a score is below its declared limit;
@@ -788,6 +791,27 @@ numbers. The helper reads a whole number as the contract says, so `1.0` is
 - **Related skills at Task 6**: `unsupervised-unit-discovery`,
   `inter-annotator-agreement`, `confounder-detection`,
   `circular-analysis-audit`.
+- **Settled (Task 6)**: the output keys, in this order for every outcome,
+  are `outcome`, `reasons`, `item_count`, `cluster_count`,
+  `other_cluster_count`, `silhouettes`, `clusters`, `silhouette` and
+  `adjusted_rand`. A score that was not computed is null. `silhouettes`
+  follows the order of `items`. `clusters` is sorted by label: a whole
+  number before a name, whole numbers by value, names by code point. With
+  two items every partition is one cluster or two singletons, so the
+  silhouette is not computed; the input is valid and the outcome is
+  `undetermined`. The reasons are a fixed set of at most two lines, the
+  silhouette check and then the adjusted Rand check, so the cap of 20 has
+  nothing to apply to and a reason names no item. A limit is read with
+  `Fraction(str(x))` and a distance is too, so a huge integer raises
+  `ValueError` rather than `OverflowError`, and a score equal to its limit
+  does not fail. A reason prints six decimals of the float nearest to the
+  fraction. `pass` needs both scores and both limits, and neither score
+  below its limit. A finding is kept when the other check did not run.
+  The worked example is items a to f at positions 0 to 5, clusters of
+  three, and a second partition that moves c. The silhouettes are 5/8,
+  2/3, 1/4, 1/4, 2/3 and 5/8. The cluster means and the overall mean are
+  37/72. The adjusted Rand index is 12/37. The limits 0.6 and 0.5 both
+  fail.
 
 ## What Goes Where
 
@@ -1009,36 +1033,36 @@ above, corrected.
 - Modify: `tests/test_input_checks.py`
 - Regenerate: `README.md`, `skills/catalog.json`
 
-- [ ] write `references/sources.md` from the Task 1 record, with a row for
+- [x] write `references/sources.md` from the Task 1 record, with a row for
       the range of a distance, which is a rule of this helper
-- [ ] build an invented example of six items on a line with whole-number
+- [x] build an invented example of six items on a line with whole-number
       distances, two clusters and a second partition that moves one item;
       derive each silhouette and the adjusted Rand index by hand in fractions;
       write the two example files
-- [ ] write tests: the worked example; identical partitions give an adjusted
+- [x] write tests: the worked example; identical partitions give an adjusted
       Rand index of 1; a partition under a renaming of its labels gives the
       same scores; labels as whole numbers, with -1 as an ordinary label;
       `pass`; `finding` for each limit; a score equal to its limit
-- [ ] write tests: `undetermined` for each undeclared limit, for one cluster,
+- [x] write tests: `undetermined` for each undeclared limit, for one cluster,
       for all singletons, for absent `other_labels` and for a zero
       denominator of the adjusted Rand index; an item alone in its cluster
       and two duplicate items, each as settled in Task 1
-- [ ] write tests for malformed input: a matrix that is not square, a row of
+- [x] write tests for malformed input: a matrix that is not square, a row of
       the wrong length, a negative distance, a distance below 1e-6 and above
       1e6, the asymmetric and non-zero-diagonal cases as settled in Task 1,
       label lists of the wrong length, 500 items and 501
-- [ ] write a test that an input over the item bound is refused before the
+- [x] write a test that an input over the item bound is refused before the
       matrix is read
-- [ ] add the skill to `NAMED` in `tests/test_input_checks.py`; if the helper
+- [x] add the skill to `NAMED` in `tests/test_input_checks.py`; if the helper
       defines `apart`, raise the count and its comment
-- [ ] implement `scripts/analyze.py` within the size rule; one pass over the
+- [x] implement `scripts/analyze.py` within the size rule; one pass over the
       matrix, sums in `fractions`
-- [ ] write `SKILL.md` with the draft description, checked again; say under
+- [x] write `SKILL.md` with the draft description, checked again; say under
       Gotchas that both scores are computed on the items that were clustered
       and name `circular-analysis-audit`; state the noise-label rule
-- [ ] add the `tests/cases.json` entry; run `python3 tools/catalog.py`
-- [ ] run the suite on Python 3.11 and 3.13 - must pass before Task 7
-- [ ] commit: `feat: add cluster-validation-indices`
+- [x] add the `tests/cases.json` entry; run `python3 tools/catalog.py`
+- [x] run the suite on Python 3.11 and 3.13 - must pass before Task 7
+- [x] commit: `feat: add cluster-validation-indices`
 
 ### Task 7: Point to the new skills from their neighbours
 

@@ -93,6 +93,7 @@ def put(data, path, value):
 NAMED = (
     "annotation-format-conversion",
     "circular-analysis-audit",
+    "cluster-validation-indices",
     "clustered-resampling-inference",
     "creative-commons-license-propagation",
     "detector-performance-evaluation",
@@ -800,8 +801,8 @@ class NameTests(unittest.TestCase):
         self.assertGreater(sum(alike), 100)
         self.assertGreater(len(alike) - sum(alike), 50)
         have = [name for name in NAMED if "apart" in module(name)]
-        # By hand: the twelve helpers that count or compare names of one kind.
-        self.assertEqual(len(have), 12)
+        # By hand: the thirteen helpers that count or compare names of one kind.
+        self.assertEqual(len(have), 13)
         for name in have:
             apart = module(name)["apart"]
             for (a, b), refused in zip(pairs, alike):

@@ -1,6 +1,6 @@
 # Bioacoustics Agent Skills
 
-**45 portable skills for studying animal sounds, from field recordings to evidence review.**
+**46 portable skills for studying animal sounds, from field recordings to evidence review.**
 
 Use these workflows with whale codas, frog choruses, bat pulses, bird song,
 insect stridulation or other animal signals. Choose a method by the question,
@@ -119,7 +119,7 @@ missing or you declared no limit. It is a result, and it is not a pass.
 | [cross-species-comparison](skills/cross-species-comparison/SKILL.md) | Compare a common acoustic trait across species while weighting individuals equally. |
 | [compositionality-testing](skills/compositionality-testing/SKILL.md) | Test generalization to unseen call combinations using paired predictions from competing models. |
 
-## Research quality · 17
+## Research quality · 18
 
 | Skill | What it does |
 | --- | --- |
@@ -140,6 +140,7 @@ missing or you declared no limit. It is a result, and it is not a pass.
 | [recorder-site-shortcut-probe](skills/recorder-site-shortcut-probe/SKILL.md) (sources pending) | Measure how much of a classification score recorder or site alone could explain. |
 | [circular-analysis-audit](skills/circular-analysis-audit/SKILL.md) (sources pending) | Find records that both chose an analysis setting and tested the result of that choice. |
 | [study-power-planning](skills/study-power-planning/SKILL.md) (sources pending) | Compute the minimum detectable effect of a planned two-group study with clips nested in individuals. |
+| [cluster-validation-indices](skills/cluster-validation-indices/SKILL.md) (sources pending) | Score a clustering by its silhouette and by its agreement with a second partition of the same items. |
 
 ## Data readiness · 10
 

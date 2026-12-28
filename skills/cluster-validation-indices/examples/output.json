@@ -1,0 +1,56 @@
+{
+  "outcome": "finding",
+  "reasons": [
+    "silhouette 0.513889 is below min_silhouette 0.600000",
+    "adjusted Rand index 0.324324 is below min_adjusted_rand 0.500000"
+  ],
+  "item_count": 6,
+  "cluster_count": 2,
+  "other_cluster_count": 2,
+  "silhouettes": [
+    {
+      "item": "a",
+      "label": "low",
+      "silhouette": 0.625
+    },
+    {
+      "item": "b",
+      "label": "low",
+      "silhouette": 0.6666666666666666
+    },
+    {
+      "item": "c",
+      "label": "low",
+      "silhouette": 0.25
+    },
+    {
+      "item": "d",
+      "label": "high",
+      "silhouette": 0.25
+    },
+    {
+      "item": "e",
+      "label": "high",
+      "silhouette": 0.6666666666666666
+    },
+    {
+      "item": "f",
+      "label": "high",
+      "silhouette": 0.625
+    }
+  ],
+  "clusters": [
+    {
+      "label": "high",
+      "count": 3,
+      "silhouette": 0.5138888888888888
+    },
+    {
+      "label": "low",
+      "count": 3,
+      "silhouette": 0.5138888888888888
+    }
+  ],
+  "silhouette": 0.5138888888888888,
+  "adjusted_rand": 0.32432432432432434
+}

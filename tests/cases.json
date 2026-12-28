@@ -154,6 +154,10 @@
     "outcome",
     "finding"
   ],
+  "cluster-validation-indices": [
+    "outcome",
+    "finding"
+  ],
   "recorder-clock-alignment": [
     "outcome",
     "pass"
