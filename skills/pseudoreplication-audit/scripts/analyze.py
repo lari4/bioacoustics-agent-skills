@@ -4,6 +4,7 @@ import json
 import sys
 import unicodedata
 from fractions import Fraction
+from functools import partial
 from pathlib import Path
 
 LONGEST = 1000
@@ -13,6 +14,7 @@ UNSEEN |= {*map(chr, range(0xFE00, 0xFE10)), *map(chr, range(0xE0100, 0xE01F0))}
 # Inside a name and not at an end: a space (category Zs) and the two joiners.
 SPACES = {0x20, 0xA0, 0x1680, *range(0x2000, 0x200B), 0x202F, 0x205F, 0x3000}
 JOINERS = {0x200C: None, 0x200D: None}
+show = partial(json.dumps, ensure_ascii=False)  # A name as it is written in JSON.
 
 
 def check(ok, message):
@@ -43,17 +45,12 @@ def apart(names, what):
             raise ValueError(f"{what} {a!r} and {b!r} differ only in spaces or joiners")
 
 
-def need_text(value, what):
-    check(isinstance(value, str), f"{what} must be text of 1 to {LONGEST} characters")
-    return form(value, what)
-
-
 def fields_of(obj, what):
     """Return the object with its keys in NFC, refusing a key that is not a name."""
     check(isinstance(obj, dict), f"{what} must be a JSON object")
     found = {}
     for key, value in obj.items():
-        name = need_text(key, f"{what}: a key")
+        name = form(key, f"{what}: a key")
         check(name not in found, f"{what} holds the key {name!r} twice")
         found[name] = value
     return found
@@ -79,19 +76,12 @@ def whole(value, what, low, high):
     return int(value)
 
 
-def shown(value):
+def decimals(value):
     """Six decimals of the float nearest to an exact value, for a reason line."""
     return f"{float(value):.6f}"
 
 
-def optional(found, key):
-    if key not in found or found[key] is None:
-        return None
-    return found[key]
-
-
 def read(d):
-    check(isinstance(d, dict), "the input must be a JSON object")
     found = fields_of(d, "the input")
     for key in ("levels", "unit", "response", "observations"):
         if key not in found:
@@ -101,20 +91,20 @@ def read(d):
         isinstance(levels, list) and 1 <= len(levels) <= 8,
         "levels must be a list of 1 to 8 names",
     )
-    names = [need_text(level, f"level {number}") for number, level in enumerate(levels, 1)]
+    names = [form(level, f"level {number}") for number, level in enumerate(levels, 1)]
     check(len(set(names)) == len(names), "a level name is repeated")
     apart(names, "level")
-    unit = need_text(found["unit"], "unit")
+    unit = form(found["unit"], "unit")
     check(unit in names, "unit must be one of the levels")
-    response = need_text(found["response"], "response")
+    response = form(found["response"], "response")
     check(response not in names, "response must not be the name of a level")
-    test_n = optional(found, "test_n")
+    test_n = found.get("test_n")
     if test_n is not None:
         test_n = whole(test_n, "test_n", 1, 10**15)
-    top_limit = optional(found, "max_top_share")
+    top_limit = found.get("max_top_share")
     if top_limit is not None:
         top_limit = bounded(top_limit, "max_top_share", 1e-6, 1)
-    effect_limit = optional(found, "min_effective_n")
+    effect_limit = found.get("min_effective_n")
     if effect_limit is not None:
         effect_limit = bounded(effect_limit, "min_effective_n", 1e-6, 1e15)
     rows = found["observations"]
@@ -129,7 +119,7 @@ def read(d):
         path = []
         for level in names:
             check(level in cells, f"observation {number} lacks {level}")
-            path.append(need_text(cells[level], f"observation {number}: {level}"))
+            path.append(form(cells[level], f"observation {number}: {level}"))
         check(response in cells, f"observation {number} lacks {response}")
         value = response_value(cells[response], f"observation {number}: {response}")
         for level, label in enumerate(path):
@@ -170,7 +160,7 @@ def anova(groups):
     icc = (between / (k - 1) - within / (total - k)) / denominator
     if icc < 0:
         text = (
-            f"icc {shown(icc)} is below 0, and the design effect is stated "
+            f"icc {decimals(icc)} is below 0, and the design effect is stated "
             "for an icc from 0 to 1, so effective_n was not computed"
         )
         return n0, icc, text
@@ -211,19 +201,19 @@ def analyze(d):
         )
     elif test_n > unit_count:
         findings.append(
-            f"test_n {test_n} is larger than the {unit_count} units at level {unit}"
+            f"test_n {test_n} is larger than the {unit_count} units at level {show(unit)}"
         )
     if top_limit is None:
         unknown.append("max_top_share is not declared, so top_share was not judged")
     elif top_share > top_limit:
         findings.append(
-            f"top_share {shown(top_share)} exceeds max_top_share {shown(top_limit)}"
+            f"top_share {decimals(top_share)} exceeds max_top_share {decimals(top_limit)}"
         )
     if effect_limit is None:
         unknown.append("min_effective_n is not declared, so effective_n was not judged")
     elif effective is not None and effective < effect_limit:
         findings.append(
-            f"effective_n {shown(effective)} is below min_effective_n {shown(effect_limit)}"
+            f"effective_n {decimals(effective)} is below min_effective_n {decimals(effect_limit)}"
         )
     if icc_reason is not None:
         unknown.append(icc_reason)

@@ -113,8 +113,10 @@ The outcomes are:
   test fold or its train side is missing a label that the table contains.
   The assignment is still returned. A group whose size equals the limit is
   not above it. `reasons` names every group above the limit, then the first 20
-  missing labels, and then says in one line how many more there are. `folds`
-  holds the counts of all of them.
+  missing labels, and then says in one line how many more there are. A label
+  is written there as JSON writes text: in double quotes, with a backslash
+  before a double quote and before a backslash. `folds` holds the counts of
+  all of them.
 - `pass`: no group is above the limit, and every test fold and every train
   side contains every label.
 

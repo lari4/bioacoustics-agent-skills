@@ -115,7 +115,8 @@ A dropped resample still consumes its draws. The output holds:
   was used. An omitted limit is `null`.
 
 Each number is the float nearest to the fraction. A reason prints six
-decimals. The outcomes are:
+decimals. A label is written there as JSON writes text: in double quotes, with
+a backslash before a double quote and before a backslash. The outcomes are:
 
 - `finding`: `cluster_count` is below `min_clusters`; or both intervals were
   compared and they disagree on whether 0 is inside; or `alpha` was declared

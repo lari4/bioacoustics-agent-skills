@@ -78,7 +78,7 @@ class PseudoreplicationAuditTests(InputCheckTests):
         output = run(self.NAME, **data)
         expected = {
             "outcome": "finding",
-            "reasons": ["test_n 6 is larger than the 3 units at level individual"],
+            "reasons": ['test_n 6 is larger than the 3 units at level "individual"'],
             "unit": "individual",
             "level_counts": [{"level": "individual", "count": 3}],
             "observation_count": 6,
@@ -117,6 +117,23 @@ class PseudoreplicationAuditTests(InputCheckTests):
         self.assertEqual(output["group_size_n0"], 2.0)
         self.assertEqual(output["cluster_size_mean"], 2.0)
         self.assertEqual(output["top_share"], 0.5)
+
+    def test_a_level_in_a_reason_is_written_as_json(self):
+        # The quotes show where the name ends, whatever the name holds.
+        level = 'the "bird" \\ é'
+        output = run(
+            self.NAME,
+            levels=[level],
+            unit=level,
+            response="v",
+            observations=[{level: "a", "v": 1}, {level: "b", "v": 2}],
+            test_n=3,
+        )
+        self.assertEqual(
+            output["reasons"][0],
+            'test_n 3 is larger than the 2 units at level "the \\"bird\\" \\\\ é"',
+        )
+        self.assertEqual(output["unit"], level)
 
     def test_unequal_units_use_n0_and_not_the_mean_size(self):
         # By hand. a is 0, 2, 1, 5 (mean 2), b is 4, 7 (mean 11/2), c is 3.
@@ -231,7 +248,7 @@ class PseudoreplicationAuditTests(InputCheckTests):
         self.assertEqual(
             output["reasons"],
             [
-                "test_n 6 is larger than the 3 units at level individual",
+                'test_n 6 is larger than the 3 units at level "individual"',
                 "max_top_share is not declared, so top_share was not judged",
                 "min_effective_n is not declared, so effective_n was not judged",
             ],

@@ -223,8 +223,8 @@ class TimeShiftSurrogateTests(InputCheckTests):
         self.assert_outcome(
             output,
             "finding",
-            "a overlaps b more than chance: p 0.250000 is below alpha 0.500000",
-            "b overlaps a more than chance: p 0.250000 is below alpha 0.500000",
+            '"a" overlaps "b" more than chance: p 0.250000 is below alpha 0.500000',
+            '"b" overlaps "a" more than chance: p 0.250000 is below alpha 0.500000',
         )
 
     def test_surrogates_that_all_tie_decide_nothing(self):
@@ -237,8 +237,8 @@ class TimeShiftSurrogateTests(InputCheckTests):
         self.assert_outcome(
             judged,
             "undetermined",
-            "every surrogate of a against b equals the observed value",
-            "every surrogate of b against a equals the observed value",
+            'every surrogate of "a" against "b" equals the observed value',
+            'every surrogate of "b" against "a" equals the observed value',
         )
         self.assertEqual(len(judged["reasons"]), 2)
         for row in judged["directions"]:
@@ -278,6 +278,15 @@ class TimeShiftSurrogateTests(InputCheckTests):
                 self.assertEqual(row["p_value_less"], 1.0)
                 self.assertFalse([r for r in output["reasons"] if "chance" in r])
 
+    def test_a_singer_in_a_reason_is_written_as_json(self):
+        events = (('bird "2"', 0, 20), ("é \\", 5, 6))
+        output = self.analyze(timing(events, method="sample-gaps", resamples=5, alpha=0.05))
+        self.assertIn(
+            'every surrogate of "é \\\\" against "bird \\"2\\"" equals the observed value, '
+            "so this direction was not decided",
+            output["reasons"],
+        )
+
     def test_less_overlap_than_the_surrogates_is_a_finding(self):
         # a sings [0, 9] and [11, 20], and b [9.5, 10.5] fits in the pause.
         # By hand, a surrogate of b begins evenly on 0 to 19 and misses a on
@@ -289,7 +298,7 @@ class TimeShiftSurrogateTests(InputCheckTests):
             resamples=1000,
         )
         output = self.analyze(data)
-        self.assert_outcome(output, "finding", "b overlaps a less than chance: p 0.")
+        self.assert_outcome(output, "finding", '"b" overlaps "a" less than chance: p 0.')
         row = output["directions"][1]
         self.assertEqual(row["observed"], 0)
         self.assertEqual(row["p_value"], 1.0)
@@ -297,9 +306,9 @@ class TimeShiftSurrogateTests(InputCheckTests):
         # A share equal to alpha is not below it.
         share = row["p_value_less"]
         equal = self.analyze(dict(data, alpha=share))
-        self.assertFalse([r for r in equal["reasons"] if "b overlaps a" in r])
+        self.assertFalse([r for r in equal["reasons"] if '"b" overlaps "a"' in r])
         above = self.analyze(dict(data, alpha=round(share + 0.001, 3)))
-        self.assertTrue([r for r in above["reasons"] if "b overlaps a less" in r])
+        self.assertTrue([r for r in above["reasons"] if '"b" overlaps "a" less' in r])
 
     def scripted(self, method, resamples, draws):
         """Return the directions for a [0, 2], [5, 8] and b [1, 10] in 0 to 20."""

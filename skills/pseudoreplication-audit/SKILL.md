@@ -113,7 +113,9 @@ shortest decimal. The output holds:
 - `test_n`: the whole number that was read, or `null`.
 
 Each computed number is the float nearest to the fraction. A reason prints
-six decimals of that float. The outcomes are:
+six decimals of that float. The name of a level is written there as JSON
+writes text: in double quotes, with a backslash before a double quote and
+before a backslash. The outcomes are:
 
 - `finding`: `test_n` is larger than `unit_count`; or `top_share` exceeds
   `max_top_share`; or `effective_n` was computed and is below

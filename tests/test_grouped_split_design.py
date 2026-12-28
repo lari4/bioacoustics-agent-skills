@@ -153,10 +153,10 @@ class GroupedSplitDesignTests(InputCheckTests):
             output,
             "finding",
             "group 0 has 4 records, above the 3 a test fold of an equal split can hold",
-            "test fold 0 is missing call",
-            "train side of fold 0 is missing song",
-            "test fold 1 is missing song",
-            "train side of fold 1 is missing call",
+            'test fold 0 is missing "call"',
+            'train side of fold 0 is missing "song"',
+            'test fold 1 is missing "song"',
+            'train side of fold 1 is missing "call"',
         )
         self.assertEqual(output["fold_record_limit"], 3)
         # A group of exactly the limit is not above it. Two groups of 2,
@@ -236,7 +236,7 @@ class GroupedSplitDesignTests(InputCheckTests):
         # sums of the 50-digit roots differ in the last digit there.
         folds, output = self.folds_of([(2, 1, 0, 1), (2, 0, 1, 1), (0, 2, 1, 1), (0, 3, 1, 0)], 2)
         self.assertEqual(folds, [0, 1, 0, 0])
-        self.assert_outcome(output, "finding", "test fold 1 is missing l1")
+        self.assert_outcome(output, "finding", 'test fold 1 is missing "l1"')
 
     def test_only_the_first_20_missing_labels_are_listed(self):
         # Two groups on two folds, each with labels of its own: every label is
@@ -248,9 +248,9 @@ class GroupedSplitDesignTests(InputCheckTests):
 
         exact = split(10)
         self.assertEqual(len(exact["reasons"]), 20)
-        self.assertTrue(all("missing l" in reason for reason in exact["reasons"]))
+        self.assertTrue(all('missing "l' in reason for reason in exact["reasons"]))
         over = split(11)
-        self.assertEqual(len([r for r in over["reasons"] if "missing l0" in r]), 20)
+        self.assertEqual(len([r for r in over["reasons"] if 'missing "l0' in r]), 20)
         self.assertEqual(over["reasons"][-1], "2 more missing labels are not listed here")
         many = split(400)
         self.assertEqual(many["reasons"][-1], "780 more missing labels are not listed here")
@@ -259,6 +259,20 @@ class GroupedSplitDesignTests(InputCheckTests):
         zeros = sum(row[key] == 0 for row in rows for key in ("test_records", "train_records"))
         self.assertEqual(zeros, 800)
         self.assert_form(over)
+
+    def test_a_label_in_a_reason_is_written_as_json(self):
+        # Without quotes this label reads as a second fault.
+        label = 'song of fold 1 "é" \\'
+        reasons = self.analyze(design([("a", "s", label), ("a", "s", label), ("b", "t", "x")]))[
+            "reasons"
+        ]
+        self.assertEqual(
+            sorted(reason for reason in reasons if "song" in reason),
+            [
+                'test fold 1 is missing "song of fold 1 \\"é\\" \\\\"',
+                'train side of fold 0 is missing "song of fold 1 \\"é\\" \\\\"',
+            ],
+        )
 
     def test_an_oversized_group_is_named_before_the_missing_labels(self):
         rows = [("a", "s", f"l{i:02d}") for i in range(30)] + [("b", "t", "l00")]

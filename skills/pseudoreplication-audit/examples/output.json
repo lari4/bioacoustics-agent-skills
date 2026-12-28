@@ -1,7 +1,7 @@
 {
   "outcome": "finding",
   "reasons": [
-    "test_n 6 is larger than the 3 units at level individual"
+    "test_n 6 is larger than the 3 units at level \"individual\""
   ],
   "unit": "individual",
   "level_counts": [

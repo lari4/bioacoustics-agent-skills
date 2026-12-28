@@ -5,6 +5,7 @@ import random
 import sys
 import unicodedata
 from fractions import Fraction
+from functools import partial
 from pathlib import Path
 
 LONGEST = 1000
@@ -14,6 +15,7 @@ UNSEEN |= {*map(chr, range(0xFE00, 0xFE10)), *map(chr, range(0xE0100, 0xE01F0))}
 # Inside a name and not at an end: a space (category Zs) and the two joiners.
 SPACES = {0x20, 0xA0, 0x1680, *range(0x2000, 0x200B), 0x202F, 0x205F, 0x3000}
 JOINERS = {0x200C: None, 0x200D: None}
+show = partial(json.dumps, ensure_ascii=False)  # A name as it is written in JSON.
 METHODS = ("sample-gaps", "keep-gaps", "keep-song-order")
 STATISTICS = ("count", "duration")
 DEFAULT_RESAMPLES = 1000
@@ -53,17 +55,12 @@ def apart(names, what):
             raise ValueError(f"{what} {a!r} and {b!r} differ only in spaces or joiners")
 
 
-def need_text(value, what):
-    check(isinstance(value, str), f"{what} must be text of 1 to {LONGEST} characters")
-    return form(value, what)
-
-
 def fields_of(obj, what):
     """Return the object with its keys in NFC, refusing a key that is not a name."""
     check(isinstance(obj, dict), f"{what} must be a JSON object")
     found = {}
     for key, value in obj.items():
-        name = need_text(key, f"{what}: a key")
+        name = form(key, f"{what}: a key")
         check(name not in found, f"{what} holds the key {name!r} twice")
         found[name] = value
     return found
@@ -92,19 +89,12 @@ def moment(value, what):
     return fraction_of(value)
 
 
-def optional(found, key):
-    if key not in found or found[key] is None:
-        return None
-    return found[key]
-
-
 def choice(value, what, allowed):
     check(isinstance(value, str) and value in allowed, f"{what} must be {' or '.join(allowed)}")
     return value
 
 
 def read(d):
-    check(isinstance(d, dict), "the input must be a JSON object")
     found = fields_of(d, "the input")
     for key in ("method", "statistic", "seed", "events"):
         if key not in found:
@@ -112,9 +102,9 @@ def read(d):
     method = choice(found["method"], "method", METHODS)
     statistic = choice(found["statistic"], "statistic", STATISTICS)
     seed = whole(found["seed"], "seed", 0, 2**32 - 1)
-    resamples = optional(found, "resamples")
+    resamples = found.get("resamples")
     resamples = DEFAULT_RESAMPLES if resamples is None else whole(resamples, "resamples", 1, 5000)
-    alpha = optional(found, "alpha")
+    alpha = found.get("alpha")
     if alpha is not None:
         check(numeric(alpha) and 1e-6 <= alpha <= 0.5, "alpha must be a number from 1e-6 to 0.5")
         alpha = fraction_of(alpha)
@@ -127,8 +117,8 @@ def read(d):
         for key in ("recording", "start_s", "end_s", "label"):
             if key not in cells:
                 raise KeyError(key)
-        recordings.add(need_text(cells["recording"], f"event {number}: recording"))
-        name = need_text(cells["label"], f"event {number}: label")
+        recordings.add(form(cells["recording"], f"event {number}: recording"))
+        name = form(cells["label"], f"event {number}: label")
         start = moment(cells["start_s"], f"event {number}: start_s")
         end = moment(cells["end_s"], f"event {number}: end_s")
         check(end > start, f"event {number}: end_s must be after start_s")
@@ -156,8 +146,8 @@ def read(d):
         songs = sorted(grouped[name])
         check(1 <= len(songs) <= 200, f"individual {name} must have 1 to 200 songs")
         animals.append((name, songs))
-    given_start = optional(found, "start")
-    given_end = optional(found, "end")
+    given_start = found.get("start")
+    given_end = found.get("end")
     start = moment(given_start, "start") if given_start is not None else min(song[0] for _name, songs in animals for song in songs)
     end = moment(given_end, "end") if given_end is not None else max(song[1] for _name, songs in animals for song in songs)
     check(start <= end, "start must be at most end")
@@ -246,7 +236,7 @@ def one_surrogate(rng, method, lengths, gaps):
     return lengths, gaps
 
 
-def shown(value):
+def decimals(value):
     """Six decimals of the float nearest to an exact value, for a reason line."""
     return f"{float(value):.6f}"
 
@@ -278,20 +268,21 @@ def analyze(d):
         # observed value are in both, so 1 - p is not the share at or below it.
         p_less = Fraction(sum(stat <= observed for stat in stats), resamples)
         mean = sum((Fraction(stat) for stat in stats), Fraction(0)) / resamples
+        pair = show(target), show(reference)
         if alpha is not None and p == p_less == 1:
             unknown.append(
-                f"every surrogate of {target} against {reference} equals the observed "
+                f"every surrogate of {pair[0]} against {pair[1]} equals the observed "
                 "value, so this direction was not decided"
             )
         if alpha is not None and p < alpha:
             findings.append(
-                f"{target} overlaps {reference} more than chance: "
-                f"p {shown(p)} is below alpha {shown(alpha)}"
+                f"{pair[0]} overlaps {pair[1]} more than chance: "
+                f"p {decimals(p)} is below alpha {decimals(alpha)}"
             )
         if alpha is not None and p_less < alpha:
             findings.append(
-                f"{target} overlaps {reference} less than chance: "
-                f"p {shown(p_less)} is below alpha {shown(alpha)}"
+                f"{pair[0]} overlaps {pair[1]} less than chance: "
+                f"p {decimals(p_less)} is below alpha {decimals(alpha)}"
             )
         directions.append(
             {

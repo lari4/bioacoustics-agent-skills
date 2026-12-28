@@ -126,7 +126,8 @@ The output holds:
   greater than or equal to `observed`, and `p_value_less` the share that are
   less than or equal to it. A value that ties with `observed` is in both.
 
-The outcomes are:
+A reason names a singer as JSON writes text: in double quotes, with a
+backslash before a double quote and before a backslash. The outcomes are:
 
 - `finding`: `alpha` was declared, and a direction has `p_value` strictly
   below `alpha` (the target begins during the reference more than the

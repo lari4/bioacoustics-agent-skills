@@ -5,6 +5,7 @@ import random
 import sys
 import unicodedata
 from fractions import Fraction
+from functools import partial
 from pathlib import Path
 
 LONGEST = 1000
@@ -14,6 +15,7 @@ UNSEEN |= {*map(chr, range(0xFE00, 0xFE10)), *map(chr, range(0xE0100, 0xE01F0))}
 # Inside a name and not at an end: a space (category Zs) and the two joiners.
 SPACES = {0x20, 0xA0, 0x1680, *range(0x2000, 0x200B), 0x202F, 0x205F, 0x3000}
 JOINERS = {0x200C: None, 0x200D: None}
+show = partial(json.dumps, ensure_ascii=False)  # A name as it is written in JSON.
 DEFAULT_RESAMPLES = 999
 
 
@@ -45,17 +47,12 @@ def apart(names, what):
             raise ValueError(f"{what} {a!r} and {b!r} differ only in spaces or joiners")
 
 
-def need_text(value, what):
-    check(isinstance(value, str), f"{what} must be text of 1 to {LONGEST} characters")
-    return form(value, what)
-
-
 def fields_of(obj, what):
     """Return the object with its keys in NFC, refusing a key that is not a name."""
     check(isinstance(obj, dict), f"{what} must be a JSON object")
     found = {}
     for key, value in obj.items():
-        name = need_text(key, f"{what}: a key")
+        name = form(key, f"{what}: a key")
         check(name not in found, f"{what} holds the key {name!r} twice")
         found[name] = value
     return found
@@ -82,31 +79,24 @@ def whole(value, what, low, high):
     return int(value)
 
 
-def shown(value):
+def decimals(value):
     """Six decimals of the float nearest to an exact value, for a reason line."""
     return f"{float(value):.6f}"
 
 
-def optional(found, key):
-    if key not in found or found[key] is None:
-        return None
-    return found[key]
-
-
 def read(d):
-    check(isinstance(d, dict), "the input must be a JSON object")
     found = fields_of(d, "the input")
     for key in ("clusters", "seed", "interval"):
         if key not in found:
             raise KeyError(key)
     seed = whole(found["seed"], "seed", 0, 2**32 - 1)
     level = bounded(found["interval"], "interval", 0.5, 0.99)
-    resamples = optional(found, "resamples")
+    resamples = found.get("resamples")
     resamples = DEFAULT_RESAMPLES if resamples is None else whole(resamples, "resamples", 1, 20000)
-    minimum = optional(found, "min_clusters")
+    minimum = found.get("min_clusters")
     if minimum is not None:
         minimum = whole(minimum, "min_clusters", 2, 10**15)
-    alpha = optional(found, "alpha")
+    alpha = found.get("alpha")
     if alpha is not None:
         alpha = bounded(alpha, "alpha", 1e-6, 1)
     rows = found["clusters"]
@@ -119,8 +109,8 @@ def read(d):
         cells = fields_of(row, f"cluster {number}")
         for key in ("name", "label", "values"):
             check(key in cells, f"cluster {number} lacks {key}")
-        name = need_text(cells["name"], f"cluster {number}: name")
-        label = need_text(cells["label"], f"cluster {number}: label")
+        name = form(cells["name"], f"cluster {number}: name")
+        label = form(cells["label"], f"cluster {number}: label")
         values = cells["values"]
         check(
             isinstance(values, list) and 1 <= len(values) <= 10000,
@@ -197,116 +187,122 @@ def covers_zero(span):
     return low <= 0 <= high
 
 
+def bootstrap(rng, units, labels, resamples):
+    """Return the difference in each resample. A unit is a list of (label, value).
+
+    A resample that misses a label gives None, and it still consumes its draws.
+    """
+    stats = []
+    for _replicate in range(resamples):
+        chosen = [units[draw_index(rng, len(units))] for _draw in units]
+        stats.append(difference([pair for unit in chosen for pair in unit], labels))
+    return stats
+
+
+def permutation_p(rng, units, labels, resamples):
+    """Return (1 + hits) / (1 + resamples): the 1 counts the observed labels.
+
+    The labels move between units, and a unit keeps its values together.
+    """
+    observed = abs(difference([pair for unit in units for pair in unit], labels))
+    unit_labels = [unit[0][0] for unit in units]
+    hits = 0
+    for _replicate in range(resamples):
+        relabelled = zip(permute(rng, unit_labels), units)
+        pairs = [(label, value) for label, unit in relabelled for _old, value in unit]
+        hits += abs(difference(pairs, labels)) >= observed
+    return Fraction(1 + hits, 1 + resamples)
+
+
+def judge_intervals(cluster_span, naive_span, per_label):
+    """Return the findings and what was not decided. per_label is (label, clusters)."""
+    findings, unknown = [], []
+    for kind, span in (("cluster", cluster_span), ("naive", naive_span)):
+        if span is None:
+            unknown.append(
+                f"no {kind} resample kept both labels, so the {kind} interval was not computed"
+            )
+    # Every resample of a single cluster is that cluster, so its mean never
+    # moves and the cluster interval cannot be compared with the naive one.
+    single = [label for label, number in per_label if number == 1]
+    for label in single:
+        unknown.append(
+            f"label {show(label)} has 1 cluster, so the cluster interval holds no variance "
+            "between its clusters and was not compared"
+        )
+    comparable = not single and cluster_span is not None and naive_span is not None
+    if comparable and covers_zero(cluster_span) != covers_zero(naive_span):
+        findings.append(
+            f"cluster interval {decimals(cluster_span[0])} to {decimals(cluster_span[1])} "
+            f"and naive interval {decimals(naive_span[0])} to {decimals(naive_span[1])} "
+            "disagree on whether 0 is inside"
+        )
+    return findings, unknown
+
+
+def judge_p_values(cluster_p, naive_p, alpha, resamples):
+    """Return the findings and what was not decided."""
+    if alpha is None:
+        return [], ["alpha is not declared, so the p-values were not judged"]
+    smallest = Fraction(1, 1 + resamples)
+    if smallest >= alpha:
+        return [], [
+            f"the smallest p-value of {resamples} resamples, {decimals(smallest)}, "
+            f"is not below alpha {decimals(alpha)}, so the p-values were not judged"
+        ]
+    if (cluster_p < alpha) == (naive_p < alpha):
+        return [], []
+    cluster_side = "is below" if cluster_p < alpha else "is not below"
+    naive_side = "is below" if naive_p < alpha else "is not below"
+    return [
+        f"cluster_p {decimals(cluster_p)} {cluster_side} alpha {decimals(alpha)} "
+        f"and naive_p {decimals(naive_p)} {naive_side}"
+    ], []
+
+
 def analyze(d):
     clusters, seed, level, resamples, minimum, alpha = read(d)
     labels = tuple(sorted({label for _name, label, _values in clusters}))
-    observations = [(label, value) for _name, label, values in clusters for value in values]
-    observed = difference(
-        [(label, value) for _name, label, values in clusters for value in values],
-        labels,
-    )
+    units = [[(label, value) for value in values] for _name, label, values in clusters]
+    observations = [pair for unit in units for pair in unit]
+    singles = [[pair] for pair in observations]
     # One stream, in this order: cluster bootstrap, naive bootstrap, cluster
-    # permutations, observation permutations. A dropped replicate still consumes
-    # its draws.
+    # permutations, observation permutations.
     rng = random.Random(seed)
-    group = len(clusters)
-    cluster_stats = []
-    for _replicate in range(resamples):
-        chosen = [clusters[draw_index(rng, group)] for _draw in range(group)]
-        pairs = [(label, value) for _name, label, values in chosen for value in values]
-        cluster_stats.append(difference(pairs, labels))
-    count = len(observations)
-    naive_stats = []
-    for _replicate in range(resamples):
-        chosen = [observations[draw_index(rng, count)] for _draw in range(count)]
-        naive_stats.append(difference(chosen, labels))
-    observed_abs = abs(observed)
-    cluster_labels = [label for _name, label, _values in clusters]
-    per_label = [cluster_labels.count(label) for label in labels]
-    cluster_hits = 0
-    for _replicate in range(resamples):
-        perm = permute(rng, cluster_labels)
-        relabelled = [
-            (name, perm[index], values) for index, (name, _label, values) in enumerate(clusters)
-        ]
-        pairs = [(label, value) for _name, label, values in relabelled for value in values]
-        if abs(difference(pairs, labels)) >= observed_abs:
-            cluster_hits += 1
-    naive_hits = 0
-    observation_labels = [label for label, _value in observations]
-    for _replicate in range(resamples):
-        perm = permute(rng, observation_labels)
-        pairs = [(perm[index], observations[index][1]) for index in range(count)]
-        if abs(difference(pairs, labels)) >= observed_abs:
-            naive_hits += 1
-    # (1 + hits) / (1 + resamples): the 1 counts the observed assignment.
-    cluster_p = Fraction(1 + cluster_hits, 1 + resamples)
-    naive_p = Fraction(1 + naive_hits, 1 + resamples)
+    cluster_stats = bootstrap(rng, units, labels, resamples)
+    naive_stats = bootstrap(rng, singles, labels, resamples)
+    cluster_p = permutation_p(rng, units, labels, resamples)
+    naive_p = permutation_p(rng, singles, labels, resamples)
     cluster_span = percentile(cluster_stats, level)
     naive_span = percentile(naive_stats, level)
 
+    owners = [label for _name, label, _values in clusters]
+    per_label = [(label, owners.count(label)) for label in labels]
     findings, unknown = [], []
     if minimum is None:
         unknown.append(
             "min_clusters is not declared, so the number of clusters was not judged"
         )
-    elif group < minimum:
-        findings.append(f"cluster_count {group} is below min_clusters {minimum}")
-    if cluster_span is None:
-        unknown.append(
-            "no cluster resample kept both labels, so the cluster interval was not computed"
-        )
-    if naive_span is None:
-        unknown.append(
-            "no naive resample kept both labels, so the naive interval was not computed"
-        )
-    # Every resample of a single cluster is that cluster, so its mean never
-    # moves and the cluster interval cannot be compared with the naive one.
-    for label, number in zip(labels, per_label):
-        if number == 1:
-            unknown.append(
-                f"label {label} has 1 cluster, so the cluster interval holds no variance "
-                "between its clusters and was not compared"
-            )
-    comparable = min(per_label) > 1 and cluster_span is not None and naive_span is not None
-    if comparable and covers_zero(cluster_span) != covers_zero(naive_span):
-        findings.append(
-            f"cluster interval {shown(cluster_span[0])} to {shown(cluster_span[1])} "
-            f"and naive interval {shown(naive_span[0])} to {shown(naive_span[1])} "
-            "disagree on whether 0 is inside"
-        )
-    if alpha is None:
-        unknown.append("alpha is not declared, so the p-values were not judged")
-    elif Fraction(1, 1 + resamples) >= alpha:
-        unknown.append(
-            f"the smallest p-value of {resamples} resamples, {shown(Fraction(1, 1 + resamples))}, "
-            f"is not below alpha {shown(alpha)}, so the p-values were not judged"
-        )
-    elif (cluster_p < alpha) != (naive_p < alpha):
-        cluster_side = "is below" if cluster_p < alpha else "is not below"
-        naive_side = "is below" if naive_p < alpha else "is not below"
-        findings.append(
-            f"cluster_p {shown(cluster_p)} {cluster_side} alpha {shown(alpha)} "
-            f"and naive_p {shown(naive_p)} {naive_side}"
-        )
-
-    def span_out(span):
-        if span is None:
-            return None
-        return [float(span[0]), float(span[1])]
-
+    elif len(clusters) < minimum:
+        findings.append(f"cluster_count {len(clusters)} is below min_clusters {minimum}")
+    for found, undecided in (
+        judge_intervals(cluster_span, naive_span, per_label),
+        judge_p_values(cluster_p, naive_p, alpha, resamples),
+    ):
+        findings += found
+        unknown += undecided
     return {
         "outcome": "finding" if findings else "undetermined" if unknown else "pass",
         "reasons": findings + unknown,
-        "cluster_count": group,
-        "cluster_count_low": per_label[0],
-        "cluster_count_high": per_label[1],
-        "observation_count": count,
+        "cluster_count": len(clusters),
+        "cluster_count_low": per_label[0][1],
+        "cluster_count_high": per_label[1][1],
+        "observation_count": len(observations),
         "label_low": labels[0],
         "label_high": labels[1],
-        "observed_difference": float(observed),
-        "cluster_interval": span_out(cluster_span),
-        "naive_interval": span_out(naive_span),
+        "observed_difference": float(difference(observations, labels)),
+        "cluster_interval": None if cluster_span is None else [*map(float, cluster_span)],
+        "naive_interval": None if naive_span is None else [*map(float, naive_span)],
         "cluster_p": float(cluster_p),
         "naive_p": float(naive_p),
         "defined_cluster_resamples": sum(stat is not None for stat in cluster_stats),

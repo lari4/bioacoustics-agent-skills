@@ -300,7 +300,7 @@ class ClusteredResamplingInferenceTests(InputCheckTests):
                 self.assertEqual(
                     output["reasons"],
                     [
-                        f"label {label} has 1 cluster, so the cluster interval holds no "
+                        f'label "{label}" has 1 cluster, so the cluster interval holds no '
                         "variance between its clusters and was not compared"
                         for label in ("control", "playback")
                     ],
@@ -317,8 +317,14 @@ class ClusteredResamplingInferenceTests(InputCheckTests):
                 self.assertEqual(counts, [1, 9] if single == "control" else [9, 1])
                 self.assertEqual(output["cluster_count"], 10)
                 self.assertNotEqual(output["outcome"], "pass")
-                self.assertTrue(any(f"label {single} has 1 cluster" in r for r in output["reasons"]))
+                self.assertTrue(any(f'label "{single}" has 1 cluster' in r for r in output["reasons"]))
                 self.assertFalse(any("disagree" in r for r in output["reasons"]))
+
+    def test_a_label_in_a_reason_is_written_as_json(self):
+        rows = [("a", 'say "hi"', [1, 2]), ("b", "é \\", [1, 3])]
+        output = run(self.NAME, **clusters_of(rows, resamples=9, min_clusters=2, alpha=0.5))
+        named = [reason.partition(" has 1 cluster")[0] for reason in output["reasons"]]
+        self.assertEqual(named[:2], ['label "say \\"hi\\""', 'label "é \\\\"'])
 
     def test_the_interval_leaves_out_its_tails(self):
         # Seed 5, 200 resamples, level 0.9. Counted once outside this module

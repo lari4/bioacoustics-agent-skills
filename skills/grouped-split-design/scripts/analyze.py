@@ -4,8 +4,10 @@ import json
 import random
 import sys
 import unicodedata
+from collections import Counter
 from decimal import Decimal, localcontext
 from fractions import Fraction
+from functools import partial
 from pathlib import Path
 
 LONGEST = 1000
@@ -15,6 +17,7 @@ UNSEEN |= {*map(chr, range(0xFE00, 0xFE10)), *map(chr, range(0xE0100, 0xE01F0))}
 # Inside a name and not at an end: a space (category Zs) and the two joiners.
 SPACES = {0x20, 0xA0, 0x1680, *range(0x2000, 0x200B), 0x202F, 0x205F, 0x3000}
 JOINERS = {0x200C: None, 0x200D: None}
+show = partial(json.dumps, ensure_ascii=False)  # A name as it is written in JSON.
 # 2 * 2 * 1 * 20000, so the largest record list still fits two folds and one label.
 MAX_WORK = 80000
 PRECISION = 50
@@ -50,17 +53,12 @@ def apart(names, what):
             raise ValueError(f"{what} {a!r} and {b!r} differ only in spaces or joiners")
 
 
-def need_text(value, what):
-    check(isinstance(value, str), f"{what} must be text of 1 to {LONGEST} characters")
-    return form(value, what)
-
-
 def fields_of(obj, what):
     """Return the object with its keys in NFC, refusing a key that is not a name."""
     check(isinstance(obj, dict), f"{what} must be a JSON object")
     found = {}
     for key, value in obj.items():
-        name = need_text(key, f"{what}: a key")
+        name = form(key, f"{what}: a key")
         check(name not in found, f"{what} holds the key {name!r} twice")
         found[name] = value
     return found
@@ -77,7 +75,6 @@ def math_finite(value):
 
 
 def read(d):
-    check(isinstance(d, dict), "the input must be a JSON object")
     found = fields_of(d, "the input")
     for key in ("factors", "label", "n_splits", "seed", "records"):
         if key not in found:
@@ -87,10 +84,10 @@ def read(d):
         isinstance(raw_factors, list) and 1 <= len(raw_factors) <= 8,
         "factors must be a list of 1 to 8 names",
     )
-    factors = [need_text(item, f"factor {at}") for at, item in enumerate(raw_factors, 1)]
+    factors = [form(item, f"factor {at}") for at, item in enumerate(raw_factors, 1)]
     check(len(set(factors)) == len(factors), "a factor name is repeated")
     apart(factors, "factor")
-    label_field = need_text(found["label"], "label")
+    label_field = form(found["label"], "label")
     check(label_field not in factors, "label uses a factor name")
     n_splits = whole(found["n_splits"], "n_splits", 2, 20)
     seed = whole(found["seed"], "seed", 0, 2**32 - 1)
@@ -106,9 +103,9 @@ def read(d):
             check(factor in cells, f"record {number} lacks {factor}")
         check(label_field in cells, f"record {number} lacks {label_field}")
         values = {
-            factor: need_text(cells[factor], f"record {number}: {factor}") for factor in factors
+            factor: form(cells[factor], f"record {number}: {factor}") for factor in factors
         }
-        label = need_text(cells[label_field], f"record {number}: {label_field}")
+        label = form(cells[label_field], f"record {number}: {label_field}")
         records.append((values, label))
     for factor in factors:
         apart([values[factor] for values, _label in records], factor)
@@ -196,15 +193,91 @@ def permute(rng, order):
     return items
 
 
+def describe(indexes, records, factors, label_names):
+    """Return one group: its size, class counts, factor values and sort key."""
+    tally = Counter(records[index][1] for index in indexes)
+    counts = [tally[label] for label in label_names]
+    values = {
+        factor: sorted({records[index][0][factor] for index in indexes})
+        for factor in sorted(factors)
+    }
+    return {
+        "records": len(indexes),
+        "counts": counts,
+        "spread": spread(counts),
+        "factors": [{"factor": factor, "values": held} for factor, held in values.items()],
+        "labels": [
+            {"label": label, "records": count}
+            for label, count in zip(label_names, counts)
+            if count
+        ],
+        "key": tuple((factor, value) for factor, held in values.items() for value in held),
+    }
+
+
+def add(row, counts, sign=1):
+    for label, count in enumerate(counts):
+        row[label] += sign * count
+
+
+def place(groups, order, totals, n_splits):
+    """Return the fold of each group and the class counts of each fold.
+
+    This is the loop of _find_best_fold. Each group, in the given order, goes
+    to the fold with the lowest score once it holds the group, then with the
+    fewest records before that, then with the lowest index.
+    """
+    fold_counts = [[0] * len(totals) for _ in range(n_splits)]
+    fold_of = [0] * len(groups)
+    with localcontext() as ctx:
+        ctx.prec = PRECISION
+        for index in order:
+            counts = groups[index]["counts"]
+            keys = []
+            for fold, row in enumerate(fold_counts):
+                size = sum(row)
+                add(row, counts)
+                keys.append((mean_std(fold_counts, totals), size, fold))
+                add(row, counts, -1)
+            best = min(keys)[2]
+            add(fold_counts[best], counts)
+            fold_of[index] = best
+    return fold_of, fold_counts
+
+
+def fold_tables(fold_of, fold_counts, label_names, totals):
+    """Return the folds as they are written, and a line for each missing label."""
+    folds, missing = [], []
+    for fold, row in enumerate(fold_counts):
+        labels = []
+        for label, test, total in zip(label_names, row, totals):
+            train = total - test
+            labels.append({"label": label, "test_records": test, "train_records": train})
+            if test == 0:
+                missing.append(f"test fold {fold} is missing {show(label)}")
+            if train == 0:
+                missing.append(f"train side of fold {fold} is missing {show(label)}")
+        folds.append(
+            {
+                "fold": fold,
+                "group_count": fold_of.count(fold),
+                "record_count": sum(row),
+                "labels": labels,
+            }
+        )
+    if len(missing) > LISTED:
+        rest = f"{len(missing) - LISTED} more missing labels are not listed here"
+        missing = missing[:LISTED] + [rest]
+    return folds, missing
+
+
 def analyze(d):
     factors, _label_field, n_splits, seed, records = read(d)
     grouped = components(factors, records)
-    label_names = sorted({label for _values, label in records})
-    label_at = {label: index for index, label in enumerate(label_names)}
-    totals = [0] * len(label_names)
-    for _values, label in records:
-        totals[label_at[label]] += 1
-    # Before the loop below, which costs groups times labels.
+    tally = Counter(label for _values, label in records)
+    label_names = sorted(tally)
+    totals = [tally[label] for label in label_names]
+    # Before the groups are described, which costs groups times labels.
     if n_splits > len(grouped):
         raise ValueError(f"n_splits {n_splits} is greater than the {len(grouped)} groups")
     if all(n_splits > count for count in totals):
@@ -216,101 +289,20 @@ def analyze(d):
         "n_splits squared times the number of labels times the number of groups "
         "must be at most 80000",
     )
-    groups = []
-    ordered_factors = sorted(factors)
-    for indexes in grouped:
-        counts = [0] * len(label_names)
-        for index in indexes:
-            counts[label_at[records[index][1]]] += 1
-        factor_values = []
-        key = []
-        for factor in ordered_factors:
-            values = sorted({records[index][0][factor] for index in indexes})
-            factor_values.append({"factor": factor, "values": values})
-            key.extend((factor, value) for value in values)
-        present = [
-            {"label": label, "records": counts[label_at[label]]}
-            for label in label_names
-            if counts[label_at[label]]
-        ]
-        groups.append(
-            {
-                "records": len(indexes),
-                "counts": counts,
-                "spread": spread(counts),
-                "factors": factor_values,
-                "labels": present,
-                "key": tuple(key),
-            }
-        )
+    groups = [describe(indexes, records, factors, label_names) for indexes in grouped]
     groups.sort(key=lambda group: group["key"])
     order = permute(random.Random(seed), range(len(groups)))
     order.sort(key=lambda index: groups[index]["spread"], reverse=True)
-    fold_counts = [[0] * len(label_names) for _ in range(n_splits)]
-    fold_of = [0] * len(groups)
-    with localcontext() as ctx:
-        ctx.prec = PRECISION
-        for index in order:
-            vector = groups[index]["counts"]
-            best = None
-            best_key = None
-            for fold in range(n_splits):
-                for label, count in enumerate(vector):
-                    fold_counts[fold][label] += count
-                score = mean_std(fold_counts, totals)
-                for label, count in enumerate(vector):
-                    fold_counts[fold][label] -= count
-                key = (score, sum(fold_counts[fold]), fold)
-                if best_key is None or key < best_key:
-                    best_key = key
-                    best = fold
-            for label, count in enumerate(vector):
-                fold_counts[best][label] += count
-            fold_of[index] = best
+    fold_of, fold_counts = place(groups, order, totals, n_splits)
+    folds, missing = fold_tables(fold_of, fold_counts, label_names, totals)
     limit = len(records) // n_splits + (1 if len(records) % n_splits else 0)
-    reasons = []
-    for index, group in enumerate(groups):
-        if group["records"] > limit:
-            reasons.append(
-                f"group {index} has {group['records']} records, above the {limit} "
-                "a test fold of an equal split can hold"
-            )
-    emitted = []
-    for index, group in enumerate(groups):
-        emitted.append(
-            {
-                "group": index,
-                "fold": fold_of[index],
-                "records": group["records"],
-                "factors": group["factors"],
-                "labels": group["labels"],
-            }
-        )
-    folds = []
-    missing = []
-    for fold in range(n_splits):
-        rows = []
-        for label, total in zip(label_names, totals):
-            test = fold_counts[fold][label_at[label]]
-            rows.append(
-                {"label": label, "test_records": test, "train_records": total - test}
-            )
-            if test == 0:
-                missing.append(f"test fold {fold} is missing {label}")
-            if total - test == 0:
-                missing.append(f"train side of fold {fold} is missing {label}")
-        folds.append(
-            {
-                "fold": fold,
-                "group_count": sum(item == fold for item in fold_of),
-                "record_count": sum(fold_counts[fold]),
-                "labels": rows,
-            }
-        )
-    if len(missing) > LISTED:
-        rest = f"{len(missing) - LISTED} more missing labels are not listed here"
-        missing = missing[:LISTED] + [rest]
-    reasons += missing
+    oversized = [
+        f"group {index} has {group['records']} records, above the {limit} "
+        "a test fold of an equal split can hold"
+        for index, group in enumerate(groups)
+        if group["records"] > limit
+    ]
+    reasons = oversized + missing
     return {
         "outcome": "finding" if reasons else "pass",
         "reasons": reasons,
@@ -324,7 +316,16 @@ def analyze(d):
             {"label": label, "records": count}
             for label, count in zip(label_names, totals)
         ],
-        "groups": emitted,
+        "groups": [
+            {
+                "group": index,
+                "fold": fold_of[index],
+                "records": group["records"],
+                "factors": group["factors"],
+                "labels": group["labels"],
+            }
+            for index, group in enumerate(groups)
+        ],
         "folds": folds,
     }
 
