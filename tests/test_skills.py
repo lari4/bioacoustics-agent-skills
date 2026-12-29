@@ -372,6 +372,97 @@ class SkillTests(unittest.TestCase):
                 )
                 self.assertIsNone(late["position_m"])
 
+    def test_field_guide_call_types(self):
+        # The scenario clusters calls, scores the clusters, then counts records
+        # shared by the selection and the test. Each command runs the worked
+        # example of its own skill. The phrases are the numbers the guide states.
+        section = guide_section("Birds · call types")
+        self.assertEqual(
+            guide_commands(section),
+            [
+                [
+                    (name, f"skills/{name}/examples/input.json")
+                    for name in (
+                        "unsupervised-unit-discovery",
+                        "cluster-validation-indices",
+                        "circular-analysis-audit",
+                    )
+                ]
+            ],
+        )
+        stated = " ".join(section.split())
+        for number in (
+            "assignments 0, 0, 1 and 1",
+            "2 iterations",
+            "centers are (0, 0.5) and (9, 8.5)",
+            "Expect `finding`: 6 items in 2 clusters",
+            "the second partition also has 2 clusters",
+            "The silhouette of a is 0.625",
+            "the silhouette of c is 0.25",
+            "Each cluster holds 3 items",
+            "silhouette 0.513889 is below min_silhouette 0.600000",
+            "adjusted Rand index 0.324324 is below min_adjusted_rand 0.500000",
+            "Expect `finding`: 3 steps, 1 test and 8 records",
+            "shares 2 of 3 records with the selection clustering",
+            "share 0.666667, above max_shared_share 0.000000",
+            "shares 0 records with threshold",
+            "that share is 0.0",
+        ):
+            with self.subTest(stated=number):
+                self.assertIn(number, stated)
+
+        units = run(
+            "unsupervised-unit-discovery",
+            **example_input("unsupervised-unit-discovery"),
+        )
+        # By construction of the example: two pairs of points, two iterations.
+        self.assertEqual(units["assignments"], [0, 0, 1, 1])
+        self.assertEqual(units["iterations"], 2)
+        self.assertEqual(units["centers"], [[0, 0.5], [9, 8.5]])
+
+        scored = run(
+            "cluster-validation-indices",
+            **example_input("cluster-validation-indices"),
+        )
+        self.assertEqual(scored["outcome"], "finding")
+        self.assertEqual(scored["item_count"], 6)
+        self.assertEqual(scored["cluster_count"], 2)
+        self.assertEqual(scored["other_cluster_count"], 2)
+        by_item = {row["item"]: row["silhouette"] for row in scored["silhouettes"]}
+        self.assertEqual(by_item["a"], 0.625)
+        self.assertEqual(by_item["c"], 0.25)
+        self.assertEqual([row["count"] for row in scored["clusters"]], [3, 3])
+        # The guide quotes the six decimals the reasons print.
+        self.assertEqual(
+            scored["reasons"],
+            [
+                "silhouette 0.513889 is below min_silhouette 0.600000",
+                "adjusted Rand index 0.324324 is below min_adjusted_rand 0.500000",
+            ],
+        )
+
+        audited = run(
+            "circular-analysis-audit", **example_input("circular-analysis-audit")
+        )
+        self.assertEqual(audited["outcome"], "finding")
+        self.assertEqual(audited["step_count"], 3)
+        self.assertEqual(audited["test_count"], 1)
+        self.assertEqual(audited["record_count"], 8)
+        clustering, threshold = audited["pairs"]
+        self.assertEqual(clustering["selection"], "clustering")
+        self.assertEqual(clustering["shared_count"], 2)
+        self.assertEqual(clustering["test_record_count"], 3)
+        self.assertEqual(threshold["selection"], "threshold")
+        self.assertEqual(threshold["shared_count"], 0)
+        self.assertEqual(threshold["shared_share"], 0.0)
+        self.assertEqual(
+            audited["reasons"],
+            [
+                "test \"evaluation\" shares 2 of 3 records with selection "
+                "\"clustering\", share 0.666667, above max_shared_share 0.000000"
+            ],
+        )
+
     def test_guards(self):
         for name, data in [
             ("acoustic-feature-extraction", dict(hz=[2, 3], power=[0, 0])),

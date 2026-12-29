@@ -162,6 +162,7 @@ limits and why you chose them, and the whole output.
 - `permutation-testing`: when the data are paired differences and the test is the exact sign flip of at most 18 pairs.
 - `pseudoreplication-audit`: when the question is how many independent units the clips represent, rather than an interval or a p-value.
 - `grouped-split-design`: when the question is which clips may share a test fold, rather than an interval or a p-value.
+- `linear-probe-evaluation`: when the question is whether a linear probe on frozen embeddings beats the majority baseline on grouped folds, rather than an interval or a p-value.
 
 ## Gotchas
 

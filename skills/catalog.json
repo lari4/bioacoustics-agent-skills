@@ -201,7 +201,7 @@
     {
       "name": "confounder-detection",
       "summary": "Screen for imbalance in a categorical nuisance factor between two groups.",
-      "description": "Screen for imbalance in a categorical nuisance factor between two groups. Use when asking whether recorder model, site, season or another category is unevenly spread between two groups of calls, or which categories occur in only one group. Not for labels that depend on which animal is calling (use individual-identity-control).",
+      "description": "Screen for imbalance in a categorical nuisance factor between two groups. Use when asking whether recorder model, site, season or another category is unevenly spread between two groups of calls, or which categories occur in only one group. Not for labels that depend on which animal is calling (use individual-identity-control) or for a score a site could explain (use recorder-site-shortcut-probe).",
       "category": "research-quality",
       "status": "checked",
       "template": "1",
@@ -278,6 +278,51 @@
       "status": "sources-pending",
       "template": "2",
       "path": "skills/time-shift-surrogate-test/SKILL.md"
+    },
+    {
+      "name": "linear-probe-evaluation",
+      "summary": "Score a linear probe on frozen embeddings against the majority baseline on grouped folds.",
+      "description": "Score a linear probe on frozen embeddings against the majority baseline on grouped folds. Use when reporting balanced accuracy or macro-F1 of a classifier trained on Perch, BirdNET or other embeddings, or asking whether it beats guessing the commonest class. Not for matching detections to annotated events (use detector-performance-evaluation) or for building the folds (use grouped-split-design).",
+      "category": "research-quality",
+      "status": "sources-pending",
+      "template": "2",
+      "path": "skills/linear-probe-evaluation/SKILL.md"
+    },
+    {
+      "name": "recorder-site-shortcut-probe",
+      "summary": "Measure how much of a classification score recorder or site alone could explain.",
+      "description": "Measure how much of a classification score recorder or site alone could explain. Use when asking whether a classifier learned the microphone, the habitat or the background, or how far accuracy falls on a held-out site or recorder. Not for labels predicted by which animal is calling (use individual-identity-control) or for imbalance of a factor between two groups (use confounder-detection).",
+      "category": "research-quality",
+      "status": "sources-pending",
+      "template": "2",
+      "path": "skills/recorder-site-shortcut-probe/SKILL.md"
+    },
+    {
+      "name": "circular-analysis-audit",
+      "summary": "Find records that both chose an analysis setting and tested the result of that choice.",
+      "description": "Find records that both chose an analysis setting and tested the result of that choice. Use when call types, clusters, features or a threshold were chosen on the data that the test then uses, or checking for double dipping. Not for animals or recordings shared between training and test splits (use data-leakage-audit).",
+      "category": "research-quality",
+      "status": "sources-pending",
+      "template": "2",
+      "path": "skills/circular-analysis-audit/SKILL.md"
+    },
+    {
+      "name": "study-power-planning",
+      "summary": "Compute the minimum detectable effect of a planned two-group study with clips nested in individuals.",
+      "description": "Compute the minimum detectable effect of a planned two-group study with clips nested in individuals. Use when deciding how many animals and clips per animal to record before a playback or comparison study, or what effect a planned sample can detect. Not for the effective sample size of collected data (use pseudoreplication-audit) or for judging an obtained interval (use hypothesis-falsification).",
+      "category": "research-quality",
+      "status": "sources-pending",
+      "template": "2",
+      "path": "skills/study-power-planning/SKILL.md"
+    },
+    {
+      "name": "cluster-validation-indices",
+      "summary": "Score a clustering by its silhouette and by its agreement with a second partition of the same items.",
+      "description": "Score a clustering by its silhouette and by its agreement with a second partition of the same items. Use when asking whether call types found by clustering are separated, or whether two runs, two values of k or two seeds give the same clusters. Not for running the clustering (use unsupervised-unit-discovery) or for agreement between human annotators (use inter-annotator-agreement).",
+      "category": "research-quality",
+      "status": "sources-pending",
+      "template": "2",
+      "path": "skills/cluster-validation-indices/SKILL.md"
     },
     {
       "name": "recorder-clock-alignment",

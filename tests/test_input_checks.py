@@ -92,14 +92,18 @@ def put(data, path, value):
 # registry field. docs/skill-contract.md, "Text", is not about those.
 NAMED = (
     "annotation-format-conversion",
+    "circular-analysis-audit",
+    "cluster-validation-indices",
     "clustered-resampling-inference",
     "creative-commons-license-propagation",
     "detector-performance-evaluation",
     "grouped-split-design",
     "inter-annotator-agreement",
+    "linear-probe-evaluation",
     "model-input-contract-check",
     "pretraining-contamination-audit",
     "pseudoreplication-audit",
+    "recorder-site-shortcut-probe",
     "score-threshold-calibration",
     "tdoa-localization",
     "time-shift-surrogate-test",
@@ -797,8 +801,8 @@ class NameTests(unittest.TestCase):
         self.assertGreater(sum(alike), 100)
         self.assertGreater(len(alike) - sum(alike), 50)
         have = [name for name in NAMED if "apart" in module(name)]
-        # By hand: the nine helpers that count or compare names of one kind.
-        self.assertEqual(len(have), 9)
+        # By hand: the thirteen helpers that count or compare names of one kind.
+        self.assertEqual(len(have), 13)
         for name in have:
             apart = module(name)["apart"]
             for (a, b), refused in zip(pairs, alike):

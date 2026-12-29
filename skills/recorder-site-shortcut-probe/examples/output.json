@@ -1,0 +1,27 @@
+{
+  "outcome": "finding",
+  "reasons": [
+    "lookup_gain 0.166667 is above max_lookup_gain 0.000000",
+    "held_out_drop 0.666667 is above max_held_out_drop 0.000000"
+  ],
+  "factor": "site",
+  "row_count": 6,
+  "factor_value_count": 2,
+  "majority_label": "a",
+  "majority_accuracy": 0.6666666666666666,
+  "lookup_accuracy": 0.8333333333333334,
+  "lookup_gain": 0.16666666666666666,
+  "lookups": [
+    [
+      "forest",
+      "b"
+    ],
+    [
+      "river",
+      "a"
+    ]
+  ],
+  "pooled_accuracy": 1.0,
+  "held_out_accuracy": 0.3333333333333333,
+  "held_out_drop": 0.6666666666666666
+}

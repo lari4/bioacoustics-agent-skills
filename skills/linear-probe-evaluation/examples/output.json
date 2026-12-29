@@ -1,0 +1,20 @@
+{
+  "outcome": "finding",
+  "reasons": [
+    "group \"east\" is in 2 folds"
+  ],
+  "clip_count": 7,
+  "fold_count": 2,
+  "true_label_count": 3,
+  "class_count": 3,
+  "majority_label": "a",
+  "balanced_accuracy": 0.5,
+  "baseline_balanced_accuracy": 0.3333333333333333,
+  "balanced_accuracy_gain": 0.16666666666666666,
+  "macro_f1": 0.45714285714285713,
+  "baseline_macro_f1": 0.24242424242424243,
+  "macro_f1_gain": 0.21471861471861473,
+  "groups_in_two_folds": [
+    "east"
+  ]
+}

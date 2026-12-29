@@ -138,6 +138,26 @@
     "outcome",
     "pass"
   ],
+  "linear-probe-evaluation": [
+    "outcome",
+    "finding"
+  ],
+  "recorder-site-shortcut-probe": [
+    "outcome",
+    "finding"
+  ],
+  "circular-analysis-audit": [
+    "outcome",
+    "finding"
+  ],
+  "study-power-planning": [
+    "outcome",
+    "finding"
+  ],
+  "cluster-validation-indices": [
+    "outcome",
+    "finding"
+  ],
   "recorder-clock-alignment": [
     "outcome",
     "pass"

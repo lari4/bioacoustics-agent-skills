@@ -1,0 +1,13 @@
+{
+  "predictions": [
+    {"fold": 1, "group": "east", "label": "a", "predicted": "a"},
+    {"fold": 2, "group": "east", "label": "a", "predicted": "a"},
+    {"fold": 1, "group": "west", "label": "a", "predicted": "b"},
+    {"fold": 1, "group": "west", "label": "a", "predicted": "c"},
+    {"fold": 1, "group": "west", "label": "b", "predicted": "b"},
+    {"fold": 2, "group": "north", "label": "b", "predicted": "b"},
+    {"fold": 2, "group": "north", "label": "c", "predicted": "a"}
+  ],
+  "min_balanced_accuracy_gain": 0,
+  "min_macro_f1_gain": 0
+}
