@@ -380,6 +380,35 @@ class ClusterValidationIndicesTests(InputCheckTests):
         self.assertEqual(self.scores_of(output)[:2], [float(Fraction(-3, 4)), float(Fraction(-3, 4))])
         self.assertEqual(output["silhouette"], float(Fraction(-1, 2)))
 
+    def test_three_clusters_use_the_nearest_other_cluster(self):
+        # By hand. Items at 0, 1, 3, 4, 20 and 21, in three clusters of two.
+        # Every a is 1. The averages to the two other clusters are:
+        # at 0: 7/2 and 41/2, so (7/2 - 1) / (7/2) = 5/7
+        # at 1: 5/2 and 39/2, so (5/2 - 1) / (5/2) = 3/5
+        # at 3: 5/2 and 35/2, so 3/5
+        # at 4: 7/2 and 33/2, so 5/7
+        # at 20: 39/2 and 33/2, so (33/2 - 1) / (33/2) = 31/33
+        # at 21: 41/2 and 35/2, so (35/2 - 1) / (35/2) = 33/35
+        # The nearer cluster comes second for the last two. The mean is
+        # (5/7 + 3/5 + 3/5 + 5/7 + 31/33 + 33/35) / 6 = 521/693.
+        places = (0, 1, 3, 4, 20, 21)
+        labels = [0, 0, 1, 1, 2, 2]
+        output = self.analyze(
+            line(
+                distances=[[abs(one - two) for two in places] for one in places],
+                labels=labels,
+                other_labels=labels,
+                min_silhouette=0.76,
+                min_adjusted_rand=1,
+            )
+        )
+        scores = [(5, 7), (3, 5), (3, 5), (5, 7), (31, 33), (33, 35)]
+        self.assertEqual(self.scores_of(output), [float(Fraction(*score)) for score in scores])
+        self.assertEqual(output["silhouette"], float(Fraction(521, 693)))
+        self.assert_outcome(
+            output, "finding", "silhouette 0.751804 is below min_silhouette 0.760000"
+        )
+
     def test_two_duplicate_items_with_both_averages_zero(self):
         # By hand. Every off-diagonal distance is 0, and the clusters are two
         # and two. a(i) = 0 and b(i) = 0, so the middle branch sets s(i) = 0

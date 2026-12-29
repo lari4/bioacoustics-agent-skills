@@ -37,7 +37,9 @@ allowed.
 `rows` holds 1 to 100000 objects. An empty list is malformed. The length is
 checked before any row is read. A prediction column present in some rows
 only is malformed. One column on every row and the other on none is
-accepted, and the drop is then not computed.
+accepted, and the drop is then not computed. A prediction that is `null` is
+the same as one that is left out, so a column that is `null` on every row is
+an absent column.
 
 Optionally supply `max_lookup_gain` and `max_held_out_drop`, each a number
 from 0 to 1. Leave a key out or give `null` when you have not chosen it. The
@@ -106,8 +108,9 @@ The output holds:
 - `lookup_gain`: lookup accuracy minus majority accuracy. It is never
   negative. The lookup is scored on the rows it was built from.
 - `lookups`: one pair per factor value, the value and then the chosen label,
-  in the same order as the tie break. The list makes a tie visible. The
-  accuracy uses the tied count, so the choice does not change it.
+  in the same order as the tie break. The list holds the chosen label only
+  and does not show whether it was tied. To find a tie, count the labels in
+  the rows. The accuracy uses the tied count, so the choice does not change it.
 - `pooled_accuracy`: the count of rows whose `predicted_pooled` equals the
   label, divided by N. It is `null` when that column is absent.
 - `held_out_accuracy`: the same count for `predicted_held_out`. It is `null`

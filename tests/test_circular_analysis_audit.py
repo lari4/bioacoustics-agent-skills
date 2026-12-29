@@ -50,8 +50,8 @@ def test_step(name, records, depends_on):
 
 
 def data(*steps, maximum=0):
-    """Return an input. Omit the limit by passing maximum as None only when
-    the caller sets `declared` False."""
+    """Return an input with max_shared_share set to maximum. undeclared()
+    leaves the key out."""
     return {"steps": list(steps), "max_shared_share": maximum}
 
 
@@ -776,9 +776,9 @@ class CircularAnalysisAuditTests(InputCheckTests):
             missing = json.loads(json.dumps(given))
             del missing["steps"][0][key]
             with self.subTest(lacks=key):
-                with self.assertRaises(KeyError) as caught:
+                with self.assertRaises(ValueError) as caught:
                     analyze(missing)
-                self.assertEqual(caught.exception.args, (key,))
+                self.assertEqual(str(caught.exception), f"step 1 lacks {key}")
             for value in (None, 1, 1.5, True, []):
                 bad = json.loads(json.dumps(given))
                 bad["steps"][0][key] = value
@@ -787,9 +787,9 @@ class CircularAnalysisAuditTests(InputCheckTests):
                         analyze(bad)
         missing = json.loads(json.dumps(given))
         del missing["steps"][0]["records"]
-        with self.assertRaises(KeyError) as caught:
+        with self.assertRaises(ValueError) as caught:
             analyze(missing)
-        self.assertEqual(caught.exception.args, ("records",))
+        self.assertEqual(str(caught.exception), "step 1 lacks records")
         for value in ("text", 1, 1.5, True, {}):
             bad = json.loads(json.dumps(given))
             bad["steps"][0]["records"] = value
@@ -798,9 +798,9 @@ class CircularAnalysisAuditTests(InputCheckTests):
                     analyze(bad)
         missing = json.loads(json.dumps(given))
         del missing["steps"][2]["depends_on"]
-        with self.assertRaises(KeyError) as caught:
+        with self.assertRaises(ValueError) as caught:
             analyze(missing)
-        self.assertEqual(caught.exception.args, ("depends_on",))
+        self.assertEqual(str(caught.exception), "step 3 lacks depends_on")
         for value in (None, "text", 1, 1.5, True, {}):
             bad = json.loads(json.dumps(given))
             bad["steps"][2]["depends_on"] = value

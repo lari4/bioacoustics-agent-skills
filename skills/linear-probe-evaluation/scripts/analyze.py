@@ -82,19 +82,11 @@ def decimals(value):
     return f"{float(value):.6f}"
 
 
-def finite(value):
-    """Say whether a comparison can see value. A huge int must not overflow."""
-    try:
-        return value % 1 == 0 or value == value
-    except OverflowError:
-        return False
-
-
 def token(value, what):
     """Return a name, or a whole number from 0 to 1e15. 1.0 is 1. true is neither."""
     if isinstance(value, str):
         return form(value, what)
-    ok = type(value) in (int, float) and finite(value)
+    ok = type(value) in (int, float)
     check(
         ok and value % 1 == 0 and 0 <= value <= WHOLE_HIGH,
         f"{what} must be a name or a whole number from 0 to 1e15",
@@ -107,7 +99,7 @@ def limit_of(found, key):
     value = found.get(key)
     if value is None:
         return None
-    ok = type(value) in (int, float) and finite(value) and -1 <= value <= 1
+    ok = type(value) in (int, float) and -1 <= value <= 1
     check(ok, f"{key} must be a number from -1 to 1")
     return Fraction(str(value))
 
@@ -131,8 +123,7 @@ def read(d):
         cells = fields_of(row, f"prediction {number}")
         item = []
         for key in ("fold", "group", "label", "predicted"):
-            if key not in cells:
-                raise KeyError(key)
+            check(key in cells, f"prediction {number} lacks {key}")
             item.append(token(cells[key], f"prediction {number}: {key}"))
         parsed.append(tuple(item))
         for value, pool in zip(item, (folds, groups, labels, labels)):

@@ -718,11 +718,11 @@ class LinearProbeEvaluationTests(InputCheckTests):
                         analyze(table(*PERFECT, **{key: value}))
         for key in ("fold", "group", "label", "predicted"):
             missing = table(*PERFECT, **MEET)
-            del missing["predictions"][0][key]
+            del missing["predictions"][1][key]
             with self.subTest(lacks=key):
-                with self.assertRaises(KeyError) as caught:
+                with self.assertRaises(ValueError) as caught:
                     analyze(missing)
-                self.assertEqual(caught.exception.args, (key,))
+                self.assertEqual(str(caught.exception), f"prediction 2 lacks {key}")
             for value in (None, True, 1.5, [], {}):
                 bad = table(*PERFECT, **MEET)
                 bad["predictions"][0][key] = value

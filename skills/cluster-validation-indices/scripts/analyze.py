@@ -54,15 +54,8 @@ def fields_of(obj, what):
     return found
 
 
-def finite(value):
-    try:  # A whole number a float cannot hold is ValueError, not OverflowError.
-        return value == value and value * 0 == 0
-    except OverflowError:
-        return False
-
-
 def limit_of(value, what):
-    ok = type(value) in (int, float) and finite(value) and -1 <= value <= 1
+    ok = type(value) in (int, float) and -1 <= value <= 1
     check(ok, f"{what} must be a number from -1 to 1")
     return Fraction(str(value))
 
@@ -70,7 +63,7 @@ def limit_of(value, what):
 def label_of(value, what):
     if isinstance(value, str):
         return form(value, what)
-    ok = type(value) in (int, float) and finite(value)
+    ok = type(value) in (int, float)
     check(ok and value % 1 == 0 and -WHOLE <= value <= WHOLE, f"{what} must be a name or a whole number from -1e15 to 1e15")
     return int(value)
 
@@ -93,9 +86,10 @@ def items_of(found):
 
 def distance_of(value, what):
     message = f"{what} must be 0 or from 1e-6 to 1e6"
-    check(type(value) in (int, float) and finite(value), message)
-    exact = Fraction(str(value))  # The written decimal, so 1e-6 and 1e6 compare exactly.
-    check(exact == 0 or Fraction("1e-6") <= exact <= Fraction("1e6"), message)
+    # The range comes first: Fraction reads neither NaN nor infinity.
+    check(type(value) in (int, float) and 0 <= value <= 10**6, message)
+    exact = Fraction(str(value))  # The written decimal, so 1e-6 compares exactly.
+    check(exact == 0 or exact >= Fraction("1e-6"), message)
     return exact
 
 

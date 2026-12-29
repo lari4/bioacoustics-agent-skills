@@ -61,17 +61,10 @@ def shown(value):
     return show(value) if isinstance(value, str) else str(value)
 
 
-def finite(value):
-    try:  # A whole number a float cannot hold is ValueError, not OverflowError.
-        return value % 1 == 0 or value == value
-    except OverflowError:
-        return False
-
-
 def token(value, what):
     if isinstance(value, str):
         return form(value, what)
-    ok = type(value) in (int, float) and finite(value)
+    ok = type(value) in (int, float)
     check(ok and value % 1 == 0 and 0 <= value <= WHOLE_HIGH, f"{what} must be a name or a whole number from 0 to 1e15")
     return int(value)
 
@@ -80,7 +73,7 @@ def limit_of(found):
     value = found.get("max_shared_share")
     if value is None:
         return None
-    ok = type(value) in (int, float) and finite(value) and 0 <= value <= 1
+    ok = type(value) in (int, float) and 0 <= value <= 1
     check(ok, "max_shared_share must be a number from 0 to 1")
     return Fraction(str(value))
 
@@ -99,8 +92,7 @@ def lengths(steps):
     counted, total = [], 0
     for number, step in enumerate(steps, 1):
         cells = fields_of(step, f"step {number}")
-        if "records" not in cells:
-            raise KeyError("records")
+        check("records" in cells, f"step {number} lacks records")
         records = cells["records"]
         if records is None:
             counted.append((cells, None))
@@ -123,10 +115,8 @@ def once(items, number, kind):
 def parse(counted):
     parsed, record_names = [], []
     for number, (cells, records) in enumerate(counted, 1):
-        if "name" not in cells:
-            raise KeyError("name")
-        if "role" not in cells:
-            raise KeyError("role")
+        for key in ("name", "role"):
+            check(key in cells, f"step {number} lacks {key}")
         name = form(cells["name"], f"step {number}: name")
         role = form(cells["role"], f"step {number}: role")
         check(role in ("selection", "test"), f"step {number}: role must be selection or test")
@@ -134,8 +124,7 @@ def parse(counted):
             check("depends_on" not in cells, f"step {number}: a selection step must not have depends_on")
             deps = []
         else:
-            if "depends_on" not in cells:
-                raise KeyError("depends_on")
+            check("depends_on" in cells, f"step {number} lacks depends_on")
             raw = cells["depends_on"]
             check(isinstance(raw, list), f"step {number}: depends_on must be a list")
             deps = [form(item, f"step {number}: depends_on") for item in raw]

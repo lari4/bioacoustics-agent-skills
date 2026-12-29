@@ -163,6 +163,7 @@ not a sample size for unequal clusters, a paired test, or a count outcome.
   of observations per group. At correlation 1 it is the study with one clip
   per individual. With one clip per individual the effect does not rise with
   the correlation. With more than one, it does not fall.
-- At most 1000000 individuals and 1000000 clips. The product is at most 1e12,
-  so the square root in the solved form is at most 1. The output grows by one
-  effect object per correlation, and the list stops at 20.
+- At most 1000000 individuals and 1000000 clips. The design effect is at most
+  the clips per individual and there are at least 2 individuals, so 2 * DE / m
+  and its square root are at most 1. The output grows by one effect object
+  per correlation, and the list stops at 20.

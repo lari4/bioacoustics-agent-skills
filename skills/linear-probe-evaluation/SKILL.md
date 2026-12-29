@@ -48,7 +48,9 @@ Follow `examples/input.json`.
 1. Export one row per clip from the out-of-fold predictions. Put the fold,
    the group, the true label and the predicted label in the four fields.
 2. Choose both minima before you look at the result. A minimum of 0 asks
-   whether the probe beats the baseline.
+   only that the probe is not below the baseline. A probe that always
+   predicts the commonest class has gains of exactly 0 and meets it. To ask
+   whether the probe beats the baseline, declare minima above 0.
 3. Run the local check. It reads one JSON file and does not read audio.
 4. Read both gains, and the list of groups that appear in more than one
    fold, before reporting that the probe beat the baseline.
@@ -139,9 +141,10 @@ rest: `1 more groups are not listed`.
 ## Interpretation and handoff
 
 A `pass` means both gains meet the minima you set, every group stays inside
-one fold, and there is more than one true label. It does not mean the probe
-was trained without leakage of another kind, and it does not replace a
-grouped interval.
+one fold, and there is more than one true label. With minima of 0 or below
+it does not mean the probe beat the baseline, because a gain of 0 passes. It
+does not mean the probe was trained without leakage of another kind, and it
+does not replace a grouped interval.
 
 With a `finding`, do not report the probe as having beaten the baseline, and
 do not treat a shared group as a grouped split. A negative gain is a probe

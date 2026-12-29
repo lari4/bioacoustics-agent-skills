@@ -28,34 +28,17 @@ def check(ok, message):
         raise ValueError(message)
 
 
-def finite(value):
-    """True for an int or a float that is not a boolean, NaN or infinity.
-
-    A whole number too large for a float stays an int. The range check then
-    raises ValueError, not OverflowError.
-    """
-    if type(value) not in (int, float):
-        return False
-    try:
-        return value == value and value * 0 == 0
-    except OverflowError:
-        return False
-
-
 def number(value, low, high, message):
-    check(finite(value), message)
-    exact = Fraction(str(value))
+    # Every range lies in 0 to 1000. Fraction reads neither NaN nor infinity.
+    check(type(value) in (int, float) and 0 <= value <= 1000, message)
+    exact = Fraction(str(value))  # The written decimal, so both ends compare exactly.
     check(low <= exact <= high, message)
     return exact
 
 
 def whole(value, low, high, message):
-    check(finite(value), message)
-    try:
-        ok = value % 1 == 0 and low <= value <= high
-    except OverflowError:
-        ok = False
-    check(ok, message)
+    ok = type(value) in (int, float)
+    check(ok and value % 1 == 0 and low <= value <= high, message)
     return int(value)
 
 
@@ -69,11 +52,11 @@ def separation(alpha, power):
     """Z at 1 - alpha/2 plus Z at 1 - beta, both from the lower tail.
 
     inv_cdf refuses 0 and 1. The probability passed here is the small one:
-    alpha/2, and 1 - power. Both are formed from the decimals that were
+    alpha/2, and 1 - power. Both are fractions of the decimals that were
     written, so 1 - 0.999999999999 is 1e-12 and not the float difference.
     """
     dist = NormalDist()
-    tails = (Fraction(str(alpha)) / 2, 1 - Fraction(str(power)))
+    tails = (alpha / 2, 1 - power)
     return math.fsum(-dist.inv_cdf(float(tail)) for tail in tails)
 
 
@@ -123,21 +106,15 @@ def read(data):
     for index, value in enumerate(values, 1):
         message = f"icc {index} must be a number from 0 to 1"
         iccs.append(number(value, Fraction(0), Fraction(1), message))
-    shown = None
-    limit = None
-    if "smallest_effect_of_interest" in data:
-        shown = data["smallest_effect_of_interest"]
-        if shown is not None:
-            limit = number(shown, Fraction("1e-6"), Fraction(1000), INTEREST)
-            shown = data["smallest_effect_of_interest"]
-        else:
-            shown = None
-    return individuals, clips, data["alpha"], data["power"], iccs, limit, shown
+    limit = data.get("smallest_effect_of_interest")
+    if limit is not None:
+        limit = number(limit, Fraction("1e-6"), Fraction(1000), INTEREST)
+    return individuals, clips, alpha, power, iccs, limit
 
 
 def analyze(data):
     """Return the minimum detectable effect at each listed correlation."""
-    individuals, clips, alpha, power, iccs, limit, shown = read(data)
+    individuals, clips, alpha, power, iccs, limit = read(data)
     observations = individuals * clips
     found = rows(clips, observations, iccs, separation(alpha, power))
     outcome, reasons = judge(found, limit)
@@ -146,10 +123,10 @@ def analyze(data):
         "reasons": reasons,
         "individuals_per_group": individuals,
         "clips_per_individual": clips,
-        "alpha": alpha,
-        "power": power,
+        "alpha": data["alpha"],
+        "power": data["power"],
         "observations_per_group": observations,
-        "smallest_effect_of_interest": shown,
+        "smallest_effect_of_interest": data.get("smallest_effect_of_interest"),
         "effects": found,
     }
 

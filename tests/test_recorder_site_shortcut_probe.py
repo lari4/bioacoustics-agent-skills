@@ -734,11 +734,11 @@ class RecorderSiteShortcutProbeTests(InputCheckTests):
                         analyze(table(*EVEN, **{key: value}))
         for key in ("label", "site"):
             missing = table(*EVEN, **LIMITS)
-            del missing["rows"][0][key]
+            del missing["rows"][1][key]
             with self.subTest(lacks=key):
-                with self.assertRaises(KeyError) as caught:
+                with self.assertRaises(ValueError) as caught:
                     analyze(missing)
-                self.assertEqual(caught.exception.args, (key,))
+                self.assertEqual(str(caught.exception), f"row 2 lacks {key}")
         for key in ("label", "site", "predicted_pooled", "predicted_held_out"):
             for value in (None, True, 1.5, [], {}):
                 bad = table(*EVEN, **LIMITS)
@@ -746,6 +746,35 @@ class RecorderSiteShortcutProbeTests(InputCheckTests):
                 with self.subTest(key=key, value=type(value).__name__):
                     with self.assertRaises(ValueError):
                         analyze(bad)
+
+    def test_a_null_prediction_column_is_an_absent_column(self):
+        # Each set of columns gives the same output whether its keys are null
+        # on every row or left out. By hand the worked lookup gain is 1/6,
+        # which is above 0, so the finding stays without a prediction.
+        for keys in (
+            ("predicted_pooled",),
+            ("predicted_held_out",),
+            ("predicted_pooled", "predicted_held_out"),
+        ):
+            with self.subTest(keys=keys):
+                nulled, absent = example_input(self.NAME), example_input(self.NAME)
+                for one, two in zip(nulled["rows"], absent["rows"]):
+                    for key in keys:
+                        one[key] = None
+                        del two[key]
+                output = self.analyze(nulled)
+                self.assertEqual(output, self.analyze(absent))
+                self.assertEqual(output["outcome"], "finding")
+                self.assertEqual(output["lookup_gain"], float(Fraction(1, 6)))
+                self.assertIsNone(output["held_out_drop"])
+        # null on some rows is a key on some rows, whichever row holds it.
+        for key in ("predicted_pooled", "predicted_held_out"):
+            for at in (0, -1):
+                with self.subTest(key=key, at=at):
+                    mixed = example_input(self.NAME)
+                    mixed["rows"][at][key] = None
+                    with self.assertRaisesRegex(ValueError, f"{key} is present in some rows only"):
+                        self.analyze(mixed)
 
     def test_malformed_input(self):
         analyze = self.analyze
@@ -756,9 +785,9 @@ class RecorderSiteShortcutProbeTests(InputCheckTests):
         with self.assertRaisesRegex(ValueError, "must be a JSON object"):
             analyze({"factor": "site", "rows": ["a"], **LIMITS})
         # A factor that no row carries.
-        with self.assertRaises(KeyError) as caught:
+        with self.assertRaises(ValueError) as caught:
             analyze({"factor": "recorder", "rows": [{"label": "a", "site": "river"}]})
-        self.assertEqual(caught.exception.args, ("recorder",))
+        self.assertEqual(str(caught.exception), "row 1 lacks recorder")
         for name in ("label", "predicted_pooled", "predicted_held_out"):
             with self.subTest(factor=name):
                 with self.assertRaisesRegex(ValueError, f"factor must not be {name}"):

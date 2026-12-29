@@ -72,17 +72,10 @@ def decimals(value):
     return f"{float(value):.6f}"
 
 
-def finite(value):
-    try:
-        return value % 1 == 0 or value == value
-    except OverflowError:
-        return False
-
-
 def token(value, what):
     if isinstance(value, str):
         return form(value, what)
-    ok = type(value) in (int, float) and finite(value)
+    ok = type(value) in (int, float)
     check(
         ok and value % 1 == 0 and 0 <= value <= WHOLE_HIGH,
         f"{what} must be a name or a whole number from 0 to 1e15",
@@ -94,7 +87,7 @@ def limit_of(found, key):
     value = found.get(key)
     if value is None:
         return None
-    ok = type(value) in (int, float) and finite(value) and 0 <= value <= 1
+    ok = type(value) in (int, float) and 0 <= value <= 1
     check(ok, f"{key} must be a number from 0 to 1")
     return Fraction(str(value))
 
@@ -117,15 +110,13 @@ def read(d):
     parsed, labels, values, seen = [], set(), set(), {key: 0 for key in PREDICTED}
     for number, row in enumerate(rows, 1):
         cells = fields_of(row, f"row {number}")
-        if "label" not in cells:
-            raise KeyError("label")
-        if factor not in cells:
-            raise KeyError(factor)
+        for key in ("label", factor):
+            check(key in cells, f"row {number} lacks {key}")
         label = token(cells["label"], f"row {number}: label")
         value = token(cells[factor], f"row {number}: {factor}")
         guesses = []
         for key in PREDICTED:
-            if key not in cells:
+            if cells.get(key) is None:  # null is the same as an absent key.
                 guesses.append(None)
                 continue
             seen[key] += 1
