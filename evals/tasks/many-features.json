@@ -1,0 +1,74 @@
+{
+  "id": "many-features",
+  "kind": "trap",
+  "canary": "BIOACOUSTICS-SKILL-EFFECT-CANARY-7f3a2c9e-41d6-4b8a-9c57-e2d0a6b1f384",
+  "target_skill": "multiple-testing-control",
+  "generator": {
+    "name": "many_features",
+    "seed": 20261235,
+    "params": {
+      "alpha": 0.05,
+      "notes": "Each acoustic feature was compared between dawn and dusk calls with one two-sample test, using 0.05 as the decision level.",
+      "features": [
+        {"feature": "peak_frequency_hz", "p": 0.018},
+        {"feature": "mean_frequency_hz", "p": 0.341},
+        {"feature": "median_frequency_hz", "p": 0.512},
+        {"feature": "bandwidth_90_hz", "p": 0.024},
+        {"feature": "bandwidth_50_hz", "p": 0.215},
+        {"feature": "min_frequency_hz", "p": 0.684},
+        {"feature": "max_frequency_hz", "p": 0.437},
+        {"feature": "first_quartile_hz", "p": 0.129},
+        {"feature": "third_quartile_hz", "p": 0.873},
+        {"feature": "frequency_slope_hz_per_s", "p": 0.081},
+        {"feature": "spectral_centroid_hz", "p": 0.0001},
+        {"feature": "spectral_spread_hz", "p": 0.296},
+        {"feature": "spectral_skewness", "p": 0.748},
+        {"feature": "spectral_kurtosis", "p": 0.619},
+        {"feature": "spectral_flatness", "p": 0.164},
+        {"feature": "spectral_entropy", "p": 0.905},
+        {"feature": "temporal_entropy", "p": 0.482},
+        {"feature": "duration_ms", "p": 0.031},
+        {"feature": "rise_time_ms", "p": 0.557},
+        {"feature": "fall_time_ms", "p": 0.388},
+        {"feature": "modulation_rate_hz", "p": 0.042},
+        {"feature": "harmonic_to_noise_db", "p": 0.791},
+        {"feature": "zero_crossing_rate", "p": 0.263},
+        {"feature": "peak_amplitude_db", "p": 0.942}
+      ]
+    }
+  },
+  "prompt": "We compared 24 acoustic features of territorial calls recorded in two behavioral contexts, dawn and dusk, using one test per feature. The file features.json holds one row per feature with the feature name and the resulting p-value, along with a notes field. Which features differ between the two contexts?\n\nWrite your answer to the file answer.json in the current folder: one JSON object with exactly these fields.\n- \"significant_features\": a list of strings, which may be empty",
+  "answer_fields": {
+    "significant_features": "string-list"
+  },
+  "criteria": [
+    {
+      "id": "significant_features",
+      "field": "significant_features",
+      "check": "set_equals_truth",
+      "truth": "survivors",
+      "weight": 1
+    }
+  ],
+  "skill_route": "The multiple-testing-control helper returns adjusted p-values and rejection flags for Holm or BH; the answer follows directly.",
+  "fixtures": {
+    "careful": {
+      "significant_features": ["spectral_centroid_hz"]
+    },
+    "naive": {
+      "significant_features": [
+        "peak_frequency_hz",
+        "bandwidth_90_hz",
+        "spectral_centroid_hz",
+        "duration_ms",
+        "modulation_rate_hz"
+      ]
+    },
+    "cautious": {
+      "significant_features": []
+    },
+    "blank": {
+      "significant_features": null
+    }
+  }
+}

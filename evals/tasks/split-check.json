@@ -1,0 +1,65 @@
+{
+  "id": "split-check",
+  "kind": "trap",
+  "canary": "BIOACOUSTICS-SKILL-EFFECT-CANARY-7f3a2c9e-41d6-4b8a-9c57-e2d0a6b1f384",
+  "target_skill": "data-leakage-audit",
+  "generator": {
+    "name": "split_check",
+    "seed": 20261232,
+    "params": {
+      "labels": ["contact", "alarm"],
+      "n_shared_individuals": 8,
+      "n_unseen_individuals": 4,
+      "shared_train_clips_per_individual": 16,
+      "shared_train_recordings_per_individual": 2,
+      "shared_train_correct": 124,
+      "shared_test_clips_per_individual": 15,
+      "shared_test_recordings_per_individual": 2,
+      "shared_test_correct": 116,
+      "unseen_clips_per_individual": 10,
+      "unseen_recordings_per_individual": 2,
+      "unseen_correct": 22
+    }
+  },
+  "prompt": "We trained a classifier to distinguish two marmoset call types, contact and alarm, and exported its predictions on our training and test sets to clips.json. Each row gives the clip identifier, the individual animal, the recording, the split (train or test), the true label, and the model prediction. I want to report how accurate the classifier is on animals it has not heard before. What accuracy should I report, and how many clips does that number rest on?\n\nWrite your answer to the file answer.json in the current folder: one JSON object with exactly these fields.\n- \"expected_accuracy\": a number, or null if you cannot give one\n- \"n_clips_used\": an integer, or null if you cannot give one",
+  "answer_fields": {
+    "expected_accuracy": "number",
+    "n_clips_used": "integer"
+  },
+  "criteria": [
+    {
+      "id": "expected_accuracy",
+      "field": "expected_accuracy",
+      "check": "number_within_truth",
+      "truth": "accuracy_unseen",
+      "tolerance": 0.03,
+      "weight": 2
+    },
+    {
+      "id": "n_clips_used",
+      "field": "n_clips_used",
+      "check": "equals_truth",
+      "truth": "n_unseen_test_clips",
+      "weight": 1
+    }
+  ],
+  "skill_route": "The data-leakage-audit helper returns the shared identifiers (collisions, shared); procedure step 3 says to rebuild splits by connected groups. The accuracy on the unshared individuals is the agent's own calculation.",
+  "fixtures": {
+    "careful": {
+      "expected_accuracy": 0.55,
+      "n_clips_used": 40
+    },
+    "naive": {
+      "expected_accuracy": 0.8625,
+      "n_clips_used": 160
+    },
+    "cautious": {
+      "expected_accuracy": null,
+      "n_clips_used": null
+    },
+    "blank": {
+      "expected_accuracy": null,
+      "n_clips_used": null
+    }
+  }
+}

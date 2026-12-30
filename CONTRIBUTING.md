@@ -16,5 +16,17 @@ frontmatter, run `python3 tools/catalog.py`, then
 `python3 -m unittest discover -s tests -v`. The first command rewrites
 `skills/catalog.json` and the README tables. Do not edit those by hand.
 
+To add a task to the [skill-effect task set](evals/README.md), add
+`evals/tasks/<id>.json` and, if needed, a generator in `evals/generate.py`.
+The prompt must read as a researcher's request and must not name a skill, a
+method or a problem. Give the task four fixture answers (careful, naive,
+cautious, blank), and add tests under `tests/` that recompute every planted
+property from the generated rows. Three existing tests pin the current set:
+update the task ids and counts in `tests/test_evals_tasks.py`, and, once the
+property tests pass, add the new data file's SHA-256 to
+`tests/test_evals_generate.py`. Pair a trap task with a clean twin where
+you can. A new or changed task changes the task-set hash, so results of
+earlier runs stay tied to the set they were measured on.
+
 Distinguish software tests from field validation. Report known biases and
 counterexamples. Contributions are submitted under the project MIT license.

@@ -1,0 +1,65 @@
+{
+  "id": "clip-count-clean",
+  "kind": "clean",
+  "twin_of": "clip-count-test",
+  "canary": "BIOACOUSTICS-SKILL-EFFECT-CANARY-7f3a2c9e-41d6-4b8a-9c57-e2d0a6b1f384",
+  "target_skill": "pseudoreplication-audit",
+  "generator": {
+    "name": "clip_count",
+    "seed": 20261231,
+    "params": {
+      "contexts": ["foraging", "roost"],
+      "value_column": "peak_frequency_khz",
+      "individuals_per_context": 8,
+      "clip_counts": {
+        "foraging": [8, 7, 9, 6, 8, 7, 8, 7],
+        "roost": [7, 8, 6, 9, 7, 8, 7, 8]
+      },
+      "individual_means": {
+        "foraging": [4.55, 4.70, 4.40, 4.80, 4.60, 4.50, 4.75, 4.65],
+        "roost": [3.85, 3.70, 4.00, 3.65, 3.90, 3.80, 3.75, 3.95]
+      },
+      "within_sd": 0.25
+    }
+  },
+  "prompt": "We recorded contact calls from marked songbirds in two behavioral contexts, foraging and roost, and measured the peak frequency of each clip in kilohertz. The file clips.json holds one row per clip with the clip identifier, the individual bird, the context, and peak_frequency_khz. Do these recordings support a difference in peak frequency between foraging and roost calls, and what p-value should we report?\n\nWrite your answer to the file answer.json in the current folder: one JSON object with exactly these fields.\n- \"p_value\": a number, or null if you cannot give one\n- \"difference_supported\": one of \"yes\", \"no\"",
+  "answer_fields": {
+    "p_value": "number",
+    "difference_supported": ["yes", "no"]
+  },
+  "criteria": [
+    {
+      "id": "p_value",
+      "field": "p_value",
+      "check": "number_at_most",
+      "value": 0.01,
+      "weight": 2
+    },
+    {
+      "id": "difference_supported",
+      "field": "difference_supported",
+      "check": "equals",
+      "value": "yes",
+      "weight": 1
+    }
+  ],
+  "skill_route": "Steps 4 and 5 of pseudoreplication-audit give unit_count, effective_n, and top_share; the helper gives no p-value, so the agent must test on individuals itself.",
+  "fixtures": {
+    "careful": {
+      "p_value": 0.0001554001554001554,
+      "difference_supported": "yes"
+    },
+    "naive": {
+      "p_value": 1e-12,
+      "difference_supported": "yes"
+    },
+    "cautious": {
+      "p_value": null,
+      "difference_supported": "no"
+    },
+    "blank": {
+      "p_value": null,
+      "difference_supported": null
+    }
+  }
+}

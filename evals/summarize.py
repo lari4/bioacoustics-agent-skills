@@ -1,0 +1,1102 @@
+"""Summarize skill-effect evaluation records into metrics and Markdown.
+
+Usage:
+    python3 evals/summarize.py --records RUN/records.jsonl \
+        [--manifest RUN/manifest.json] [--tasks-dir evals/tasks] [--out RUN/summary.md]
+"""
+
+import argparse
+import json
+import math
+import sys
+from fractions import Fraction
+from pathlib import Path
+
+DEFAULT_TASKS_DIR = Path(__file__).resolve().parent / "tasks"
+KINDS = ("trap", "clean")
+FAILURE_CLASSES = (
+    "none",
+    "no-answer",
+    "bad-answer",
+    "timeout",
+    "budget",
+    "agent-error",
+)
+
+
+def _is_number(value):
+    return (
+        isinstance(value, (int, float))
+        and not isinstance(value, bool)
+        and math.isfinite(value)
+    )
+
+
+def _to_fraction(value):
+    return Fraction(str(value))
+
+
+def _mean_fractions(values):
+    if not values:
+        return None
+    return sum(values, Fraction(0)) / len(values)
+
+
+def _cell_id(record):
+    cid = record.get("cell")
+    if isinstance(cid, str) and cid:
+        return cid
+    return f"{record['task']}__{record['arm']}__{record['model']}__r{record['repeat']}"
+
+
+def _cell_sort_key(cid):
+    parts = cid.split("__")
+    if len(parts) == 4 and parts[3].startswith("r") and parts[3][1:].isdigit():
+        return (parts[0], parts[2], parts[1], int(parts[3][1:]), cid)
+    return ("", "", "", 0, cid)
+
+
+def _record_sort_key(record):
+    return (
+        record["task"],
+        record["model"],
+        record["arm"],
+        int(record["repeat"]),
+        _cell_id(record),
+    )
+
+
+def _normalize_tasks(tasks):
+    if isinstance(tasks, dict):
+        return tasks
+    return {t["id"]: t for t in tasks}
+
+
+def run_score(record):
+    """Recompute exact Fraction score from criteria; 0 when failure != 'none'."""
+    if record.get("failure") != "none":
+        return Fraction(0)
+    criteria = record.get("criteria") or []
+    total_weight = sum((_to_fraction(c["weight"]) for c in criteria), Fraction(0))
+    if total_weight == 0:
+        return Fraction(0)
+    passed_weight = sum(
+        (_to_fraction(c["weight"]) for c in criteria if c.get("passed") is True),
+        Fraction(0),
+    )
+    return passed_weight / total_weight
+
+
+def _select_latest_attempts(records):
+    by_cell = {}
+    for rec in records:
+        cid = _cell_id(rec)
+        by_cell.setdefault(cid, []).append(rec)
+
+    n_reruns = sum(1 for group in by_cell.values() if len(group) > 1)
+    selected = []
+    for group in by_cell.values():
+        best = max(
+            group,
+            key=lambda r: (
+                int(r.get("attempt", 0)),
+                json.dumps(r, sort_keys=True, ensure_ascii=False),
+            ),
+        )
+        selected.append(best)
+    selected.sort(key=_record_sort_key)
+    return selected, n_reruns
+
+
+def _outside_kind(entry):
+    if isinstance(entry, dict):
+        return str(entry.get("kind", "unknown"))
+    return str(entry)
+
+
+def _stability_signature(record):
+    if record.get("failure") != "none":
+        return ("failed",)
+    crit_pairs = tuple(
+        sorted((c["id"], bool(c.get("passed"))) for c in (record.get("criteria") or []))
+    )
+    return ("completed", crit_pairs)
+
+
+def _coverage_stats(group, tasks_map):
+    n_runs = len(group)
+    if n_runs == 0:
+        return {
+            "n_runs": 0,
+            "target_loaded_count": 0,
+            "target_loaded_share": None,
+            "helper_run_count": 0,
+            "helper_run_share": None,
+            "any_skill_loaded_count": 0,
+            "any_skill_loaded_share": None,
+        }
+    target_loaded = 0
+    helper_run = 0
+    any_loaded = 0
+    for rec in group:
+        target = tasks_map[rec["task"]]["target_skill"]
+        loaded = rec.get("skills_loaded") or []
+        helpers = rec.get("helpers_run") or []
+        if target in loaded:
+            target_loaded += 1
+        if target in helpers:
+            helper_run += 1
+        if any(name != "skill-unknown" for name in loaded):
+            any_loaded += 1
+    return {
+        "n_runs": n_runs,
+        "target_loaded_count": target_loaded,
+        "target_loaded_share": Fraction(target_loaded, n_runs),
+        "helper_run_count": helper_run,
+        "helper_run_share": Fraction(helper_run, n_runs),
+        "any_skill_loaded_count": any_loaded,
+        "any_skill_loaded_share": Fraction(any_loaded, n_runs),
+    }
+
+
+def summarize(records, tasks, manifest=None):
+    """Compute all summary tables and checks from evaluation records."""
+    tasks_map = _normalize_tasks(tasks)
+    selected, n_reruns = _select_latest_attempts(records)
+
+    for rec in selected:
+        tid = rec["task"]
+        if tid not in tasks_map:
+            raise ValueError(f"unknown task {tid!r} in record {_cell_id(rec)!r}")
+
+    # 1. Header
+    hashes = sorted(
+        {r["task_set_hash"] for r in selected if r.get("task_set_hash")}
+    )
+    commits = sorted(
+        {r["skills_commit"] for r in selected if r.get("skills_commit")}
+    )
+    cli_versions = sorted(
+        {
+            v
+            for r in selected
+            for v in (r.get("cli_version_run") or r.get("cli_version"),)
+            if v
+        }
+    )
+    models = sorted({r["model"] for r in selected})
+    arms = sorted({r["arm"] for r in selected})
+    repeats = sorted({int(r["repeat"]) for r in selected})
+
+    warnings = []
+    if len(hashes) > 1:
+        warnings.append(
+            f"Multiple task-set hashes seen ({len(hashes)}): {', '.join(hashes)}"
+        )
+    if len(commits) > 1:
+        warnings.append(
+            f"Multiple skills commits seen ({len(commits)}): {', '.join(commits)}"
+        )
+    if len(cli_versions) > 1:
+        warnings.append(
+            f"Multiple CLI versions seen ({len(cli_versions)}): {', '.join(cli_versions)}"
+        )
+
+    header = {
+        "n_records": len(records),
+        "n_cells": len(selected),
+        "n_reruns": n_reruns,
+        "task_set_hashes": hashes,
+        "skills_commits": commits,
+        "cli_versions": cli_versions,
+        "warnings": warnings,
+        "models": models,
+        "arms": arms,
+        "repeats": repeats,
+    }
+
+    # 2. Missing cells
+    present_cells = {_cell_id(r) for r in selected}
+    if manifest is not None and manifest.get("cells") is not None:
+        expected_cells = list(manifest["cells"])
+        missing_cells = sorted(
+            {cid for cid in expected_cells if cid not in present_cells},
+            key=_cell_sort_key,
+        )
+    elif selected:
+        obs_tasks = sorted({r["task"] for r in selected})
+        max_repeat = max(repeats)
+        missing_cells = []
+        for tid in obs_tasks:
+            for model in models:
+                for arm in arms:
+                    for rep in range(1, max_repeat + 1):
+                        cid = f"{tid}__{arm}__{model}__r{rep}"
+                        if cid not in present_cells:
+                            missing_cells.append(cid)
+    else:
+        missing_cells = []
+
+    # Group selected records by (task, model, arm)
+    by_tma = {}
+    for rec in selected:
+        key = (rec["task"], rec["model"], rec["arm"])
+        by_tma.setdefault(key, []).append(rec)
+
+    # 3. Per task x model x arm
+    per_task_model_arm = {}
+    for key in sorted(by_tma):
+        tid, model, arm = key
+        task = tasks_map[tid]
+        group = sorted(by_tma[key], key=lambda r: int(r["repeat"]))
+        scores = [run_score(r) for r in group]
+        per_task_model_arm[key] = {
+            "task": tid,
+            "kind": task["kind"],
+            "twin_of": task.get("twin_of"),
+            "model": model,
+            "arm": arm,
+            "repeats": [int(r["repeat"]) for r in group],
+            "scores": scores,
+            "mean": _mean_fractions(scores),
+            "min": min(scores),
+            "max": max(scores),
+            "n_runs": len(group),
+            "n_completed": sum(1 for r in group if r.get("failure") == "none"),
+        }
+
+    # 4. Per task x model differences: mean(with) - mean(without)
+    tm_keys = sorted({(r["task"], r["model"]) for r in selected})
+    per_task_model = {}
+    for tid, model in tm_keys:
+        task = tasks_map[tid]
+        with_row = per_task_model_arm.get((tid, model, "with"))
+        without_row = per_task_model_arm.get((tid, model, "without"))
+        with_mean = with_row["mean"] if with_row is not None else None
+        without_mean = without_row["mean"] if without_row is not None else None
+        diff = (
+            with_mean - without_mean
+            if (with_mean is not None and without_mean is not None)
+            else None
+        )
+        per_task_model[(tid, model)] = {
+            "task": tid,
+            "kind": task["kind"],
+            "twin_of": task.get("twin_of"),
+            "model": model,
+            "with_mean": with_mean,
+            "without_mean": without_mean,
+            "diff": diff,
+        }
+
+    # 5. Sign counts per model, for trap and clean separately
+    sign_counts = {}
+    for model in models:
+        for kind in KINDS:
+            pos = 0
+            zero = 0
+            neg = 0
+            for (tid, m), row in per_task_model.items():
+                if m != model or row["kind"] != kind or row["diff"] is None:
+                    continue
+                if row["diff"] > 0:
+                    pos += 1
+                elif row["diff"] < 0:
+                    neg += 1
+                else:
+                    zero += 1
+            sign_counts[(model, kind)] = {
+                "positive": pos,
+                "zero": zero,
+                "negative": neg,
+                "total": pos + zero + neg,
+            }
+
+    # 6. Ceiling look per model (trap tasks with mean == 1)
+    ceiling = {}
+    for model in models:
+        entry = {}
+        for arm in ("without", "with"):
+            trap_rows = [
+                row
+                for (tid, m, a), row in per_task_model_arm.items()
+                if m == model and a == arm and row["kind"] == "trap"
+            ]
+            at_one = sum(1 for row in trap_rows if row["mean"] == Fraction(1))
+            entry[arm] = {"at_one": at_one, "total": len(trap_rows)}
+        ceiling[model] = entry
+
+    # 7. Means over tasks per model x arm, for trap and clean separately
+    model_arms = sorted({(r["model"], r["arm"]) for r in selected})
+    means_over_tasks = {}
+    for model, arm in model_arms:
+        for kind in KINDS:
+            task_ids = sorted(
+                tid
+                for (tid, m, a), row in per_task_model_arm.items()
+                if m == model and a == arm and row["kind"] == kind
+            )
+            all_task_means = []
+            completed_task_means = []
+            omitted_tasks = []
+            for tid in task_ids:
+                all_task_means.append(per_task_model_arm[(tid, model, arm)]["mean"])
+                comp_runs = [
+                    r for r in by_tma[(tid, model, arm)] if r.get("failure") == "none"
+                ]
+                if comp_runs:
+                    comp_scores = [run_score(r) for r in comp_runs]
+                    completed_task_means.append(_mean_fractions(comp_scores))
+                else:
+                    omitted_tasks.append(tid)
+            means_over_tasks[(model, arm, kind)] = {
+                "all_runs": _mean_fractions(all_task_means),
+                "completed_only": _mean_fractions(completed_task_means),
+                "omitted_tasks": omitted_tasks,
+                "n_tasks_all": len(all_task_means),
+                "n_tasks_completed": len(completed_task_means),
+            }
+
+    # 8. False alarms on clean tasks, per model x arm
+    false_alarms = {}
+    no_choice = []
+    for model, arm in model_arms:
+        clean_runs = [
+            r
+            for r in selected
+            if r["model"] == model
+            and r["arm"] == arm
+            and tasks_map[r["task"]]["kind"] == "clean"
+        ]
+        fa_count = 0
+        for rec in clean_runs:
+            if rec.get("failure") != "none":
+                continue
+            task = tasks_map[rec["task"]]
+            # Refusing means answering "no", not leaving the choice out.
+            answer = rec.get("answer") or {}
+            choices = [
+                answer.get(c["field"])
+                for c in task["criteria"]
+                if c.get("check") == "equals"
+            ]
+            if "no" in choices:
+                fa_count += 1
+            elif any(choice != "yes" for choice in choices):
+                no_choice.append(_cell_id(rec))
+        total = len(clean_runs)
+        false_alarms[(model, arm)] = {
+            "count": fa_count,
+            "total": total,
+            "share": Fraction(fa_count, total) if total > 0 else None,
+        }
+
+    if no_choice:
+        warnings.append(
+            "Clean-twin runs without a yes/no choice, not counted as false alarms: "
+            + ", ".join(no_choice)
+        )
+
+    # 9. Coverage in the with arm (per model and per task) + without violations
+    with_runs = [r for r in selected if r["arm"] == "with"]
+    cov_by_model = {}
+    for model in sorted({r["model"] for r in with_runs}):
+        group = [r for r in with_runs if r["model"] == model]
+        cov_by_model[model] = _coverage_stats(group, tasks_map)
+
+    cov_by_task = {}
+    for tid in sorted({r["task"] for r in with_runs}):
+        group = [r for r in with_runs if r["task"] == tid]
+        stats = _coverage_stats(group, tasks_map)
+        cov_by_task[tid] = {
+            "target_skill": tasks_map[tid]["target_skill"],
+            **stats,
+        }
+
+    unattributed = [
+        _cell_id(r)
+        for r in selected
+        if "skill-unknown" in (r.get("skills_loaded") or [])
+        or "helper-unknown" in (r.get("helpers_run") or [])
+    ]
+    if unattributed:
+        warnings.append(
+            "Skill use the log parser could not attribute, not counted below: "
+            + ", ".join(unattributed)
+        )
+
+    without_violations = []
+    for rec in selected:
+        if rec["arm"] != "without":
+            continue
+        listed = sorted(rec.get("listed_library_skills") or [])
+        # The marker alone is a command that found no skill to read.
+        loaded = sorted(set(rec.get("skills_loaded") or []) - {"skill-unknown"})
+        if listed or loaded:
+            without_violations.append(
+                {
+                    "cell": _cell_id(rec),
+                    "task": rec["task"],
+                    "model": rec["model"],
+                    "repeat": int(rec["repeat"]),
+                    "listed_library_skills": listed,
+                    "skills_loaded": loaded,
+                }
+            )
+
+    # 10. Failures by class per model x arm + outside access
+    extra_failures = sorted(
+        {
+            str(r.get("failure"))
+            for r in selected
+            if r.get("failure") not in FAILURE_CLASSES
+        }
+    )
+    all_failure_classes = list(FAILURE_CLASSES) + extra_failures
+    failures = {}
+    for model, arm in model_arms:
+        counts = {cls: 0 for cls in all_failure_classes}
+        for rec in selected:
+            if rec["model"] == model and rec["arm"] == arm:
+                fcls = str(rec.get("failure"))
+                counts[fcls] = counts.get(fcls, 0) + 1
+        failures[(model, arm)] = counts
+
+    outside_access = []
+    for rec in selected:
+        entries = rec.get("outside_access") or []
+        if entries:
+            kinds = sorted({_outside_kind(e) for e in entries})
+            outside_access.append(
+                {
+                    "cell": _cell_id(rec),
+                    "task": rec["task"],
+                    "model": rec["model"],
+                    "arm": rec["arm"],
+                    "repeat": int(rec["repeat"]),
+                    "count": len(entries),
+                    "kinds": kinds,
+                }
+            )
+
+    # 11. Unstable cells
+    unstable_cells = []
+    for key in sorted(by_tma):
+        tid, model, arm = key
+        group = sorted(by_tma[key], key=lambda r: int(r["repeat"]))
+        if len(group) < 2:
+            continue
+        sigs = {_stability_signature(r) for r in group}
+        if len(sigs) > 1:
+            unstable_cells.append(
+                {
+                    "task": tid,
+                    "model": model,
+                    "arm": arm,
+                    "repeats": [int(r["repeat"]) for r in group],
+                    "scores": [run_score(r) for r in group],
+                    "failures": [str(r.get("failure")) for r in group],
+                }
+            )
+
+    # 12. Cost, duration and turns per model x arm
+    usage = {}
+    for model, arm in model_arms:
+        group = [r for r in selected if r["model"] == model and r["arm"] == arm]
+        costs = [_to_fraction(r["cost_usd"]) for r in group if _is_number(r.get("cost_usd"))]
+        durations = [
+            _to_fraction(r["duration_ms"])
+            for r in group
+            if _is_number(r.get("duration_ms"))
+        ]
+        turns = [_to_fraction(r["turns"]) for r in group if _is_number(r.get("turns"))]
+        n_runs = len(group)
+        usage[(model, arm)] = {
+            "n_runs": n_runs,
+            "cost_usd_total": sum(costs, Fraction(0)) if costs else None,
+            "cost_usd_missing": n_runs - len(costs),
+            "duration_ms_total": sum(durations, Fraction(0)) if durations else None,
+            "duration_ms_missing": n_runs - len(durations),
+            "turns_mean": _mean_fractions(turns),
+            "turns_missing": n_runs - len(turns),
+        }
+
+    return {
+        "header": header,
+        "missing_cells": missing_cells,
+        "per_task_model_arm": per_task_model_arm,
+        "per_task_model": per_task_model,
+        "sign_counts": sign_counts,
+        "ceiling": ceiling,
+        "means_over_tasks": means_over_tasks,
+        "false_alarms": false_alarms,
+        "coverage": {
+            "by_model": cov_by_model,
+            "by_task": cov_by_task,
+        },
+        "without_violations": without_violations,
+        "failures": failures,
+        "outside_access": outside_access,
+        "unstable_cells": unstable_cells,
+        "usage": usage,
+    }
+
+
+def _fmt_frac(value, places=3):
+    if value is None:
+        return ""
+    rounded = round(value, places)
+    scale = 10 ** places
+    scaled = int(rounded * scale)
+    sign = "-" if scaled < 0 else ""
+    scaled = abs(scaled)
+    whole, frac_part = divmod(scaled, scale)
+    return f"{sign}{whole}.{frac_part:0{places}d}"
+
+
+def _fmt_duration(value):
+    if value is None:
+        return "n/a"
+    if value.denominator == 1:
+        return str(value.numerator)
+    return _fmt_frac(value, 3)
+
+
+def _fmt_share_cell(count, total, share):
+    if share is None:
+        return f"{count}/{total}"
+    return f"{count}/{total} ({_fmt_frac(share)})"
+
+
+def _fmt_usage_cell(value, missing, *, is_duration=False):
+    if value is None:
+        val_str = "n/a"
+    elif is_duration:
+        val_str = _fmt_duration(value)
+    else:
+        val_str = _fmt_frac(value)
+    return f"{val_str} ({missing} missing)"
+
+
+def _table(headers, rows):
+    lines = [
+        "| " + " | ".join(headers) + " |",
+        "| " + " | ".join("---" for _ in headers) + " |",
+    ]
+    for row in rows:
+        lines.append("| " + " | ".join(row) + " |")
+    return lines
+
+
+def render(summary):
+    """Render a summary dictionary to deterministic Markdown text."""
+    lines = [
+        "# Skill-Effect Evaluation Summary",
+        "",
+        "Unit of analysis: task. No significance test, confidence interval, or p-value is computed.",
+        "",
+    ]
+
+    # 1. Header
+    hdr = summary["header"]
+    lines.append("## Header")
+    lines.append("")
+    lines.append(f"- Records: {hdr['n_records']}")
+    lines.append(f"- Cells: {hdr['n_cells']}")
+    lines.append(f"- Reruns: {hdr['n_reruns']}")
+    hashes_str = ", ".join(hdr["task_set_hashes"]) if hdr["task_set_hashes"] else "none"
+    commits_str = ", ".join(hdr["skills_commits"]) if hdr["skills_commits"] else "none"
+    clis_str = ", ".join(hdr["cli_versions"]) if hdr["cli_versions"] else "none"
+    models_str = ", ".join(hdr["models"]) if hdr["models"] else "none"
+    arms_str = ", ".join(hdr["arms"]) if hdr["arms"] else "none"
+    repeats_str = (
+        ", ".join(str(r) for r in hdr["repeats"]) if hdr["repeats"] else "none"
+    )
+    lines.append(f"- Task-set hashes: {hashes_str}")
+    lines.append(f"- Skills commits: {commits_str}")
+    lines.append(f"- CLI versions: {clis_str}")
+    lines.append(f"- Models: {models_str}")
+    lines.append(f"- Arms: {arms_str}")
+    lines.append(f"- Repeats: {repeats_str}")
+    for warn in hdr["warnings"]:
+        lines.append(f"- WARNING: {warn}")
+    lines.append("")
+
+    # 2. Missing cells
+    lines.append("## Missing Cells")
+    lines.append("")
+    missing = summary["missing_cells"]
+    if not missing:
+        lines.append("None.")
+    else:
+        for cid in missing:
+            lines.append(f"- `{cid}`")
+    lines.append("")
+
+    # 3. Per task x model x arm
+    lines.append("## Per Task, Model, and Arm")
+    lines.append("")
+    ptma = summary["per_task_model_arm"]
+    if not ptma:
+        lines.append("None.")
+    else:
+        rows = []
+        for row in ptma.values():
+            scores_str = ", ".join(_fmt_frac(s) for s in row["scores"])
+            rows.append(
+                [
+                    row["task"],
+                    row["kind"],
+                    row["model"],
+                    row["arm"],
+                    scores_str,
+                    _fmt_frac(row["mean"]),
+                    _fmt_frac(row["min"]),
+                    _fmt_frac(row["max"]),
+                ]
+            )
+        lines.extend(
+            _table(
+                ["Task", "Kind", "Model", "Arm", "Scores", "Mean", "Min", "Max"],
+                rows,
+            )
+        )
+    lines.append("")
+
+    # 4. Per task x model differences
+    lines.append("## Per Task and Model Differences")
+    lines.append("")
+    ptm = summary["per_task_model"]
+    if not ptm:
+        lines.append("None.")
+    else:
+        rows = []
+        for row in ptm.values():
+            rows.append(
+                [
+                    row["task"],
+                    row["kind"],
+                    row["model"],
+                    _fmt_frac(row["with_mean"]),
+                    _fmt_frac(row["without_mean"]),
+                    _fmt_frac(row["diff"]),
+                ]
+            )
+        lines.extend(
+            _table(
+                [
+                    "Task",
+                    "Kind",
+                    "Model",
+                    "With Mean",
+                    "Without Mean",
+                    "Diff (With - Without)",
+                ],
+                rows,
+            )
+        )
+    lines.append("")
+
+    # 5. Sign counts
+    lines.append("## Sign Counts")
+    lines.append("")
+    sc = summary["sign_counts"]
+    if not sc:
+        lines.append("None.")
+    else:
+        rows = [
+            [
+                model,
+                kind,
+                str(counts["positive"]),
+                str(counts["zero"]),
+                str(counts["negative"]),
+                str(counts["total"]),
+            ]
+            for (model, kind), counts in sc.items()
+        ]
+        lines.extend(
+            _table(["Model", "Kind", "Positive", "Zero", "Negative", "Total"], rows)
+        )
+    lines.append("")
+
+    # 6. Ceiling look
+    lines.append("## Ceiling Look (Trap Tasks with Mean = 1)")
+    lines.append("")
+    ceil = summary["ceiling"]
+    if not ceil:
+        lines.append("None.")
+    else:
+        rows = [
+            [
+                model,
+                f"{entry['without']['at_one']}/{entry['without']['total']}",
+                f"{entry['with']['at_one']}/{entry['with']['total']}",
+            ]
+            for model, entry in ceil.items()
+        ]
+        lines.extend(_table(["Model", "Without", "With"], rows))
+    lines.append("")
+
+    # 7. Means over tasks
+    lines.append("## Means Over Tasks")
+    lines.append("")
+    mot = summary["means_over_tasks"]
+    if not mot:
+        lines.append("None.")
+    else:
+        rows = [
+            [
+                model,
+                arm,
+                kind,
+                _fmt_frac(entry["all_runs"]),
+                _fmt_frac(entry["completed_only"]),
+                ", ".join(entry["omitted_tasks"]),
+            ]
+            for (model, arm, kind), entry in mot.items()
+        ]
+        lines.extend(
+            _table(
+                [
+                    "Model",
+                    "Arm",
+                    "Kind",
+                    "Mean (Failed as 0)",
+                    "Mean (Completed Only)",
+                    "Omitted Tasks",
+                ],
+                rows,
+            )
+        )
+    lines.append("")
+
+    # 8. False alarms
+    lines.append("## False Alarms (Clean Tasks)")
+    lines.append("")
+    fa = summary["false_alarms"]
+    if not fa:
+        lines.append("None.")
+    else:
+        rows = [
+            [
+                model,
+                arm,
+                str(entry["count"]),
+                str(entry["total"]),
+                _fmt_frac(entry["share"]),
+            ]
+            for (model, arm), entry in fa.items()
+        ]
+        lines.extend(
+            _table(["Model", "Arm", "False Alarms", "Total Runs", "Share"], rows)
+        )
+    lines.append("")
+
+    # 9. Coverage (With Arm) + Without violations
+    lines.append("## Coverage (With Arm)")
+    lines.append("")
+    lines.append("### By Model")
+    lines.append("")
+    by_model = summary["coverage"]["by_model"]
+    if not by_model:
+        lines.append("None.")
+    else:
+        rows = [
+            [
+                model,
+                str(stats["n_runs"]),
+                _fmt_share_cell(
+                    stats["target_loaded_count"],
+                    stats["n_runs"],
+                    stats["target_loaded_share"],
+                ),
+                _fmt_share_cell(
+                    stats["helper_run_count"],
+                    stats["n_runs"],
+                    stats["helper_run_share"],
+                ),
+                _fmt_share_cell(
+                    stats["any_skill_loaded_count"],
+                    stats["n_runs"],
+                    stats["any_skill_loaded_share"],
+                ),
+            ]
+            for model, stats in by_model.items()
+        ]
+        lines.extend(
+            _table(
+                [
+                    "Model",
+                    "Runs",
+                    "Target Loaded",
+                    "Helper Run",
+                    "Any Skill Loaded",
+                ],
+                rows,
+            )
+        )
+    lines.append("")
+
+    lines.append("### By Task")
+    lines.append("")
+    by_task = summary["coverage"]["by_task"]
+    if not by_task:
+        lines.append("None.")
+    else:
+        rows = [
+            [
+                tid,
+                stats["target_skill"],
+                str(stats["n_runs"]),
+                _fmt_share_cell(
+                    stats["target_loaded_count"],
+                    stats["n_runs"],
+                    stats["target_loaded_share"],
+                ),
+                _fmt_share_cell(
+                    stats["helper_run_count"],
+                    stats["n_runs"],
+                    stats["helper_run_share"],
+                ),
+                _fmt_share_cell(
+                    stats["any_skill_loaded_count"],
+                    stats["n_runs"],
+                    stats["any_skill_loaded_share"],
+                ),
+            ]
+            for tid, stats in by_task.items()
+        ]
+        lines.extend(
+            _table(
+                [
+                    "Task",
+                    "Target Skill",
+                    "Runs",
+                    "Target Loaded",
+                    "Helper Run",
+                    "Any Skill Loaded",
+                ],
+                rows,
+            )
+        )
+    lines.append("")
+
+    lines.append("### Without-Arm Library Skill Check")
+    lines.append("")
+    violations = summary["without_violations"]
+    if not violations:
+        lines.append("None.")
+    else:
+        lines.append(
+            f"WARNING: {len(violations)} broken without-arm run(s) had library skills listed or loaded."
+        )
+        lines.append("")
+        rows = [
+            [
+                v["cell"],
+                ", ".join(v["listed_library_skills"]),
+                ", ".join(v["skills_loaded"]),
+            ]
+            for v in violations
+        ]
+        lines.extend(
+            _table(["Cell", "Listed Library Skills", "Skills Loaded"], rows)
+        )
+    lines.append("")
+
+    # 10. Failures and Outside Access
+    lines.append("## Failures and Outside Access")
+    lines.append("")
+    lines.append("### Failures by Class")
+    lines.append("")
+    failures = summary["failures"]
+    if not failures:
+        lines.append("None.")
+    else:
+        first_counts = next(iter(failures.values()))
+        classes = list(first_counts.keys())
+        rows = [
+            [model, arm] + [str(counts.get(cls, 0)) for cls in classes]
+            for (model, arm), counts in failures.items()
+        ]
+        lines.extend(_table(["Model", "Arm"] + classes, rows))
+    lines.append("")
+
+    lines.append("### Outside Access")
+    lines.append("")
+    outside = summary["outside_access"]
+    if not outside:
+        lines.append("None.")
+    else:
+        rows = [
+            [item["cell"], ", ".join(item["kinds"]), str(item["count"])]
+            for item in outside
+        ]
+        lines.extend(_table(["Cell", "Kinds", "Count"], rows))
+    lines.append("")
+
+    # 11. Unstable Cells
+    lines.append("## Unstable Cells")
+    lines.append("")
+    unstable = summary["unstable_cells"]
+    if not unstable:
+        lines.append("None.")
+    else:
+        rows = [
+            [
+                item["task"],
+                item["model"],
+                item["arm"],
+                ", ".join(str(r) for r in item["repeats"]),
+                ", ".join(_fmt_frac(s) for s in item["scores"]),
+                ", ".join(item["failures"]),
+            ]
+            for item in unstable
+        ]
+        lines.extend(
+            _table(
+                ["Task", "Model", "Arm", "Repeats", "Scores", "Failures"],
+                rows,
+            )
+        )
+    lines.append("")
+
+    # 12. Cost, Duration, and Turns
+    lines.append("## Cost, Duration, and Turns")
+    lines.append("")
+    usage = summary["usage"]
+    if not usage:
+        lines.append("None.")
+    else:
+        rows = [
+            [
+                model,
+                arm,
+                str(entry["n_runs"]),
+                _fmt_usage_cell(entry["cost_usd_total"], entry["cost_usd_missing"]),
+                _fmt_usage_cell(
+                    entry["duration_ms_total"],
+                    entry["duration_ms_missing"],
+                    is_duration=True,
+                ),
+                _fmt_usage_cell(entry["turns_mean"], entry["turns_missing"]),
+            ]
+            for (model, arm), entry in usage.items()
+        ]
+        lines.extend(
+            _table(
+                [
+                    "Model",
+                    "Arm",
+                    "Runs",
+                    "Cost USD",
+                    "Duration ms",
+                    "Mean Turns",
+                ],
+                rows,
+            )
+        )
+    lines.append("")
+
+    return "\n".join(lines)
+
+
+def load_tasks(tasks_dir):
+    """Load and validate all task JSON files in tasks_dir."""
+    import score  # noqa: PLC0415
+
+    tasks = {}
+    for path in sorted(Path(tasks_dir).glob("*.json")):
+        task = score.load_task(path)
+        tasks[task["id"]] = task
+    return tasks
+
+
+def load_records(records_path):
+    """Load JSONL records from records_path."""
+    records = []
+    text = Path(records_path).read_text(encoding="utf-8")
+    for raw_line in text.split("\n"):
+        line = raw_line.strip()
+        if line:
+            records.append(json.loads(line))
+    return records
+
+
+def check_task_set(records, current_hash):
+    """Refuse records that were measured on another task set.
+
+    Kinds, target skills and criteria come from the task files, so a summary
+    made with other files would be wrong without looking wrong.
+    """
+    others = sorted({str(r.get("task_set_hash")) for r in records} - {current_hash})
+    if others:
+        raise ValueError(
+            f"records were made with task set {', '.join(others)}, but the task files "
+            f"here are {current_hash}; check out the commit that holds the set they "
+            "were measured on"
+        )
+
+
+def _build_parser():
+    parser = argparse.ArgumentParser(
+        description="Summarize skill-effect evaluation records into summary.md."
+    )
+    parser.add_argument(
+        "--records",
+        required=True,
+        help="Path to records.jsonl.",
+    )
+    parser.add_argument(
+        "--manifest",
+        default=None,
+        help="Path to manifest.json (default: manifest.json next to --records, if present).",
+    )
+    parser.add_argument(
+        "--tasks-dir",
+        default=str(DEFAULT_TASKS_DIR),
+        help="Directory holding task JSON files (default: evals/tasks).",
+    )
+    parser.add_argument(
+        "--out",
+        default=None,
+        help="Output Markdown path (default: summary.md next to --records).",
+    )
+    return parser
+
+
+def main(argv=None):
+    parser = _build_parser()
+    args = parser.parse_args(argv)
+
+    records_path = Path(args.records)
+    records = load_records(records_path)
+    tasks = load_tasks(args.tasks_dir)
+    if Path(args.tasks_dir).resolve() == DEFAULT_TASKS_DIR:
+        import generate  # noqa: PLC0415
+
+        check_task_set(records, generate.task_set_hash(DEFAULT_TASKS_DIR.parents[1]))
+    else:
+        print("note: task-set hash not checked for a custom --tasks-dir", file=sys.stderr)
+
+    if args.manifest is not None:
+        manifest = json.loads(Path(args.manifest).read_text(encoding="utf-8"))
+    else:
+        default_manifest = records_path.parent / "manifest.json"
+        if default_manifest.is_file():
+            manifest = json.loads(default_manifest.read_text(encoding="utf-8"))
+        else:
+            manifest = None
+
+    summary = summarize(records, tasks, manifest=manifest)
+    markdown = render(summary)
+
+    out_path = Path(args.out) if args.out is not None else records_path.parent / "summary.md"
+    out_path.parent.mkdir(parents=True, exist_ok=True)
+    out_path.write_text(markdown, encoding="utf-8")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
