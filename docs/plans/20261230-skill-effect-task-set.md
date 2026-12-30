@@ -738,8 +738,9 @@ tasks in both arms once on `claude-sonnet-5-6` (4), the latter for cost only.
 - [x] compute the frozen task-set hash and write it here
 - [x] from the pilot costs, project the cost of the 96 runs per model; set one
       budget cap and one timeout well above the costliest pilot run
-- [ ] ⚠️ show the owner the projected total and the ceiling look, and wait for
+- [x] ⚠️ show the owner the projected total and the ceiling look, and wait for
       a go-ahead before Task 9
+      (2026-12-30: the owner chose to run the frozen set as it is)
 - [x] run tests on 3.11 and 3.13 - must pass before Task 9
 
 #### Pilot record (2026-12-30, CLI 2.1.358, skills commit 284feb1)
@@ -798,19 +799,41 @@ helper.
 - Create: `evals/results/<run-id>/manifest.json`
 - Create: `tests/test_evals_results.py`
 
-- [ ] run all 96 cells
-- [ ] write `manifest.json`: task-set hash, skills commit, CLI version, models,
+- [x] run all 96 cells
+- [x] write `manifest.json`: task-set hash, skills commit, CLI version, models,
       run-order seed, budget cap, timeout, listing-budget setting, start and
       end dates, reruns
-- [ ] generate the summary
-- [ ] search the committed files for the home directory name and for absolute
+- [x] generate the summary
+- [x] search the committed files for the home directory name and for absolute
       paths (rule 10)
-- [ ] read at least one `with` and one `without` log per task to confirm the
+- [x] read at least one `with` and one `without` log per task to confirm the
       records say what happened
-- [ ] add a test that the committed `summary.md` is what `summarize.py`
+- [x] add a test that the committed `summary.md` is what `summarize.py`
       produces from the committed `records.jsonl`, and that every record
       carries the frozen task-set hash
-- [ ] run tests on 3.11 and 3.13 - must pass before Task 10
+- [x] run tests on 3.11 and 3.13 - must pass before Task 10
+
+#### Measurement record (run `20261230-run1`)
+
+- 96 of 96 cells have a record; no rerun; 29 minutes of wall time; 4.94 USD
+  by the CLI's own figure (Haiku 0.28, Sonnet 4.66), against a projection of
+  4.7.
+- Cross-check of records against logs, all 96: every answer written with the
+  Write tool equals the recorded answer (38 runs; the rest wrote through the
+  shell), every Skill call is in `skills_loaded`. At least one `with` and one
+  `without` log per task was read.
+- ⚠️ **One answer was lost to the harness.** `rare-type-clean`, `with`, Haiku,
+  repeat 1: the agent ran `cd` into the skills folder in a shell command, and
+  its later Write of `answer.json` was denied. Two probe runs confirmed the
+  cause: the CLI resolves the allow rule `Write(./**)` against the shell's
+  current directory. The run stays `no-answer` with score 0 under rule 8; the
+  answer it tried to write matches the truth. Only an agent that changes
+  directory can hit this, which in practice means the `with` arm. The runner
+  now passes the rule as an absolute path (probed: Write and Edit work after
+  `cd`, a write outside the folder is still denied). Run 1 used the relative
+  rule; its manifest says so.
+- Five outside-access flags, all `pip install` attempts that the sandbox
+  blocked. No run read outside its folder.
 
 ### Task 10: Verify acceptance criteria
 

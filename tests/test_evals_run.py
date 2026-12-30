@@ -758,7 +758,9 @@ class TestPureHelpers(unittest.TestCase):
             "claude-haiku-5-5",
             "/tmp/run1/settings.json",
             0.5,
+            "/tmp/w1/analysis",
         )
+        workdir_abs = str(Path("/tmp/w1/analysis").resolve())
         expected = [
             "/usr/local/bin/fake-claude",
             "-p",
@@ -775,7 +777,7 @@ class TestPureHelpers(unittest.TestCase):
             "--tools",
             "Read Write Edit Glob Grep Skill Bash",
             "--allowed-tools",
-            "Read Glob Grep Skill Bash Write(./**) Edit(./**)",
+            f"Read Glob Grep Skill Bash Write(/{workdir_abs}/**) Edit(/{workdir_abs}/**)",
             "--settings",
             "/tmp/run1/settings.json",
             "--no-session-persistence",
@@ -784,6 +786,10 @@ class TestPureHelpers(unittest.TestCase):
             "0.5",
         ]
         self.assertEqual(got, expected)
+        # the rule is absolute: a relative one stops working once the agent runs "cd"
+        self.assertNotIn("./**", " ".join(got))
+        with self.assertRaises(ValueError):
+            run.agent_argv("a", "m", "s.json", 0.5, "/tmp/has space/analysis")
 
     def test_classify_precedence(self):
         ok_score = {"failure": "none", "score": 1.0, "criteria": []}
@@ -1091,7 +1097,9 @@ class TestRunnerWithFakeAgent(unittest.TestCase):
         log_path = self.tmp_path / "out.jsonl"
         err_path = self.tmp_path / "out.err"
 
-        argv = run.agent_argv(self.agent, "fake-m1", self.tmp_path / "s.json", 0.5)
+        argv = run.agent_argv(
+            self.agent, "fake-m1", self.tmp_path / "s.json", 0.5, self.tmp_path
+        )
         with mock.patch.dict(
             os.environ,
             {"CLAUDECODE": "1", "FAKE_AGENT_CONFIG": str(cfg_path)},

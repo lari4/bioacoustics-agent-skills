@@ -258,8 +258,19 @@ def prepare_workdir(workdir, task, arm, root=None, skills_commit=None):
     return truth
 
 
-def agent_argv(agent_cmd, model, settings_path, budget):
-    """Return the exact CLI argument list from the Task 1 recipe."""
+def agent_argv(agent_cmd, model, settings_path, budget, workdir):
+    """Return the CLI argument list of the Task 1 recipe.
+
+    One change from the recipe as first recorded: Write and Edit are allowed
+    by the absolute path of the workdir, not by "./**". The CLI resolves a
+    relative rule against the shell's current directory, so after the agent
+    runs "cd" in a shell command it could no longer write answer.json. That
+    cost one run of the first measurement its answer.
+    """
+    workdir_abs = str(Path(workdir).resolve())
+    if any(ch.isspace() for ch in workdir_abs) or any(ch in workdir_abs for ch in "()*"):
+        raise ValueError("workdir path must not contain spaces, parentheses or '*'")
+    write_rules = f"Write(/{workdir_abs}/**) Edit(/{workdir_abs}/**)"
     return [
         str(agent_cmd),
         "-p",
@@ -276,7 +287,7 @@ def agent_argv(agent_cmd, model, settings_path, budget):
         "--tools",
         "Read Write Edit Glob Grep Skill Bash",
         "--allowed-tools",
-        "Read Glob Grep Skill Bash Write(./**) Edit(./**)",
+        f"Read Glob Grep Skill Bash {write_rules}",
         "--settings",
         str(settings_path),
         "--no-session-persistence",
@@ -1220,7 +1231,9 @@ def main(argv=None, root=None):
                 root=repo_root,
                 skills_commit=resolved_commit,
             )
-            argv_cmd = agent_argv(args.agent_cmd, item["model"], settings_path, args.budget)
+            argv_cmd = agent_argv(
+                args.agent_cmd, item["model"], settings_path, args.budget, workdir
+            )
             exit_status, timed_out = run_agent(
                 argv_cmd,
                 workdir,
