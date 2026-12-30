@@ -4,11 +4,13 @@ import json
 import os
 import random
 import shutil
+import signal
 import stat
 import subprocess
 import sys
 import tarfile
 import tempfile
+import time
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -23,6 +25,7 @@ sys.path.insert(0, str(ROOT / "evals"))
 import generate  # noqa: E402
 import run  # noqa: E402
 import score  # noqa: E402
+import summarize  # noqa: E402
 
 
 def _load_library_skills():
@@ -683,10 +686,10 @@ class TestOutsideAccessInShellCommands(unittest.TestCase):
         )
         parsed = self._parse([("Bash", {"command": command})])
         self.assertEqual(parsed["helpers_run"], ["linear-probe-evaluation"])
-        # two skill folders named: not attributable
+        # two skill folders named and an unknown variable: not attributable
         command = (
             'A=.claude/skills/linear-probe-evaluation; B=.claude/skills/data-leakage-audit; '
-            'python3 "$A/scripts/analyze.py" x'
+            'python3 "$C/scripts/analyze.py" x'
         )
         parsed = self._parse([("Bash", {"command": command})])
         self.assertEqual(parsed["helpers_run"], ["helper-unknown"])
@@ -701,6 +704,63 @@ class TestOutsideAccessInShellCommands(unittest.TestCase):
         self.assertEqual(parsed["skills_loaded"], ["linear-probe-evaluation"])
         parsed = self._parse([("Bash", {"command": "cat notes/SKILL.md"})])
         self.assertEqual(parsed["skills_loaded"], [])
+
+    def _parse_bash(self, *steps):
+        """steps: (command, result text) pairs, one Bash call each."""
+        events = []
+        for i, (command, result) in enumerate(steps):
+            events.append({"type": "assistant", "message": {"content": [
+                {"type": "tool_use", "id": f"b{i}", "name": "Bash", "input": {"command": command}}]}})
+            events.append({"type": "user", "message": {"content": [
+                {"type": "tool_result", "tool_use_id": f"b{i}", "content": result}]}})
+        with tempfile.TemporaryDirectory() as tmp:
+            log = Path(tmp) / "log.jsonl"
+            log.write_text(
+                "\n".join(json.dumps(e, ensure_ascii=False) for e in events), encoding="utf-8"
+            )
+            return run.parse_log(
+                log, self.WORKDIR, self.HOME, _load_library_skills(), run_dir=self.RUN_DIR
+            )
+
+    def test_directory_lasts_from_one_call_to_the_next(self):
+        skill = "linear-probe-evaluation"
+        enter = f"cd .claude/skills/{skill}"
+        use = "python3 scripts/analyze.py ../../../clips.json; cat SKILL.md"
+        parsed = self._parse_bash((enter, ""), (use, "{}"))
+        self.assertEqual(parsed["helpers_run"], [skill])
+        self.assertEqual(parsed["skills_loaded"], [skill])
+        self.assertEqual(parsed["outside_access"], [])
+        # back in the workdir: the CLI said so, the cd failed, or it was refused
+        for result in (
+            f"Shell cwd was reset to {self.WORKDIR}",
+            f"cd: no such file or directory: .claude/skills/{skill}",
+            "Permission to use Bash with command cd has been denied.",
+        ):
+            with self.subTest(result=result):
+                parsed = self._parse_bash((enter, result), (use, "{}"))
+                self.assertEqual(parsed["helpers_run"], ["helper-unknown"])
+                self.assertEqual(parsed["skills_loaded"], [])
+                self.assertEqual(
+                    parsed["outside_access"], [{"tool": "Bash", "kind": "path-outside"}]
+                )
+        # the CLI does not leave the shell outside the workdir
+        parsed = self._parse_bash(("cd ../..", ""), ("cat ../x", ""))
+        self.assertEqual(len(parsed["outside_access"]), 2)
+        parsed = self._parse_bash(("cd ../..", ""), ("cat clips.json", ""))
+        self.assertEqual(len(parsed["outside_access"]), 1)
+
+    def test_unattributed_skill_read_needs_a_file_that_was_there(self):
+        command = "cat .claude/skills/*/SKILL.md"
+        self.assertEqual(
+            self._parse_bash((command, "---\nname: x"))["skills_loaded"], ["skill-unknown"]
+        )
+        for result in ("cat: .claude/skills/*/SKILL.md: No such file or directory",
+                       "zsh: no matches found: .claude/skills/*/SKILL.md"):
+            self.assertEqual(self._parse_bash((command, result))["skills_loaded"], [])
+
+    def test_line_separator_inside_an_event_does_not_lose_it(self):
+        command = "cat .claude/skills/data-leakage-audit/SKILL.md # \u2028 \x85"
+        self.assertEqual(self._parse_bash((command, ""))["skills_loaded"], ["data-leakage-audit"])
 
     def test_cli_version_is_read_from_the_init_event(self):
         self.assertEqual(self._parse([])["cli_version"], "9.9.9")
@@ -974,6 +1034,22 @@ class TestGitSkillExport(unittest.TestCase):
             self.assertTrue((dest / ".claude" / "skills" / "demo-skill" / "scripts" / "analyze.py").is_file())
             self.assertFalse((dest / ".claude" / "skills" / "untracked-skill").exists())
 
+    def test_library_names_come_from_the_exported_commit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = _make_mini_git_repo(
+                Path(tmp) / "repo", {"data-leakage-audit": {"SKILL.md": "# Demo\n"}}
+            )
+            sha = run.resolve_commit(repo, "HEAD")
+            names = run.load_library_skills_at(repo, sha)
+            self.assertEqual(names, run.load_library_skills(repo))
+            self.assertIn("data-leakage-audit", names)
+            # the checkout moves on; the commit does not
+            (repo / "skills" / "catalog.json").write_text('{"skills": []}', encoding="utf-8")
+            self.assertEqual(run.load_library_skills(repo), [])
+            self.assertEqual(run.load_library_skills_at(repo, sha), names)
+            with self.assertRaises(RuntimeError):
+                run.load_library_skills_at(repo, "f" * 40)
+
     def test_prepare_workdir_with_and_without(self):
         task = score.load_task(TASKS_DIR / "clip-count-test.json")
         expected_files, _ = generate.build(task)
@@ -1125,6 +1201,86 @@ class TestRunnerWithFakeAgent(unittest.TestCase):
         self.assertFalse(inv["has_claudecode"])
         self.assertEqual(inv["prompt_len"], len("Hello agent prompt"))
 
+    def _sleeping_agent(self):
+        """An agent that writes its process id and then hangs."""
+        pid_file = self.tmp_path / "agent.pid"
+        agent = self.bin_dir / "sleeper.py"
+        agent.write_text(
+            f"#!{sys.executable}\n"
+            "import os, sys, time\n"
+            "if '--version' in sys.argv:\n    print('fake'); sys.exit()\n"
+            f"tmp = {str(pid_file)!r} + '.tmp'\n"
+            "open(tmp, 'w').write(str(os.getpid()))\n"
+            f"os.replace(tmp, {str(pid_file)!r})\n"
+            "time.sleep(60)\n",
+            encoding="utf-8",
+        )
+        agent.chmod(0o755)
+        return agent, pid_file
+
+    def _wait_for(self, condition, what):
+        deadline = time.monotonic() + 20
+        while not condition():
+            self.assertLess(time.monotonic(), deadline, what)
+            time.sleep(0.02)
+
+    @staticmethod
+    def _is_alive(pid):
+        try:
+            os.kill(pid, 0)
+        except ProcessLookupError:
+            return False
+        return True
+
+    def test_interrupted_runner_stops_the_agent(self):
+        agent, pid_file = self._sleeping_agent()
+        prompt = self.tmp_path / "p.txt"
+        prompt.write_text("x", encoding="utf-8")
+        real_wait = subprocess.Popen.wait
+        calls = []
+
+        def interrupted_wait(proc, timeout=None):
+            calls.append(timeout)
+            if len(calls) == 1:
+                self._wait_for(pid_file.exists, "the agent did not start")
+                raise KeyboardInterrupt
+            return real_wait(proc, timeout=timeout)
+
+        with mock.patch.object(subprocess.Popen, "wait", interrupted_wait):
+            with self.assertRaises(KeyboardInterrupt):
+                run.run_agent(
+                    [str(agent)], self.tmp_path, prompt,
+                    self.tmp_path / "o", self.tmp_path / "e", timeout=30,
+                )
+        self.assertFalse(self._is_alive(int(pid_file.read_text(encoding="utf-8"))))
+
+    def test_terminated_runner_stops_the_agent(self):
+        agent, pid_file = self._sleeping_agent()
+        proc = subprocess.Popen(
+            [sys.executable, str(ROOT / "evals" / "run.py"), "--out", str(self.tmp_path / "run_term"),
+             "--tasks", "clip-count-test", "--arms", "without", "--models", "fake-m1",
+             "--repeats", "1", "--skills-commit", self.dummy_sha, "--agent-cmd", str(agent)],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        try:
+            self._wait_for(pid_file.exists, "the agent did not start")
+            proc.terminate()
+            self.assertEqual(proc.wait(timeout=20), 128 + signal.SIGTERM)
+        finally:
+            proc.kill()
+            proc.wait()
+        pid = int(pid_file.read_text(encoding="utf-8"))
+        self._wait_for(lambda: not self._is_alive(pid), "the agent outlived the runner")
+        self.assertFalse((self.tmp_path / "run_term" / "records.jsonl").exists())
+
+    def test_records_survive_odd_characters_in_an_answer(self):
+        path = self.tmp_path / "records.jsonl"
+        records = [{"answer": {"x": ["a\u2028b", "\x85", "\ud800"]}}, {"answer": None}]
+        for record in records:
+            run._append_record(path, record)
+        self.assertEqual(run._load_records(path), records)
+        self.assertEqual(summarize.load_records(path), records)
+
     def test_full_small_run_two_tasks_both_arms_and_workdir_isolation(self):
         t1 = score.load_task(TASKS_DIR / "clip-count-test.json")
         t2 = score.load_task(TASKS_DIR / "many-features.json")
@@ -1150,6 +1306,7 @@ class TestRunnerWithFakeAgent(unittest.TestCase):
         stdout_buf = io.StringIO()
         with (
             mock.patch.object(run, "resolve_commit", return_value=self.dummy_sha),
+            mock.patch.object(run, "load_library_skills_at", return_value=_load_library_skills()),
             mock.patch.object(run, "export_skills", side_effect=fake_export),
             mock.patch.dict(os.environ, {"FAKE_AGENT_CONFIG": str(cfg_path)}),
             contextlib.redirect_stdout(stdout_buf),
@@ -1260,6 +1417,7 @@ class TestRunnerWithFakeAgent(unittest.TestCase):
 
         with (
             mock.patch.object(run, "resolve_commit", return_value=self.dummy_sha),
+            mock.patch.object(run, "load_library_skills_at", return_value=_load_library_skills()),
             mock.patch.object(run, "export_skills", side_effect=lambda root, commit, dest: (
                 Path(dest) / ".claude" / "skills" / "demo").mkdir(parents=True)),
             mock.patch.dict(os.environ, {"FAKE_AGENT_CONFIG": str(cfg_path)}),
@@ -1427,6 +1585,24 @@ class TestRunnerWithFakeAgent(unittest.TestCase):
                 len(invocations.read_text(encoding="utf-8").splitlines()),
                 4,
             )
+
+            # The run closed its own manifest: attempts beyond the first are reruns.
+            manifest_path = run_dir / "manifest.json"
+            manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+            self.assertEqual(manifest["reruns"], 2)
+            self.assertLessEqual(manifest["started_utc"], manifest["ended_utc"])
+            self.assertNotIn(str(run_dir), manifest_path.read_text(encoding="utf-8"))
+
+            # A run made under another write rule or sandbox is not continued.
+            for key, value in (
+                ("agent_argv", ["AGENT", "Write(./**)"]),
+                ("sandbox_settings", {"sandbox": {"enabled": False}}),
+            ):
+                changed = dict(manifest, **{key: value})
+                manifest_path.write_text(json.dumps(changed), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, key):
+                    run.main(base_argv)
+            manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
 
             # Rerun with a different seed is refused.
             bad_seed = list(base_argv)

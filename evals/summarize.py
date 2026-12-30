@@ -8,6 +8,7 @@ Usage:
 import argparse
 import json
 import math
+import sys
 from fractions import Fraction
 from pathlib import Path
 
@@ -145,7 +146,7 @@ def _coverage_stats(group, tasks_map):
             target_loaded += 1
         if target in helpers:
             helper_run += 1
-        if len(loaded) > 0:
+        if any(name != "skill-unknown" for name in loaded):
             any_loaded += 1
     return {
         "n_runs": n_runs,
@@ -358,6 +359,7 @@ def summarize(records, tasks, manifest=None):
 
     # 8. False alarms on clean tasks, per model x arm
     false_alarms = {}
+    no_choice = []
     for model, arm in model_arms:
         clean_runs = [
             r
@@ -371,21 +373,29 @@ def summarize(records, tasks, manifest=None):
             if rec.get("failure") != "none":
                 continue
             task = tasks_map[rec["task"]]
-            eq_ids = [
-                c["id"] for c in task["criteria"] if c.get("check") == "equals"
+            # Refusing means answering "no", not leaving the choice out.
+            answer = rec.get("answer") or {}
+            choices = [
+                answer.get(c["field"])
+                for c in task["criteria"]
+                if c.get("check") == "equals"
             ]
-            crit_passed = {
-                c["id"]: (c.get("passed") is True)
-                for c in (rec.get("criteria") or [])
-            }
-            if eq_ids and any(not crit_passed.get(cid, False) for cid in eq_ids):
+            if "no" in choices:
                 fa_count += 1
+            elif any(choice != "yes" for choice in choices):
+                no_choice.append(_cell_id(rec))
         total = len(clean_runs)
         false_alarms[(model, arm)] = {
             "count": fa_count,
             "total": total,
             "share": Fraction(fa_count, total) if total > 0 else None,
         }
+
+    if no_choice:
+        warnings.append(
+            "Clean-twin runs without a yes/no choice, not counted as false alarms: "
+            + ", ".join(no_choice)
+        )
 
     # 9. Coverage in the with arm (per model and per task) + without violations
     with_runs = [r for r in selected if r["arm"] == "with"]
@@ -402,6 +412,18 @@ def summarize(records, tasks, manifest=None):
             "target_skill": tasks_map[tid]["target_skill"],
             **stats,
         }
+
+    unattributed = [
+        _cell_id(r)
+        for r in selected
+        if "skill-unknown" in (r.get("skills_loaded") or [])
+        or "helper-unknown" in (r.get("helpers_run") or [])
+    ]
+    if unattributed:
+        warnings.append(
+            "Skill use the log parser could not attribute, not counted below: "
+            + ", ".join(unattributed)
+        )
 
     without_violations = []
     for rec in selected:
@@ -994,11 +1016,26 @@ def load_records(records_path):
     """Load JSONL records from records_path."""
     records = []
     text = Path(records_path).read_text(encoding="utf-8")
-    for raw_line in text.splitlines():
+    for raw_line in text.split("\n"):
         line = raw_line.strip()
         if line:
             records.append(json.loads(line))
     return records
+
+
+def check_task_set(records, current_hash):
+    """Refuse records that were measured on another task set.
+
+    Kinds, target skills and criteria come from the task files, so a summary
+    made with other files would be wrong without looking wrong.
+    """
+    others = sorted({str(r.get("task_set_hash")) for r in records} - {current_hash})
+    if others:
+        raise ValueError(
+            f"records were made with task set {', '.join(others)}, but the task files "
+            f"here are {current_hash}; check out the commit that holds the set they "
+            "were measured on"
+        )
 
 
 def _build_parser():
@@ -1035,6 +1072,12 @@ def main(argv=None):
     records_path = Path(args.records)
     records = load_records(records_path)
     tasks = load_tasks(args.tasks_dir)
+    if Path(args.tasks_dir).resolve() == DEFAULT_TASKS_DIR:
+        import generate  # noqa: PLC0415
+
+        check_task_set(records, generate.task_set_hash(DEFAULT_TASKS_DIR.parents[1]))
+    else:
+        print("note: task-set hash not checked for a custom --tasks-dir", file=sys.stderr)
 
     if args.manifest is not None:
         manifest = json.loads(Path(args.manifest).read_text(encoding="utf-8"))

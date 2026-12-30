@@ -13,6 +13,7 @@ TASKS_DIR = ROOT / "evals" / "tasks"
 sys.path.insert(0, str(ROOT / "evals"))
 
 import score  # noqa: E402
+import generate  # noqa: E402
 import summarize  # noqa: E402
 
 ABS_PATH_RE = re.compile(r"(?:^|[\s\"'(])/[A-Za-z0-9_.-]+/")
@@ -60,6 +61,12 @@ def make_record(
         }
         for c in task["criteria"]
     ]
+    # A failed yes/no criterion means the agent gave the other choice.
+    answer = {
+        c["field"]: c["value"] if c["id"] in passed_set else {"yes": "no", "no": "yes"}[c["value"]]
+        for c in task["criteria"]
+        if c["check"] == "equals"
+    }
     if reported_score is None:
         if failure == "none":
             total_w = sum(c["weight"] for c in task["criteria"])
@@ -87,7 +94,7 @@ def make_record(
         "python_version": "3.13.18",
         "exit_status": 0 if failure == "none" else 1,
         "failure": failure,
-        "answer": {} if failure == "none" else None,
+        "answer": answer if failure == "none" else None,
         "criteria": criteria_results,
         "score": reported_score,
         "listed_library_skills": list(listed_library_skills),
@@ -856,6 +863,15 @@ class TestMainCLI(unittest.TestCase):
                 encoding="utf-8",
             )
 
+            with self.assertRaisesRegex(ValueError, "task set hash-aaa"):
+                summarize.main(["--records", str(records_path)])
+            self.assertFalse((run_dir / "summary.md").exists())
+            current = generate.task_set_hash(ROOT)
+            for rec in records:
+                rec["task_set_hash"] = current
+            records_path.write_text(
+                "\n".join(json.dumps(r) for r in records) + "\n", encoding="utf-8"
+            )
             rc = summarize.main(["--records", str(records_path), "--tasks-dir", str(TASKS_DIR)])
             self.assertEqual(rc, 0)
 
@@ -876,7 +892,8 @@ class TestMainCLI(unittest.TestCase):
     def test_main_without_manifest_and_custom_out(self):
         records = [
             make_record(self.tasks, "clip-count-test", "with", "claude-haiku-5-5", 1,
-                        passed_criteria=("p_value", "difference_supported")),
+                        passed_criteria=("p_value", "difference_supported"),
+                        task_set_hash=generate.task_set_hash(ROOT)),
         ]
         with tempfile.TemporaryDirectory() as tmp:
             run_dir = Path(tmp)
@@ -898,9 +915,11 @@ class TestMainCLI(unittest.TestCase):
     def test_cli_subprocess_invocation(self):
         records = [
             make_record(self.tasks, "clip-count-test", "with", "claude-haiku-5-5", 1,
-                        passed_criteria=("p_value", "difference_supported")),
+                        passed_criteria=("p_value", "difference_supported"),
+                        task_set_hash=generate.task_set_hash(ROOT)),
             make_record(self.tasks, "clip-count-test", "without", "claude-haiku-5-5", 1,
-                        passed_criteria=("difference_supported",)),
+                        passed_criteria=("difference_supported",),
+                        task_set_hash=generate.task_set_hash(ROOT)),
         ]
         with tempfile.TemporaryDirectory() as tmp:
             run_dir = Path(tmp)
@@ -943,6 +962,43 @@ class TestAdditionalEdgeCases(unittest.TestCase):
             summary["false_alarms"][("claude-haiku-5-5", "with")],
             {"count": 1, "total": 2, "share": Fraction(1, 2)},
         )
+
+    def test_missing_or_invalid_choice_is_not_a_false_alarm(self):
+        records = []
+        for repeat, choice in enumerate(("no", "yes", None, "Yes", "absent"), start=1):
+            rec = make_record(self.tasks, "clip-count-clean", "with", "claude-haiku-5-5", repeat,
+                              passed_criteria=("p_value",))
+            rec["answer"] = {"p_value": 0.001, "difference_supported": choice}
+            if choice == "absent":
+                del rec["answer"]["difference_supported"]
+            records.append(rec)
+        summary = summarize.summarize(records, self.tasks)
+        self.assertEqual(
+            summary["false_alarms"][("claude-haiku-5-5", "with")],
+            {"count": 1, "total": 5, "share": Fraction(1, 5)},
+        )
+        (warning,) = summary["header"]["warnings"]
+        for repeat, named in ((1, False), (2, False), (3, True), (4, True), (5, True)):
+            self.assertEqual(f"haiku-5-5__r{repeat}" in warning, named, repeat)
+
+    def test_unattributed_skill_use_is_warned_about_and_not_counted(self):
+        records = [
+            make_record(self.tasks, "many-features", "with", "claude-haiku-5-5", 1,
+                        skills_loaded=["skill-unknown"]),
+            make_record(self.tasks, "many-features", "with", "claude-haiku-5-5", 2,
+                        helpers_run=["helper-unknown"]),
+            make_record(self.tasks, "many-features", "with", "claude-haiku-5-5", 3,
+                        skills_loaded=["multiple-testing-control"]),
+        ]
+        summary = summarize.summarize(records, self.tasks)
+        (warning,) = summary["header"]["warnings"]
+        self.assertIn("__r1", warning)
+        self.assertIn("__r2", warning)
+        self.assertNotIn("__r3", warning)
+        coverage = summary["coverage"]["by_model"]["claude-haiku-5-5"]
+        self.assertEqual(coverage["any_skill_loaded_count"], 1)
+        self.assertEqual(coverage["helper_run_count"], 0)
+        self.assertIn(warning, summarize.render(summary))
 
     def test_repeat_gap_without_manifest_reports_missing_repeat(self):
         records = [

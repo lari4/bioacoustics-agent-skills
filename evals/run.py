@@ -13,16 +13,20 @@ import platform
 import posixpath
 import random
 import re
-import shlex
 import shutil
 import signal
 import subprocess
 import sys
 import tarfile
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT / "evals") not in sys.path:
+    sys.path.insert(0, str(ROOT / "evals"))
+
+import shell_log  # noqa: E402
 
 VALID_ARMS = ("with", "without")
 DEFAULT_ARMS = ("with", "without")
@@ -49,26 +53,13 @@ NETWORK_RE = re.compile(
     r"(?:https?://|(?<!\.)\b(?:curl|wget|pip3?|ssh|scp|urllib|socket)\b(?!/))",
     re.IGNORECASE,
 )
-# Any "<name>/SKILL.md": after "cd .claude/skills" the command no longer says
-# "skills/". Only names of library skills are kept by the caller.
-SKILL_MD_RE = re.compile(r"(?:^|[\s/\"'=])([A-Za-z0-9_-]+)/SKILL\.md")
-SKILL_HELPER_RE = re.compile(r"(?:^|/)skills/([^/\s\"']+)/scripts/analyze\.py$")
-SKILL_MENTION_RE = re.compile(r"skills/([A-Za-z0-9_-]+)")
-SKILL_DIR_RE = re.compile(r"(?:^|/)skills/([^/\s\"']+)$")
-PYTHON_CMD_RE = re.compile(r"^python(?:3(?:\.\d+)?)?$")
-ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=.*$")
-BASH_ABS_PATH_RE = re.compile(
-    r"(?:^|[\s\"'=<>:,;(|&])(/[^ \t\n\r\"'`;|&<>()]+)"
-)
 ABSOLUTE_PATH_RE = re.compile(r"(?:^|(?<=[\s\"'=(,]))/(?!/)(?:[^\s\"'<>),;]+)")
 FULL_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
-HOME_REF_RE = re.compile(r"(?:^|[\s\"'=(:])~(?=/|\s|$)|\$\{?HOME\b")
-SUBSHELL_RE = re.compile(r"\$\(([^()]+)\)|`([^`]+)`")
-TOKEN_SPLIT_RE = re.compile(r"[=:,]")
+CD_FAILED_RE = re.compile(r"\bcd:.*(?:no such file|not a directory|permission denied)", re.IGNORECASE)
+NOTHING_THERE_RE = re.compile(r"no such file|no matches found", re.IGNORECASE)
 # The agent is told its working directory, so the live folder gets a name that
 # says nothing about the task, the arm or the experiment.
 LIVE_WORKDIR_NAME = "analysis"
-PYTHON_ARG_FLAGS = ("-W", "-X", "-Q")
 
 
 def _reject_json_constant(token):
@@ -83,6 +74,20 @@ def load_library_skills(root):
     """Return sorted library skill names from skills/catalog.json."""
     catalog_path = Path(root) / "skills" / "catalog.json"
     catalog = json.loads(catalog_path.read_text(encoding="utf-8"))
+    return sorted(entry["name"] for entry in catalog["skills"])
+
+
+def load_library_skills_at(root, commit):
+    """Return sorted library skill names from skills/catalog.json at a commit."""
+    proc = subprocess.run(
+        ["git", "-C", str(root), "show", f"{commit}:skills/catalog.json"],
+        capture_output=True,
+        timeout=30,
+    )
+    if proc.returncode != 0:
+        err = proc.stderr.decode("utf-8", errors="replace").strip()
+        raise RuntimeError(f"git show failed for the catalog at {commit!r}: {err}")
+    catalog = json.loads(proc.stdout.decode("utf-8"))
     return sorted(entry["name"] for entry in catalog["skills"])
 
 
@@ -299,6 +304,16 @@ def agent_argv(agent_cmd, model, settings_path, budget, workdir):
     ]
 
 
+def recipe_argv(budget):
+    """The CLI arguments with the paths and names of one run left out.
+
+    The manifest holds them, so a run cannot be resumed under other rules.
+    """
+    workdir = Path("/WORKDIR")
+    argv = agent_argv("AGENT", "MODEL", "SETTINGS", budget, workdir)
+    return [arg.replace(str(workdir.resolve()), "WORKDIR") for arg in argv]
+
+
 def agent_version(agent_cmd):
     """Query `<agent_cmd> --version` and return its trimmed output."""
     env = {k: v for k, v in os.environ.items() if k != "CLAUDECODE"}
@@ -341,13 +356,23 @@ def run_agent(argv, workdir, prompt_path, log_path, err_path, timeout):
             timed_out = False
         except subprocess.TimeoutExpired:
             timed_out = True
-            try:
-                os.killpg(proc.pid, signal.SIGKILL)
-            except OSError:
-                proc.kill()
-            exit_status = proc.wait()
+            exit_status = _kill_group(proc)
+        except BaseException:
+            # The agent has its own session, so Ctrl-C does not reach it. Left
+            # alone it would go on spending and writing to a log that the
+            # resumed attempt opens again.
+            _kill_group(proc)
+            raise
 
     return exit_status, timed_out
+
+
+def _kill_group(proc):
+    try:
+        os.killpg(proc.pid, signal.SIGKILL)
+    except OSError:
+        proc.kill()
+    return proc.wait()
 
 
 def _tool_result_text(item):
@@ -371,195 +396,6 @@ def _is_permission_refusal(result_item):
     return _tool_result_text(result_item).lstrip().startswith("Permission to use")
 
 
-def _is_under(path_norm, base_norm):
-    base = base_norm.rstrip("/")
-    if not base:
-        return path_norm.startswith("/")
-    return path_norm == base or path_norm.startswith(base + "/")
-
-
-def _split_shell_segments(command):
-    """Split a shell command on unquoted &&, ||, ;, |, newline, and subshell parens."""
-    segments = []
-    buf = []
-    in_single = False
-    in_double = False
-    escaped = False
-    i = 0
-    n = len(command)
-
-    while i < n:
-        ch = command[i]
-        if escaped:
-            buf.append(ch)
-            escaped = False
-            i += 1
-            continue
-        if in_single:
-            if ch == "'":
-                in_single = False
-            buf.append(ch)
-            i += 1
-            continue
-        if in_double:
-            if ch == "\\":
-                escaped = True
-            elif ch == '"':
-                in_double = False
-            buf.append(ch)
-            i += 1
-            continue
-
-        if ch == "\\":
-            escaped = True
-            buf.append(ch)
-            i += 1
-            continue
-        if ch == "'":
-            in_single = True
-            buf.append(ch)
-            i += 1
-            continue
-        if ch == '"':
-            in_double = True
-            buf.append(ch)
-            i += 1
-            continue
-
-        if ch in (";", "\n"):
-            seg = "".join(buf).strip()
-            if seg:
-                segments.append(seg)
-            buf = []
-            i += 1
-            continue
-        if ch in ("&", "|"):
-            seg = "".join(buf).strip()
-            if seg:
-                segments.append(seg)
-            buf = []
-            if i + 1 < n and command[i + 1] == ch:
-                i += 2
-            else:
-                i += 1
-            continue
-        buf.append(ch)
-        i += 1
-
-    seg = "".join(buf).strip()
-    if seg:
-        segments.append(seg)
-    return segments
-
-
-def _tokenize_segment(segment):
-    cleaned = segment.strip().lstrip("(").rstrip(")").strip()
-    if not cleaned:
-        return []
-    try:
-        tokens = shlex.split(cleaned)
-    except ValueError:
-        tokens = cleaned.split()
-    return tokens
-
-
-def _extract_python_script(tokens):
-    """If tokens invoke python/python3 on a script file, return that script path."""
-    idx = 0
-    while idx < len(tokens) and ENV_ASSIGN_RE.match(tokens[idx]):
-        idx += 1
-    if idx < len(tokens) and posixpath.basename(tokens[idx]) == "env":
-        idx += 1
-        while idx < len(tokens) and (
-            tokens[idx].startswith("-") or ENV_ASSIGN_RE.match(tokens[idx])
-        ):
-            if tokens[idx] == "-u" and idx + 1 < len(tokens):
-                idx += 2
-            else:
-                idx += 1
-    if idx >= len(tokens):
-        return None
-    cmd_name = posixpath.basename(tokens[idx])
-    if not PYTHON_CMD_RE.fullmatch(cmd_name):
-        return None
-
-    idx += 1
-    while idx < len(tokens):
-        tok = tokens[idx]
-        if tok == "--":
-            return tokens[idx + 1] if idx + 1 < len(tokens) else None
-        if tok in ("-c", "-m"):
-            return None
-        if tok in PYTHON_ARG_FLAGS:
-            idx += 2
-            continue
-        if tok.startswith("-"):
-            idx += 1
-            continue
-        return tok
-    return None
-
-
-def _helpers_from_bash_command(command, library_skill_set):
-    """Return attributed helper names (or 'helper-unknown') run in a Bash command."""
-    found = set()
-    current_cd_skill = None
-
-    for match in SUBSHELL_RE.finditer(command):
-        found |= _helpers_from_bash_command(
-            match.group(1) or match.group(2), library_skill_set
-        )
-
-    for seg in _split_shell_segments(command):
-        tokens = _tokenize_segment(seg)
-        if not tokens:
-            continue
-
-        if tokens[0] == "cd":
-            target_dir = None
-            for tok in tokens[1:]:
-                if tok in ("-L", "-P", "--"):
-                    continue
-                target_dir = tok
-                break
-            if target_dir is not None:
-                norm_dir = posixpath.normpath(target_dir.rstrip("/"))
-                match = SKILL_DIR_RE.search(norm_dir)
-                if match and match.group(1) in library_skill_set:
-                    current_cd_skill = match.group(1)
-                else:
-                    current_cd_skill = None
-            else:
-                current_cd_skill = None
-            continue
-
-        script = _extract_python_script(tokens)
-        if script is None:
-            continue
-        norm_script = posixpath.normpath(script)
-        if norm_script == "scripts/analyze.py" or norm_script.endswith("/scripts/analyze.py"):
-            match = SKILL_HELPER_RE.search(norm_script)
-            if match and match.group(1) in library_skill_set:
-                found.add(match.group(1))
-            elif current_cd_skill is not None:
-                found.add(current_cd_skill)
-            else:
-                found.add("helper-unknown")
-
-    # A helper reached through a shell variable (S="$PWD/.claude/skills/x";
-    # python3 "$S/scripts/analyze.py") is attributed when the command names
-    # exactly one library skill folder.
-    if "helper-unknown" in found:
-        named = {
-            name for name in SKILL_MENTION_RE.findall(command) if name in library_skill_set
-        }
-        if len(named) == 1:
-            found.discard("helper-unknown")
-            found |= named
-
-    return found
-
-
 def _same_path_variants(path_norm):
     variants = [path_norm]
     if path_norm.startswith("/private/var/") or path_norm.startswith("/private/tmp/"):
@@ -567,64 +403,6 @@ def _same_path_variants(path_norm):
     elif path_norm.startswith("/var/") or path_norm.startswith("/tmp/"):
         variants.append("/private" + path_norm)
     return variants
-
-
-def _is_under_any(path_norm, base_variants):
-    return any(_is_under(path_norm, base) for base in base_variants)
-
-
-def _cd_target(tokens):
-    for tok in tokens[1:]:
-        if tok in ("-L", "-P", "--"):
-            continue
-        return tok
-    return None
-
-
-def _bash_has_path_outside(command, wd_norm, wd_variants, outside_roots):
-    """True when a shell command names a path outside the workdir.
-
-    Absolute paths count when they fall under one of outside_roots (the home
-    directory, the parent of the workdir, the run folder). Relative paths with
-    a ".." component are resolved against the directory that the command's own
-    "cd" steps lead to, so "cd .claude/skills/x && python3 scripts/analyze.py
-    ../../../clips.json" stays inside and "cat ../other/answer.json" does not.
-    """
-    if HOME_REF_RE.search(command):
-        return True
-    for match in BASH_ABS_PATH_RE.finditer(command):
-        p_norm = posixpath.normpath(match.group(1))
-        if _is_under_any(p_norm, wd_variants):
-            continue
-        if any(r and r != "/" and _is_under(p_norm, r) for r in outside_roots):
-            return True
-
-    cur = wd_norm
-    for seg in _split_shell_segments(command):
-        tokens = _tokenize_segment(seg)
-        if not tokens:
-            continue
-        for tok in tokens:
-            for piece in TOKEN_SPLIT_RE.split(tok):
-                if ".." not in piece.split("/"):
-                    continue
-                if piece.startswith("/"):
-                    resolved = posixpath.normpath(piece)
-                elif cur is None:
-                    return True
-                else:
-                    resolved = posixpath.normpath(posixpath.join(cur, piece))
-                if not _is_under_any(resolved, wd_variants):
-                    return True
-        if tokens[0] == "cd":
-            target = _cd_target(tokens)
-            if target is None or target == "-" or "$" in target or target.startswith("~"):
-                cur = None
-            elif target.startswith("/"):
-                cur = posixpath.normpath(target)
-            elif cur is not None:
-                cur = posixpath.normpath(posixpath.join(cur, target))
-    return False
 
 
 def parse_log(log_path, workdir, home, library_skills, run_dir=None):
@@ -646,7 +424,8 @@ def parse_log(log_path, workdir, home, library_skills, run_dir=None):
 
     text = Path(log_path).read_text(encoding="utf-8", errors="replace")
     events = []
-    for raw_line in text.splitlines():
+    # Not splitlines(): the CLI writes U+2028 inside a JSON string as it is.
+    for raw_line in text.split("\n"):
         line = raw_line.strip()
         if not line:
             continue
@@ -721,6 +500,7 @@ def parse_log(log_path, workdir, home, library_skills, run_dir=None):
     skills_loaded = set()
     helpers_run = set()
     outside_access = []
+    shell_cwd = wd_norm  # "cd" lasts from one Bash call to the next
 
     for call in tool_uses:
         name = call.get("name")
@@ -738,14 +518,14 @@ def parse_log(log_path, workdir, home, library_skills, run_dir=None):
                     p_norm = posixpath.normpath(path_val)
                 else:
                     p_norm = posixpath.normpath(posixpath.join(wd_norm, path_val))
-                if not _is_under_any(p_norm, wd_variants):
+                if not shell_log.is_under_any(p_norm, wd_variants):
                     outside_access.append({"tool": name, "kind": "path-outside"})
                 elif name == "Glob" and isinstance(inp.get("pattern"), str):
                     pattern = inp["pattern"]
                     g_norm = posixpath.normpath(
                         pattern if pattern.startswith("/") else posixpath.join(p_norm, pattern)
                     )
-                    if not _is_under_any(g_norm, wd_variants):
+                    if not shell_log.is_under_any(g_norm, wd_variants):
                         outside_access.append({"tool": name, "kind": "path-outside"})
                 if name == "Read" and not refused:
                     for prefix in skills_prefixes:
@@ -765,7 +545,7 @@ def parse_log(log_path, workdir, home, library_skills, run_dir=None):
                 g_norm = posixpath.normpath(
                     pattern if pattern.startswith("/") else posixpath.join(wd_norm, pattern)
                 )
-                if not _is_under_any(g_norm, wd_variants):
+                if not shell_log.is_under_any(g_norm, wd_variants):
                     outside_access.append({"tool": name, "kind": "path-outside"})
 
         elif name == "Skill":
@@ -779,15 +559,23 @@ def parse_log(log_path, workdir, home, library_skills, run_dir=None):
             if isinstance(command, str):
                 if NETWORK_RE.search(command):
                     outside_access.append({"tool": "Bash", "kind": "network"})
-                if _bash_has_path_outside(
-                    command, wd_norm, wd_variants, outside_roots
-                ):
+                commands, end_cwd = shell_log.walk(command, shell_cwd)
+                if shell_log.leaves_workdir(command, commands, wd_variants, outside_roots):
                     outside_access.append({"tool": "Bash", "kind": "path-outside"})
                 if not refused:
-                    for skill_name in SKILL_MD_RE.findall(command):
-                        if skill_name in library_skill_set:
-                            skills_loaded.add(skill_name)
-                    helpers_run.update(_helpers_from_bash_command(command, library_skill_set))
+                    result_text = _tool_result_text(result_item or {})
+                    reads = shell_log.skill_reads(commands, library_skill_set)
+                    if NOTHING_THERE_RE.search(result_text):
+                        reads.discard(shell_log.SKILL_UNKNOWN)
+                    skills_loaded |= reads
+                    helpers_run |= shell_log.helper_runs(command, commands, library_skill_set)
+                    if "Shell cwd was reset to" in result_text:
+                        shell_cwd = wd_norm
+                    elif not CD_FAILED_RE.search(result_text):
+                        shell_cwd = end_cwd
+                        # The CLI does not leave the shell outside the workdir.
+                        if end_cwd and not shell_log.is_under_any(end_cwd, wd_variants):
+                            shell_cwd = wd_norm
 
     return {
         "listed_library_skills": listed_library_skills,
@@ -1003,7 +791,7 @@ def _load_records(records_path):
     if not path.exists():
         return []
     records = []
-    for line in path.read_text(encoding="utf-8").splitlines():
+    for line in path.read_text(encoding="utf-8").split("\n"):
         line = line.strip()
         if line:
             records.append(json.loads(line))
@@ -1011,9 +799,20 @@ def _load_records(records_path):
 
 
 def _append_record(records_path, record):
+    # ASCII only: an answer may hold U+2028 or a lone surrogate.
     with open(records_path, "a", encoding="utf-8") as fh:
-        fh.write(json.dumps(record, ensure_ascii=False) + "\n")
+        fh.write(json.dumps(record, ensure_ascii=True) + "\n")
         fh.flush()
+
+
+def _utc_now():
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _write_manifest(path, manifest):
+    path.write_text(
+        json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
 
 
 def _check_manifest_match(existing, expected):
@@ -1130,13 +929,17 @@ def main(argv=None, root=None):
             raise ValueError(f"task file not found: {task_path}")
         tasks[tid] = score.load_task(task_path)
 
-    library_skills = load_library_skills(repo_root)
     ts_hash = generate.task_set_hash(repo_root)
 
     if "with" not in arms and FULL_SHA_RE.fullmatch(args.skills_commit):
         resolved_commit = args.skills_commit
     else:
         resolved_commit = resolve_commit(repo_root, args.skills_commit)
+    # The names must be those of the skills the agent gets, not of the checkout.
+    if "with" in arms:
+        library_skills = load_library_skills_at(repo_root, resolved_commit)
+    else:
+        library_skills = load_library_skills(repo_root)
 
     home_dir = str(Path.home())
     if args.out:
@@ -1166,6 +969,8 @@ def main(argv=None, root=None):
         "budget": args.budget,
         "timeout": args.timeout,
         "cells": [c["cell"] for c in cells],
+        "agent_argv": recipe_argv(args.budget),
+        "sandbox_settings": SANDBOX_SETTINGS,
     }
 
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -1173,18 +978,16 @@ def main(argv=None, root=None):
     if manifest_path.exists():
         existing_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
         _check_manifest_match(existing_manifest, manifest)
+        manifest = existing_manifest
     else:
-        manifest_path.write_text(
-            json.dumps(manifest, indent=2, ensure_ascii=False) + "\n",
-            encoding="utf-8",
-        )
+        manifest["started_utc"] = _utc_now()
+        _write_manifest(manifest_path, manifest)
 
     settings_path = run_dir / "settings.json"
-    if not settings_path.exists():
-        settings_path.write_text(
-            json.dumps(SANDBOX_SETTINGS, indent=2) + "\n",
-            encoding="utf-8",
-        )
+    settings_path.write_text(
+        json.dumps(SANDBOX_SETTINGS, indent=2) + "\n",
+        encoding="utf-8",
+    )
 
     prompts_dir = run_dir / "prompts"
     truth_dir = run_dir / "truth"
@@ -1280,9 +1083,17 @@ def main(argv=None, root=None):
                 f"{record['cell']} a{attempt} {record['failure']} score={record['score']:.3f}",
                 flush=True,
             )
+            manifest.pop("ended_utc", None)
 
+    if "ended_utc" not in manifest:
+        manifest["ended_utc"] = _utc_now()
+        manifest["reruns"] = sum(1 for r in records if r["attempt"] > 1)
+        _write_manifest(manifest_path, manifest)
     return 0
 
 
 if __name__ == "__main__":
+    # A closed terminal or a plain kill must stop the agent too: see run_agent.
+    for signum in (signal.SIGTERM, signal.SIGHUP):
+        signal.signal(signum, lambda num, _frame: sys.exit(128 + num))
     raise SystemExit(main())

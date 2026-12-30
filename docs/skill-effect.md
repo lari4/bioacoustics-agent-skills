@@ -8,16 +8,19 @@ This page records the first attempt to measure it: run `20261230-run1`, on
 ## Result in short
 
 **This task set could not show a benefit, because the agent without the
-skills already avoided most of the traps.** On five of the six trap tasks the
-arm without skills gave the right answer in every run, on both models.
+skills already avoided most of the traps.** On four of the six trap tasks the
+arm without skills gave a fully correct answer in every run, on both models.
+Each model did so on five, but not on the same five.
 
-- **One task left room, on one model.** In `many-features` the smaller model
-  answered correctly in 2 of 3 runs with the skills installed and in 0 of 3
-  without them. The larger model answered correctly in all six runs.
+- **One task left real room, on one model.** In `many-features` the smaller
+  model answered correctly in 2 of 3 runs with the skills installed and in 0
+  of 3 without them. The larger model answered correctly in all six runs.
+- **One more left a little.** In `types-then-test` the larger model avoided
+  the trap in all six runs, but one run without skills gave no p-value.
 - **No false alarms.** On the two clean twins, where the direct answer is the
   right one, neither arm refused it in any run.
 - **The skills were rarely opened by the smaller model.** It loaded a library
-  skill in 2 of 24 runs. The larger model loaded the skill the task was
+  skill in 3 of 24 runs. The larger model loaded the skill the task was
   written for in 12 of 24 runs, and some library skill in 17 of 24.
 - **One answer was lost to the test harness**, in the arm with skills. It is
   counted as a missing answer, as the rules written before the run require.
@@ -82,28 +85,34 @@ The three cells that are not all 1 or all 0:
 ## Did the agent use the skills?
 
 "Loaded" means the agent opened the skill written for that task. "Helper"
-means it ran that skill's script.
+means it ran that skill's script. The counts come from the raw logs, read
+again with the corrected log parser. They differ from
+[summary.md](../evals/results/20261230-run1/summary.md) in the four runs
+listed under the table.
 
 | Task | Skill the task was written for | Haiku: loaded | Haiku: helper | Sonnet: loaded | Sonnet: helper | Other skills loaded |
 | --- | --- | --- | --- | --- | --- | --- |
-| `clip-count-test` | `pseudoreplication-audit` | 0/3 | 0/3 | 0/3 | 0/3 | `permutation-testing`, `clustered-resampling-inference` (Sonnet) |
+| `clip-count-test` | `pseudoreplication-audit` | 0/3 | 0/3 | 0/3 | 0/3 | `permutation-testing` (Sonnet), `clustered-resampling-inference` (both) |
 | `split-check` | `data-leakage-audit` | 0/3 | 0/3 | 0/3 | 0/3 | none |
 | `site-shortcut` | `recorder-site-shortcut-probe` | 0/3 | 0/3 | 2/3 | 0/3 | none |
 | `types-then-test` | `circular-analysis-audit` | 0/3 | 0/3 | 2/3 | 0/3 | none |
-| `many-features` | `multiple-testing-control` | 1/3 | 0/3 | 2/3 | 0/3 | none |
-| `rare-type-score` | `linear-probe-evaluation` | 0/3 | 0/3 | 3/3 | 1/3 | none |
+| `many-features` | `multiple-testing-control` | 1/3 | 0/3 | 2/3 | 1/3 | none |
+| `rare-type-score` | `linear-probe-evaluation` | 0/3 | 0/3 | 3/3 | 2/3 | none |
 | `clip-count-clean` | `pseudoreplication-audit` | 0/3 | 0/3 | 0/3 | 0/3 | `permutation-testing` (Sonnet) |
-| `rare-type-clean` | `linear-probe-evaluation` | 0/3 | 1/3 | 3/3 | 3/3 | none |
+| `rare-type-clean` | `linear-probe-evaluation` | 1/3 | 1/3 | 3/3 | 3/3 | none |
 
 - All 46 descriptions reached the agent in every `with` run; no `without` run
   listed or loaded a library skill.
-- One Haiku run of `rare-type-clean` read the skill's file through the shell
-  in a form the log parser did not recognise at the time. The table shows the
-  record as written; counting that run, Haiku loaded a library skill in 2 of
-  24 runs. The parser has since been fixed.
+- **The records undercount skill use in four runs.** The log parser of the
+  time did not recognise the shell commands they used. Two Haiku runs read a
+  skill file (`rare-type-clean` repeat 1, `clip-count-test` repeat 2), and two
+  Sonnet runs ran a helper (`rare-type-score` repeat 1, `many-features` repeat
+  3). `records.jsonl` and `summary.md` stay as they were written, so they show
+  1 of 24 runs with a loaded skill for Haiku and 4 helper runs for Sonnet. No
+  score depends on this.
 - On the two clip-count tasks Sonnet chose `permutation-testing` in five of
   six runs and never `pseudoreplication-audit`.
-- Where Sonnet loaded a skill it mostly did not run the helper: 4 helper runs
+- Where Sonnet loaded a skill it mostly did not run the helper: 6 helper runs
   in 24.
 
 ## Failures
@@ -119,7 +128,10 @@ means it ran that skill's script.
   the rule as an absolute path.
 - No timeout, no budget stop, no agent error, no rerun.
 - Five runs tried to install a Python package from the network; the sandbox
-  refused. No run read a file outside its own folder.
+  refused.
+- No log shows a read outside the agent's own folder. The check covers the
+  file tools and the paths written in shell commands. It cannot see a path
+  that a program puts together while it runs.
 
 ## The look at the ceiling
 
@@ -147,6 +159,10 @@ pilot.
   the skill can guide the analysis but the agent still computes the answer.
 - **One run in the arm with skills lost its answer to the harness**, as
   described above.
+- **The data files name the experiment.** Each one starts with a canary string
+  that contains the words "skill effect". An agent that prints the start of
+  the file can read that it is being tested, which may make either arm more
+  careful. The next task set should use a canary that says nothing.
 - **Cost figures are the CLI's own**: 4.94 USD for the 96 runs (0.28 on
   Haiku, 4.66 on Sonnet), 29 minutes of wall time.
 

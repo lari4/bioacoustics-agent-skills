@@ -21,7 +21,10 @@ To add a task to the [skill-effect task set](evals/README.md), add
 The prompt must read as a researcher's request and must not name a skill, a
 method or a problem. Give the task four fixture answers (careful, naive,
 cautious, blank), and add tests under `tests/` that recompute every planted
-property from the generated rows. Pair a trap task with a clean twin where
+property from the generated rows. Three existing tests pin the current set:
+update the task ids and counts in `tests/test_evals_tasks.py`, and, once the
+property tests pass, add the new data file's SHA-256 to
+`tests/test_evals_generate.py`. Pair a trap task with a clean twin where
 you can. A new or changed task changes the task-set hash, so results of
 earlier runs stay tied to the set they were measured on.
 

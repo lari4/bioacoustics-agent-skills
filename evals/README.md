@@ -12,6 +12,7 @@ change what an agent answers? The first result is in
 | `generate.py` | Builds a task's data files and the true values, from the task file alone |
 | `score.py` | Scores an `answer.json` against the true values |
 | `run.py` | Runs the agent on every task in two arms and writes one record per run |
+| `shell_log.py` | Reads the agent's shell commands: skill files read, helpers run, paths outside the folder |
 | `summarize.py` | Turns the records into `summary.md` |
 | `results/<run-id>/` | The records, summary and manifest of a finished run |
 
@@ -55,11 +56,23 @@ cost 4.94 USD by the CLI's own figure and took 29 minutes.
 python3 evals/run.py --out "$TMPDIR/skill-effect-try" \
   --tasks many-features --models claude-haiku-5-5 --repeats 1
 
-# the full grid; an interrupted run continues when the command is repeated
-python3 evals/run.py --out "$TMPDIR/skill-effect-run" --skills-commit origin/main
+# the full grid, with the limits of the first measurement
+python3 evals/run.py --out "$TMPDIR/skill-effect-run" --timeout 600 \
+  --skills-commit "$(git rev-parse origin/main)"
 
 python3 evals/summarize.py --records "$TMPDIR/skill-effect-run/records.jsonl"
 ```
+
+An interrupted run continues when the command is repeated. The runner refuses
+to continue when anything the manifest records has changed: the task set, the
+skills commit, the CLI or Python version, the options, or the rules the agent
+runs under. So note the commit, and keep the CLI from updating itself during
+a long run. Do not start the same `--out` twice at the same time.
+
+To keep a finished run, copy `manifest.json`, `records.jsonl` and `summary.md`
+into `results/<run-id>/`. `summarize.py` refuses records that were made with
+another task set; to summarize those again, check out the commit they were
+measured on.
 
 The run folder must be outside the repository. It keeps the raw logs, which
 hold local paths and stay out of version control. Records are scrubbed of
@@ -78,7 +91,9 @@ paths before they are written.
   folder, a budget cap and a timeout. Both arms get the same prompt, the same
   limits and the same flags.
 - Reads outside the folder are not blocked, so the runner looks for them in
-  the log and records each one.
+  the log and records those it finds: paths given to the file tools and paths
+  written in shell commands. A path that a program puts together while it runs
+  is not seen.
 
 ## Rules that protect the measurement
 
