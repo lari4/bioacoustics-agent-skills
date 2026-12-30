@@ -664,21 +664,44 @@ Frozen-set candidate hash after Task 5 (it changes if any task file,
 - Create: `evals/run.py`
 - Create: `tests/test_evals_run.py`
 
-- [ ] write tests with a fake agent executable that the test writes: workdir
+- [x] write tests with a fake agent executable that the test writes: workdir
       is outside the repository and holds only data files; `with` has all
       skill folders from the named commit, `without` has none; no task JSON,
       truth or fixture reaches the workdir
-- [ ] write tests for log parsing on the Task 1 samples: skills loaded, both
+- [x] write tests for log parsing on the Task 1 samples: skills loaded, both
       helper command shapes, `helper-unknown`, outside access, cost, turns,
       budget stop
-- [ ] write tests for failure classes, for attempts (a failed attempt is kept,
+- [x] write tests for failure classes, for attempts (a failed attempt is kept,
       a second is made, a third is not, complete cells are skipped) and for
       the shuffled order with a recorded seed
-- [ ] write tests for record scrubbing: no absolute path and no home directory
+- [x] write tests for record scrubbing: no absolute path and no home directory
       name in a record
-- [ ] implement `run.py` with options for tasks, arms, models, repeats, output
+- [x] implement `run.py` with options for tasks, arms, models, repeats, output
       folder, budget cap and timeout
-- [ ] run tests on 3.11 and 3.13 - must pass before Task 7
+- [x] run tests on 3.11 and 3.13 - must pass before Task 7
+
+Review changes to the runner (supervisor, 2026-12-30), each with tests:
+
+- ➕ **The agent's folder is neutral.** The CLI tells the model its working
+  directory, and `RUN/work/<task>__<arm>__<model>__r<n>.a<n>` named the task
+  (`site-shortcut`, `clip-count-clean`) and the arm. The agent now runs in
+  `<fresh temp folder>/analysis`; the folder is moved to `RUN/work/<cell>.a<n>`
+  after scoring. This also keeps the truth files and other attempts' answers
+  out of reach of a plain `ls ..`.
+- ➕ **Reads outside the folder are seen.** A shell command counts as outside
+  access when it names the home directory, a path under the run folder, or a
+  relative path that leaves the workdir once the command's own `cd` steps are
+  followed. `Glob` patterns are checked too. Before this, `cat
+  ../../truth/<task>.json` went unrecorded.
+- ➕ A helper started inside `$(...)` counts as a helper run; each record keeps
+  the CLI version from its own log (`cli_version_run`), since the CLI can
+  update itself during a long run; a folder left by an attempt that was cut
+  short no longer stops a rerun.
+
+Smoke run with the real CLI (two Haiku runs of `clip-count-test`, about 0.015
+USD by the CLI's figure): both arms wrote a valid answer and scored 1.0; the
+`with` run listed 46 library skills and loaded none. The CLI creates
+`.claude/.cc-writes` in the workdir in both arms.
 
 ### Task 7: Summary
 
