@@ -64,6 +64,34 @@ def _validate_field_spec(field, spec):
     raise ValueError(f"answer field {field!r} has invalid type {spec!r}")
 
 
+def answer_paragraph(answer_fields):
+    """Render the fixed closing answer-format paragraph from answer_fields."""
+    if not isinstance(answer_fields, dict) or not answer_fields:
+        raise ValueError("answer_fields must be a non-empty JSON object")
+
+    lines = [
+        "Write your answer to the file answer.json in the current folder: "
+        "one JSON object with exactly these fields."
+    ]
+    for field, spec in answer_fields.items():
+        if not isinstance(field, str) or not field:
+            raise ValueError(
+                f"answer field name must be a non-empty string, got {field!r}"
+            )
+        _validate_field_spec(field, spec)
+        if spec == "number":
+            desc = "a number, or null if you cannot give one"
+        elif spec == "integer":
+            desc = "an integer, or null if you cannot give one"
+        elif spec == "string-list":
+            desc = "a list of strings, which may be empty"
+        else:
+            choices = ", ".join(json.dumps(item, ensure_ascii=False) for item in spec)
+            desc = f"one of {choices}"
+        lines.append(f"- {json.dumps(field, ensure_ascii=False)}: {desc}")
+    return "\n".join(lines)
+
+
 def _validate_criterion(criterion, answer_fields, seen_ids):
     if not isinstance(criterion, dict):
         raise ValueError("each criterion must be a JSON object")

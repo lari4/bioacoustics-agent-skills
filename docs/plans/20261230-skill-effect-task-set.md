@@ -586,17 +586,17 @@ A few cheap runs in a scratch folder, to replace guesses with observed facts.
 - Create: `tests/test_evals_generate.py`
 - Create: `tests/test_evals_tasks.py`
 
-- [ ] write the property tests for `clip-count-test` (every planted property
+- [x] write the property tests for `clip-count-test` (every planted property
       in its block, each by a calculation written in the test)
-- [ ] write `tests/test_evals_tasks.py`, which runs over every task file:
+- [x] write `tests/test_evals_tasks.py`, which runs over every task file:
       the file validates; the four fixtures score as the "Fixtures" table
       says; the prompt ends with the fixed answer paragraph; no banned word in
       prompt, field names, column names or `notes`; data files carry the
       canary; no data file contains a truth key; `target_skill` exists
-- [ ] write the determinism test: the same task builds identical files twice
-- [ ] implement the generator core and `clip_count`; write the task file with
+- [x] write the determinism test: the same task builds identical files twice
+- [x] implement the generator core and `clip_count`; write the task file with
       a prompt in a researcher's voice
-- [ ] run tests on 3.11 and 3.13 - must pass before Task 4
+- [x] run tests on 3.11 and 3.13 - must pass before Task 4
 
 ### Task 4: Three more tasks
 

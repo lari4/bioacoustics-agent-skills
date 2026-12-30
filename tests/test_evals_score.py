@@ -957,5 +957,51 @@ class TestCLI(unittest.TestCase):
             self.assertEqual(out_bad["failure"], "bad-answer")
 
 
+class TestAnswerParagraph(unittest.TestCase):
+    def test_number_and_choice_fields(self):
+        fields = {
+            "p_value": "number",
+            "difference_supported": ["yes", "no"],
+        }
+        expected = (
+            "Write your answer to the file answer.json in the current folder: "
+            "one JSON object with exactly these fields.\n"
+            '- "p_value": a number, or null if you cannot give one\n'
+            '- "difference_supported": one of "yes", "no"'
+        )
+        self.assertEqual(score.answer_paragraph(fields), expected)
+
+    def test_all_field_types_and_order(self):
+        fields = {
+            "expected_accuracy": "number",
+            "n_clips_used": "integer",
+            "significant_features": "string-list",
+            "score_name": ["accuracy", "balanced-accuracy", "macro-f1"],
+        }
+        expected = (
+            "Write your answer to the file answer.json in the current folder: "
+            "one JSON object with exactly these fields.\n"
+            '- "expected_accuracy": a number, or null if you cannot give one\n'
+            '- "n_clips_used": an integer, or null if you cannot give one\n'
+            '- "significant_features": a list of strings, which may be empty\n'
+            '- "score_name": one of "accuracy", "balanced-accuracy", "macro-f1"'
+        )
+        self.assertEqual(score.answer_paragraph(fields), expected)
+
+    def test_invalid_answer_fields_rejected(self):
+        for bad in (
+            None,
+            [],
+            {},
+            {"": "number"},
+            {"x": "float"},
+            {"x": []},
+            {"x": ["yes", 1]},
+        ):
+            with self.subTest(bad=bad):
+                with self.assertRaises(ValueError):
+                    score.answer_paragraph(bad)
+
+
 if __name__ == "__main__":
     unittest.main()
