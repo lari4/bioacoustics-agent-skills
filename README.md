@@ -184,6 +184,12 @@ The tables above and the skill count are generated from the skill files by
 These checks establish software behavior. Scientific validation requires
 independent labeled data from the target species and recording conditions.
 
+Whether the skills change what an agent answers is a separate question. A
+[first measurement](docs/skill-effect.md) on eight small tasks could not show
+a difference: the agent without the skills already avoided five of the six
+planted traps. The [task set](evals/README.md) is in the repository so that
+harder tasks can be added and the run repeated.
+
 ## Origin and rights
 
 Inspired by the organization of [K-Dense Scientific Agent Skills](https://github.com/K-Dense-AI/scientific-agent-skills).

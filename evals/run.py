@@ -49,7 +49,9 @@ NETWORK_RE = re.compile(
     r"(?:https?://|(?<!\.)\b(?:curl|wget|pip3?|ssh|scp|urllib|socket)\b(?!/))",
     re.IGNORECASE,
 )
-SKILL_MD_RE = re.compile(r"skills/([^/\s\"']+)/SKILL\.md")
+# Any "<name>/SKILL.md": after "cd .claude/skills" the command no longer says
+# "skills/". Only names of library skills are kept by the caller.
+SKILL_MD_RE = re.compile(r"(?:^|[\s/\"'=])([A-Za-z0-9_-]+)/SKILL\.md")
 SKILL_HELPER_RE = re.compile(r"(?:^|/)skills/([^/\s\"']+)/scripts/analyze\.py$")
 SKILL_MENTION_RE = re.compile(r"skills/([A-Za-z0-9_-]+)")
 SKILL_DIR_RE = re.compile(r"(?:^|/)skills/([^/\s\"']+)$")

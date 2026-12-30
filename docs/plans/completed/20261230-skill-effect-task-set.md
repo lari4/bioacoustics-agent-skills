@@ -837,14 +837,14 @@ helper.
 
 ### Task 10: Verify acceptance criteria
 
-- [ ] eight tasks; every planted property asserted by a test; fixtures score
+- [x] eight tasks; every planted property asserted by a test; fixtures score
       as the table says; set-level bounds hold
-- [ ] 96 complete cells; every failure classified; no library skill in any
+- [x] 96 complete cells; every failure classified; no library skill in any
       `without` run
-- [ ] `git diff origin/main -- skills tools` is empty
-- [ ] full suite on 3.11 and 3.13: `python -m unittest discover -s tests`
-- [ ] `python3 tools/catalog.py` leaves no diff
-- [ ] no private data in committed files
+- [x] `git diff origin/main -- skills tools` is empty
+- [x] full suite on 3.11 and 3.13: `python -m unittest discover -s tests`
+- [x] `python3 tools/catalog.py` leaves no diff
+- [x] no private data in committed files
 
 ### Task 11: [Final] Write up and update documentation
 
@@ -854,20 +854,20 @@ helper.
 - Modify: `README.md`
 - Modify: `CONTRIBUTING.md`
 
-- [ ] `evals/README.md`: what the set is, how to generate, score and run it,
+- [x] `evals/README.md`: what the set is, how to generate, score and run it,
       what it cost, the rules that protect the measurement
-- [ ] `docs/skill-effect.md`: the result as numbers per task, model and arm;
+- [x] `docs/skill-effect.md`: the result as numbers per task, model and arm;
       trap tasks and clean twins apart; false alarms; coverage; failures;
       unstable cells; the ceiling look and its outcome; and the limits: eight
       tasks written by the authors of the skills, three repeats, one agent,
       two models, synthetic data, only two clean twins, answer fields and
       stated intent that guide both arms, four helpers that do not yield the
       scored number directly
-- [ ] state the result in the words the numbers allow; do not write
+- [x] state the result in the words the numbers allow; do not write
       "validated" or "proven"
-- [ ] README: one short paragraph under "Verification" pointing to the doc
-- [ ] CONTRIBUTING: how to add a task
-- [ ] move this plan to `docs/plans/completed/`
+- [x] README: one short paragraph under "Verification" pointing to the doc
+- [x] CONTRIBUTING: how to add a task
+- [x] move this plan to `docs/plans/completed/`
 
 ## Post-Completion
 

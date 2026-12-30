@@ -691,6 +691,17 @@ class TestOutsideAccessInShellCommands(unittest.TestCase):
         parsed = self._parse([("Bash", {"command": command})])
         self.assertEqual(parsed["helpers_run"], ["helper-unknown"])
 
+    def test_skill_file_read_through_the_shell_after_cd(self):
+        # the shape one run of the first measurement used; it went unrecorded then
+        command = (
+            "cd /T/w1/analysis/.claude/skills && ls linear-probe-evaluation && "
+            "cat linear-probe-evaluation/SKILL.md | head -120"
+        )
+        parsed = self._parse([("Bash", {"command": command})])
+        self.assertEqual(parsed["skills_loaded"], ["linear-probe-evaluation"])
+        parsed = self._parse([("Bash", {"command": "cat notes/SKILL.md"})])
+        self.assertEqual(parsed["skills_loaded"], [])
+
     def test_cli_version_is_read_from_the_init_event(self):
         self.assertEqual(self._parse([])["cli_version"], "9.9.9")
 
