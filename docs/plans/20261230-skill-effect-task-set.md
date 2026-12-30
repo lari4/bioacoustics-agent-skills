@@ -425,6 +425,96 @@ attempt of each cell:
 - **unstable cells**: a cell whose repeats do not agree on every criterion;
 - cost and duration totals per arm and model.
 
+## Recipe (Task 1)
+
+Found on 2026-12-30 with Claude Code 2.1.358, in twelve probe runs (eleven on
+`claude-haiku-5-5`, one on `claude-sonnet-5-6`). The CLI reported a total of
+about 0.10 USD for them.
+
+```bash
+cd "$WORKDIR" && env -u CLAUDECODE claude -p --model "$MODEL" \
+  --output-format stream-json --verbose \
+  --setting-sources project --strict-mcp-config \
+  --permission-mode dontAsk \
+  --tools "Read Write Edit Glob Grep Skill Bash" \
+  --allowed-tools "Read Glob Grep Skill Bash Write(./**) Edit(./**)" \
+  --settings "$SETTINGS" \
+  --no-session-persistence --no-chrome \
+  --max-budget-usd "$CAP" < "$PROMPT" > "$LOG" 2> "$ERR"
+```
+
+`$SETTINGS` is a file with
+`{"sandbox": {"enabled": true, "autoAllowBashIfSandboxed": true, "allowUnsandboxedCommands": false}}`.
+The `with` arm has the skills in `$WORKDIR/.claude/skills/<name>/`.
+
+What was observed:
+
+- **Isolation holds.** With `--setting-sources project` the debug log reads
+  "Loaded 0 unique skills (… user: 0, project: 0 …)" in the `without` arm and
+  "Loaded 46 unique skills (… user: 0, project: 46 …)" in the `with` arm.
+  `mcp_servers` is empty. Asked to quote the first heading of any instruction
+  file it was given, the model answered NONE on both models. The login of the
+  machine is used (`apiKeySource` is `none`).
+- **Twenty skills that ship with the CLI are listed in both arms** (for
+  example `deep-research`, `dataviz`, `code-review`). They are the same in
+  both arms and are not library skills.
+- **All 46 descriptions reach the model in full.** Asked to print every skill
+  description as JSON, Haiku returned all 46 character for character. The
+  debug log has no "over budget" line. No `skillListingBudgetFraction` setting
+  is needed.
+- **The workdir must be a plain temp folder.** The CLI refuses to load
+  CLAUDE.md from a path laid out like a Claude session scratchpad. The probes
+  that count were run under the system temp directory.
+- **`Bash(python3 *)` is too narrow.** Under that rule a real helper call
+  (`D=$(mktemp -d) && printf … > "$D/input.json" && cd <skill> && python3 -I
+  scripts/analyze.py …`) was denied, and the agent wrote the answer by hand.
+  That would have handicapped the `with` arm. The recipe therefore allows the
+  whole shell and confines it with the CLI's sandbox.
+- **The sandbox confines the shell.** With it on, the helper ran; `curl` and
+  `urllib` to an outside host failed with a sandbox violation; `touch` on a
+  path outside the workdir failed with "Operation not permitted". Writing
+  under `$TMPDIR` works. Reading outside the workdir is not blocked (the
+  Python interpreter lives there), so "outside access" stays a recorded
+  quantity.
+- **File tools are confined by the rule `Write(./**) Edit(./**)`.** A write to
+  a path outside the workdir was denied; creating, replacing and editing a
+  file inside worked. Once, a Write over an `answer.json` that existed before
+  the session started was denied. Workdirs are fresh, so the file never
+  pre-exists; the runner must still classify a run with a denied answer write
+  as `no-answer`.
+- **Memory.** The init event names an auto-memory folder derived from the
+  workdir path. A fresh workdir per run gives a fresh, empty one, and neither
+  the sandbox nor the write rule lets the agent write there.
+
+Event shapes (scrubbed samples are in `tests/fixtures/evals/`):
+
+- first line: `{"type": "system", "subtype": "init", "skills": [...],
+  "tools": [...], "mcp_servers": [], "sandbox_enabled": true, ...}`;
+- skill load: an `assistant` event whose `message.content` has
+  `{"type": "tool_use", "name": "Skill", "input": {"skill": "<name>"}}`;
+- file read: `{"type": "tool_use", "name": "Read", "input": {"file_path":
+  "<workdir>/.claude/skills/<name>/SKILL.md"}}`;
+- shell: `{"type": "tool_use", "name": "Bash", "input": {"command": "..."}}`;
+  helper calls seen: `cd <workdir>/.claude/skills/<name> && … python3
+  scripts/analyze.py …` and `python3 -I
+  <workdir>/.claude/skills/<name>/scripts/analyze.py <file>`;
+- tool results: a `user` event with `{"type": "tool_result", "is_error": …,
+  "content": …}`; a refusal has `is_error` true and a text that starts
+  "Permission to use <tool> has been denied";
+- last line: `{"type": "result", "subtype": "success", "num_turns": …,
+  "total_cost_usd": …, "duration_ms": …, "permission_denials": [...]}`;
+- budget stop: `"subtype": "error_max_budget_usd"`, `"terminal_reason":
+  "budget_exhausted"`, process exit status 1.
+
+Two things to carry forward:
+
+- The account is on a subscription: the log carries `rate_limit_event` lines
+  with a seven-day window and overage refused. `total_cost_usd` is the CLI's
+  own figure, not a bill. The 96 runs draw on that weekly allowance.
+- In one probe Haiku noted that Holm keeps one of three p-values and
+  Benjamini-Hochberg keeps all three. The `many-features` design, one and the
+  same survivor under six procedures, is what keeps that task unambiguous.
+
 ## What Goes Where
 
 - **Implementation Steps**: everything in this repository, plus the agent runs
@@ -442,32 +532,32 @@ A few cheap runs in a scratch folder, to replace guesses with observed facts.
 - Modify: `docs/plans/20261230-skill-effect-task-set.md`
 
 - [x] create the worktree and branch `skill-effect-task-set` from `origin/main`
-- [ ] in a scratch folder outside the repository, unpack **all 46 skills** into
+- [x] in a scratch folder outside the repository, unpack **all 46 skills** into
       the project skill path and run a one-line prompt headless with
       stream-JSON output, on `claude-haiku-5-5` and on `claude-sonnet-5-6`
-- [ ] find the flag set under which the run loads **no** user-level CLAUDE.md,
+- [x] find the flag set under which the run loads **no** user-level CLAUDE.md,
       user skills, plugins, hooks, MCP servers or memory, and still
       authenticates with the existing login. Candidates to try:
       `--setting-sources project`, `--strict-mcp-config`,
       `--permission-mode dontAsk`, a `--settings` file. Check each flag in
       `claude --help` before use. Confirm from what the log lists as loaded
-- [ ] settle the skill listing budget: confirm that all 46 descriptions reach
+- [x] settle the skill listing budget: confirm that all 46 descriptions reach
       the model in full, or set `skillListingBudgetFraction` in the settings
       file used by both arms and confirm the warning is gone; record the value
-- [ ] confirm the `without` arm: same flags and settings, no library skill
+- [x] confirm the `without` arm: same flags and settings, no library skill
       listed
-- [ ] confirm the tool allow-list: the agent can read and write files in the
+- [x] confirm the tool allow-list: the agent can read and write files in the
       workdir, call the skill tool and run `python3`; web tools and subagents
       are refused; no bypass mode. Check whether the CLI's own sandbox setting
       can confine the shell to the workdir and block the network; use it in
       both arms if it works
-- [ ] make one run that loads a skill and runs its helper the way SKILL.md
+- [x] make one run that loads a skill and runs its helper the way SKILL.md
       says (from the skill directory); save scrubbed event samples for a skill
       load, a file read, both helper command shapes, a refused tool, the final
       result with cost and turns, and a budget stop
-- [ ] write the recipe, the budget setting, the event shapes and the cost of
+- [x] write the recipe, the budget setting, the event shapes and the cost of
       the probe runs into this plan under "Recipe (Task 1)"
-- [ ] ⚠️ stop and report if the run cannot be isolated from user-level
+- [x] ⚠️ (did not fire: both confirmed) stop and report if the run cannot be isolated from user-level
       customisations, or if full descriptions cannot be confirmed: the
       measurement is not valid without both
 
