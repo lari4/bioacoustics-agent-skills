@@ -125,6 +125,10 @@ class TestSkillReads(unittest.TestCase):
             "f=$(ls .claude/skills/*/SKILL.md | head -1); cat $f",
             "grep -rh description .claude/skills --include=SKILL.md",
             "grep -r description .claude",
+            f"grep -rn description {SKILL}",
+            "cd .claude/skills && grep -r description .",
+            "cd .claude && grep -r description",
+            "rg -A 3 description .claude/skills",
             "python3 -c \"import glob; [print(open(p).read()) for p in glob.glob('.claude/skills/*/*.md')]\"",
             "python3 -c \"import glob; [print(open(p).read()) for p in glob.glob('.claude/skills/*/SKILL.md')]\"",
         ):
@@ -150,9 +154,18 @@ class TestSkillReads(unittest.TestCase):
             f"ls {SKILL}; awk '{{print $1}}' clips.csv",
             f"ls {SKILL}; grep -c song clips.json",
             f"python3 {SKILL}/scripts/analyze.py $F",
+            f"cd {SKILL} && python3 scripts/analyze.py ../../../in.json | grep verdict",
+            f"cd {SKILL} && python3 scripts/analyze.py ../../../in.json | grep -A 2 -e verdict",
+            f"cd {SKILL} && grep -n argparse scripts/analyze.py",
+            f"grep -n argparse {SKILL}/scripts/analyze.py 2>/dev/null",
+            f"grep -rn argparse {SKILL}/scripts",
         ):
             with self.subTest(command=command):
                 self.assertEqual(_reads(command), set())
+        # a directory left over from an earlier call changes nothing
+        for command in (f"grep -c song {WORKDIR}/clips.csv", "echo x | grep x", "rg x"):
+            with self.subTest(command=command):
+                self.assertEqual(_reads(command, f"{WORKDIR}/{SKILL}"), set())
 
 
 class TestHelperRuns(unittest.TestCase):

@@ -52,6 +52,10 @@ SKILL_HELPER_RE = re.compile(r"(?:^|/)skills/([^/\s\"']+)/scripts/analyze\.py$")
 SKILL_MENTION_RE = re.compile(r"skills/([A-Za-z0-9_-]+)")
 SKILLS_HINT_RE = re.compile(r"\.claude\b|\bskills\b|SKILL")
 HELPER_HINT_RE = re.compile(r"\.claude\b|\bskills\b|\banalyze\.py\b")
+# Folders whose recursive search reaches a SKILL.md.
+SKILL_FOLDER_RE = re.compile(r"/\.claude(?:/skills(?:/[^/]+)?)?$")
+# A line of a search result: "<path>/SKILL.md:12:text".
+SHOWN_SKILL_RE = re.compile(r"(?:^|/)SKILL\.md[:-](?!.*no such file)", re.IGNORECASE | re.MULTILINE)
 UNKNOWN_WORD_RE = re.compile(r"\$(?:\{|[A-Za-z_])")
 # These name a file without showing what is in it.
 NOT_READERS = frozenset(
@@ -491,6 +495,35 @@ def _operands(cmd):
     return cmd.words[:idx] + cmd.words[idx + 1 :], cmd.words[idx]
 
 
+def _search_folders(cmd):
+    """The paths a grep-like command is told to search."""
+    argv = cmd.argv
+    skip = {0, _pattern_index(argv)}
+    skip |= {i + 1 for i, word in enumerate(argv) if word in SEARCH_VALUE_FLAGS}
+    folders = [
+        word
+        for i, word in enumerate(argv)
+        if i not in skip and word and not word.startswith("-") and not set(word) & set("<>")
+    ]
+    recursive = any(re.fullmatch(r"-[A-Za-z]*[rR][A-Za-z]*|--recursive", w) for w in argv[1:])
+    # rg without a path may be reading a pipe; its output is looked at instead.
+    if not folders and recursive and _program(cmd) not in ("rg", "ag"):
+        folders = ["."]
+    return folders
+
+
+def search_shows_skills(commands, result_text):
+    """True when a search among the commands printed lines of a SKILL.md."""
+    return any(_program(cmd) in SEARCHERS for cmd in commands) and bool(
+        SHOWN_SKILL_RE.search(result_text)
+    )
+
+
+def written_script(content, cwd):
+    """A command that stands for writing a script file, for the two questions below."""
+    return [Command([], ["cat"], cwd, [content])]
+
+
 def _in_skills(path):
     return "/.claude/skills/" in f"{path}/"
 
@@ -508,7 +541,7 @@ def skill_reads(command, commands, library, cwd):
     """
     found = set()
     touches_skills = bool(SKILLS_HINT_RE.search(command)) or (
-        cwd is not None and _in_skills(cwd)
+        cwd is not None and "/.claude/" in f"{cwd}/"
     )
     # "find ... | xargs cat": the reader gets its files from another command.
     fed_by_xargs = any(
@@ -534,12 +567,11 @@ def skill_reads(command, commands, library, cwd):
                     continue  # an argument of a script is not a file shown
                 elif UNKNOWN_WORD_RE.search(piece):
                     found.add(SKILL_UNKNOWN)
-                elif program in SEARCHERS and cmd.cwd is not None and piece:
-                    folder = _norm(posixpath.join(cmd.cwd, piece))
-                    if folder.endswith("/.claude") or (
-                        _in_skills(folder) and "." not in posixpath.basename(folder)
-                    ):
-                        found.add(SKILL_UNKNOWN)
+        if program in SEARCHERS and touches_skills:
+            for folder in _search_folders(cmd):
+                full = _norm(posixpath.join(cmd.cwd or "/", folder))
+                if SKILL_FOLDER_RE.search(full):
+                    found.add(SKILL_UNKNOWN)
 
         for text in _texts(cmd):
             named = {name for name in SKILL_MD_RE.findall(text) if name in library}

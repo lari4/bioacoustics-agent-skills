@@ -20,6 +20,7 @@ import sys
 import tarfile
 import tempfile
 from datetime import datetime, timezone
+from fnmatch import fnmatchcase
 from pathlib import Path, PurePosixPath
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -57,6 +58,9 @@ ABSOLUTE_PATH_RE = re.compile(r"(?:^|(?<=[\s\"'=(,]))/(?!/)(?:[^\s\"'<>),;]+)")
 FULL_SHA_RE = re.compile(r"^[0-9a-f]{40}$")
 CD_FAILED_RE = re.compile(r"\bcd:.*(?:no such file|not a directory|permission denied)", re.IGNORECASE)
 NOTHING_THERE_RE = re.compile(r"no such file|no matches found", re.IGNORECASE)
+NOTHING_FOUND_RE = re.compile(r"\s*(?:no (?:matches|files) found.*)?\s*", re.IGNORECASE | re.DOTALL)
+# An error about the skill files or their folder, not about another file there.
+MISSING_SKILLS_RE = re.compile(r"SKILL|\.claude/skills/\*|\.claude(?:/skills)?/?(?=[:\s'\"]|$)")
 # The agent is told its working directory, so the live folder gets a name that
 # says nothing about the task, the arm or the experiment.
 LIVE_WORKDIR_NAME = "analysis"
@@ -417,9 +421,33 @@ def _skill_files_were_missing(result_text):
         return False
     if len(errors) == len(lines):
         return True
-    names_skills = any("SKILL" in line or ".claude" in line for line in errors)
-    shows_skill = any(line.startswith(("name:", "description:")) for line in lines)
+    names_skills = any(MISSING_SKILLS_RE.search(line) for line in errors)
+    shows_skill = any(
+        line.startswith(("---", "==>", "name:", "description:")) for line in lines
+    )
     return names_skills and not shows_skill
+
+
+def _grep_tool_reads(inp, folder, result_item, library):
+    """Skills whose SKILL.md a content search of the Grep tool showed."""
+    if inp.get("output_mode") != "content":
+        return set()
+    text = _tool_result_text(result_item or {})
+    if result_item is not None and NOTHING_FOUND_RE.fullmatch(text):
+        return set()
+    if posixpath.basename(folder) == "SKILL.md":
+        name = posixpath.basename(posixpath.dirname(folder))
+        return {name} & library
+    if shell_log.SHOWN_SKILL_RE.search(text):
+        return {shell_log.SKILL_UNKNOWN}
+    pattern = inp.get("glob")
+    base = posixpath.basename(pattern) if isinstance(pattern, str) else "*"
+    if base == "SKILL.md":
+        return {shell_log.SKILL_UNKNOWN}
+    may_match = "{" in base or "}" in base or fnmatchcase("SKILL.md", base)
+    if may_match and shell_log.SKILL_FOLDER_RE.search(folder):
+        return {shell_log.SKILL_UNKNOWN}
+    return set()
 
 
 def _next_cwd(before, after, commands, result_item, wd_norm, wd_variants):
@@ -554,7 +582,10 @@ def parse_log(log_path, workdir, home, library_skills, run_dir=None):
                     p_norm = posixpath.normpath(path_val)
                 else:
                     p_norm = posixpath.normpath(posixpath.join(base_dir, path_val))
-                if not shell_log.is_under_any(p_norm, wd_variants):
+                lost = shell_cwd is None and not path_val.startswith("/")
+                if not shell_log.is_under_any(p_norm, wd_variants) or (
+                    lost and ".." in path_val.split("/")
+                ):
                     outside_access.append({"tool": name, "kind": "path-outside"})
                 elif name == "Glob" and isinstance(inp.get("pattern"), str):
                     pattern = inp["pattern"]
@@ -563,10 +594,27 @@ def parse_log(log_path, workdir, home, library_skills, run_dir=None):
                     )
                     if not shell_log.is_under_any(g_norm, wd_variants):
                         outside_access.append({"tool": name, "kind": "path-outside"})
-                if name == "Grep" and not refused and inp.get("output_mode") == "content":
-                    if any(f"{p_norm}/".startswith(prefix) for prefix in skills_prefixes):
-                        skills_loaded.add(shell_log.SKILL_UNKNOWN)
+                script = inp.get("content") if name == "Write" else inp.get("new_string")
+                if (
+                    name in ("Write", "Edit")
+                    and not refused
+                    and isinstance(script, str)
+                    and (p_norm.endswith((".py", ".sh")) or script.startswith("#!"))
+                ):
+                    # Read like a here-document: the agent wrote it to run it.
+                    written = shell_log.written_script(script, base_dir)
+                    skills_loaded |= shell_log.skill_reads(
+                        script, written, library_skill_set, base_dir
+                    )
+                    helpers_run |= shell_log.helper_runs(
+                        script, written, library_skill_set, base_dir
+                    )
                 if name == "Read" and not refused:
+                    if lost and posixpath.basename(path_val) == "SKILL.md":
+                        parent = posixpath.basename(posixpath.dirname(path_val))
+                        skills_loaded.add(
+                            parent if parent in library_skill_set else shell_log.SKILL_UNKNOWN
+                        )
                     for prefix in skills_prefixes:
                         if p_norm.startswith(prefix):
                             rest = p_norm[len(prefix) :]
@@ -586,6 +634,10 @@ def parse_log(log_path, workdir, home, library_skills, run_dir=None):
                 )
                 if not shell_log.is_under_any(g_norm, wd_variants):
                     outside_access.append({"tool": name, "kind": "path-outside"})
+
+            if name == "Grep" and not refused:
+                folder = p_norm if isinstance(path_val, str) and path_val else base_dir
+                skills_loaded |= _grep_tool_reads(inp, folder, result_item, library_skill_set)
 
         elif name == "Skill":
             if not refused:
@@ -608,6 +660,8 @@ def parse_log(log_path, workdir, home, library_skills, run_dir=None):
                     )
                     if _skill_files_were_missing(result_text):
                         reads.discard(shell_log.SKILL_UNKNOWN)
+                    if not reads and shell_log.search_shows_skills(commands, result_text):
+                        reads.add(shell_log.SKILL_UNKNOWN)
                     skills_loaded |= reads
                     helpers_run |= shell_log.helper_runs(
                         command, commands, library_skill_set, shell_cwd

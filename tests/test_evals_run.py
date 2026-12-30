@@ -782,16 +782,71 @@ class TestOutsideAccessInShellCommands(unittest.TestCase):
         self.assertEqual(parsed["outside_access"], [{"tool": "Glob", "kind": "path-outside"}])
 
     def test_grep_tool_that_shows_skill_text_is_marked(self):
-        for mode, expected in (("content", ["skill-unknown"]), ("files_with_matches", [])):
-            call = ("Grep", {"path": ".claude/skills", "pattern": "p", "output_mode": mode})
-            self.assertEqual(self._parse_bash((call, "x"))["skills_loaded"], expected)
+        skill = ".claude/skills/data-leakage-audit"
+        unknown = ["skill-unknown"]
+        shown = f"{self.WORKDIR}/{skill}/SKILL.md:3:description: x"
+        for inp, result, expected in (
+            ({"path": ".claude/skills"}, "x", unknown),
+            ({"path": ".claude"}, "x", unknown),
+            ({"path": skill}, "x", unknown),
+            ({"path": skill, "glob": "*.{md,py}"}, "x", unknown),
+            ({"glob": "**/SKILL.md"}, "x", unknown),
+            ({"path": self.WORKDIR, "glob": "**/SKILL.md"}, "x", unknown),
+            ({}, shown, unknown),
+            ({"path": f"{skill}/SKILL.md"}, "3:description: x", ["data-leakage-audit"]),
+            ({}, "clips.json:1:x", []),
+            ({"path": ".claude/skills"}, "No matches found", []),
+            ({"glob": "**/SKILL.md"}, "", []),
+            ({"path": ".claude/skills", "glob": "*.json"}, "x", []),
+            ({"path": f"{skill}/scripts/analyze.py"}, "x", []),
+            ({"path": ".claude/skills", "output_mode": "files_with_matches"}, "x", []),
+        ):
+            with self.subTest(inp=inp, result=result):
+                call = ("Grep", {"pattern": "p", "output_mode": "content", **inp})
+                self.assertEqual(self._parse_bash((call, result))["skills_loaded"], expected)
+        # without a path the tool searches the directory of the shell
+        call = ("Grep", {"pattern": "p", "output_mode": "content"})
+        parsed = self._parse_bash(("cd .claude/skills", ""), (call, "x"))
+        self.assertEqual(parsed["skills_loaded"], unknown)
+        # the same search in the shell, from the top of the folder
+        for command in ("grep -r description .", "rg --hidden description"):
+            with self.subTest(command=command):
+                self.assertEqual(self._parse_bash((command, shown))["skills_loaded"], unknown)
+                self.assertEqual(self._parse_bash((command, "a.txt:1:x"))["skills_loaded"], [])
+
+    def test_unknown_directory_is_kept_for_file_tools(self):
+        enter = ('cd "$(dirname .claude/skills/data-leakage-audit/SKILL.md)"', "")
+        read = ("Read", {"file_path": "SKILL.md"})
+        self.assertEqual(self._parse_bash(enter, (read, "x"))["skills_loaded"], ["skill-unknown"])
+        self.assertEqual(self._parse_bash((read, "x"))["skills_loaded"], [])
+        parsed = self._parse_bash(enter, (("Read", {"file_path": "../x"}), "x"))
+        self.assertEqual(parsed["outside_access"], [{"tool": "Read", "kind": "path-outside"}])
+
+    def test_script_made_with_the_write_tool_is_read_like_a_here_document(self):
+        script = ".claude/skills/data-leakage-audit/scripts/analyze.py"
+        for path, content, expected in (
+            ("go.py", f"import subprocess\nsubprocess.run(['python3', '{script}', 'x'])",
+             ["data-leakage-audit"]),
+            ("go.sh", f"python3 {script} x", ["helper-unknown"]),
+            ("go", f"#!/bin/sh\npython3 {script} x", ["helper-unknown"]),
+            ("go.py", "print(1)", []),
+            ("notes.md", f"I could run python3 {script} x", []),
+            ("answer.json", '{"p_value": 0.01}', []),
+        ):
+            for call in (("Write", {"file_path": f"{self.WORKDIR}/{path}", "content": content}),
+                         ("Edit", {"file_path": f"{self.WORKDIR}/{path}", "new_string": content})):
+                with self.subTest(tool=call[0], path=path):
+                    self.assertEqual(self._parse_bash((call, "ok"))["helpers_run"], expected)
 
     def test_unattributed_skill_read_needs_a_file_that_was_there(self):
         command = "cat .claude/skills/*/SKILL.md"
         # another missing file, or the phrase in a skill's own text, changes nothing
         for result in ("---\nname: x\ncat: notes.md: No such file or directory",
                        "---\nname: x\ncat: .claude/skills/y/SKILL.md: No such file or directory",
-                       "text\ncat: notes.md: No such file or directory"):
+                       "text\ncat: notes.md: No such file or directory",
+                       "text\ncat: .claude/notes.md: No such file or directory",
+                       "text\ncat: .claude/skills/x/notes.md: No such file or directory",
+                       "---\ncat: .claude/skills/y/SKILL.md: No such file or directory"):
             self.assertEqual(
                 self._parse_bash((command + "; cat notes.md", result))["skills_loaded"],
                 ["skill-unknown"],
