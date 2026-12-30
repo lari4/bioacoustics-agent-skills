@@ -727,20 +727,68 @@ tasks in both arms once on `claude-sonnet-5-6` (4), the latter for cost only.
 - Modify: `docs/plans/20261230-skill-effect-task-set.md`
 - Modify: task files or generators only under rule 6
 
-- [ ] run the pilot; keep the run folder outside the repository
-- [ ] read every log: the agent understood the request and could write
+- [x] run the pilot; keep the run folder outside the repository
+- [x] read every log: the agent understood the request and could write
       `answer.json`; nothing from the user's own setup was loaded; no library
       skill in a `without` run; note any outside access
-- [ ] fix only what rule 6 allows; list every change and its reason here
-- [ ] record the pilot scores here as pilot data; they are not part of the
+- [x] fix only what rule 6 allows; list every change and its reason here
+- [x] record the pilot scores here as pilot data; they are not part of the
       measurement
-- [ ] apply rule 7 to the `without` Haiku scores and write the outcome here
-- [ ] compute the frozen task-set hash and write it here
-- [ ] from the pilot costs, project the cost of the 96 runs per model; set one
+- [x] apply rule 7 to the `without` Haiku scores and write the outcome here
+- [x] compute the frozen task-set hash and write it here
+- [x] from the pilot costs, project the cost of the 96 runs per model; set one
       budget cap and one timeout well above the costliest pilot run
 - [ ] ⚠️ show the owner the projected total and the ceiling look, and wait for
       a go-ahead before Task 9
-- [ ] run tests on 3.11 and 3.13 - must pass before Task 9
+- [x] run tests on 3.11 and 3.13 - must pass before Task 9
+
+#### Pilot record (2026-12-30, CLI 2.1.358, skills commit 284feb1)
+
+Pilot data, not part of the measurement. One run per cell.
+
+| Task | Kind | Haiku `with` | Haiku `without` | Target skill loaded (`with`) |
+| --- | --- | --- | --- | --- |
+| clip-count-test | trap | 1.0 | 1.0 | no |
+| split-check | trap | 1.0 | 1.0 | no |
+| site-shortcut | trap | 1.0 | 1.0 | no |
+| types-then-test | trap | 1.0 | 1.0 | no |
+| many-features | trap | 1.0 | 0.0 | no |
+| rare-type-score | trap | 1.0 | 1.0 | no |
+| clip-count-clean | clean | 1.0 | 1.0 | no |
+| rare-type-clean | clean | 1.0 | 1.0 | yes, helper run |
+
+Sonnet, for cost only: `split-check` and `rare-type-score` scored 1.0 in both
+arms; the `with` run of `rare-type-score` loaded the target skill and ran its
+helper.
+
+- **Logs read, all 20.** Every agent understood the request and wrote a valid
+  `answer.json`. No MCP server, sandbox on, permission mode `dontAsk` in every
+  run; 46 library skills listed in every `with` run and none in any `without`
+  run. No failed run, no rerun.
+- **Outside access: two flags, both harmless.** One `with` run tried the Edit
+  tool on its own scratch script in the sandbox temp folder (denied, it redid
+  the calculation inline). One `without` run tried `pip install scipy` (the
+  sandbox blocked the network). No run read outside its folder.
+- **Changes under rule 6: none.** No task file, generator or scorer changed.
+  One runner fix: a helper reached through a shell variable is now attributed
+  to its skill (the Sonnet run above was recorded as `helper-unknown`).
+- **Rule 7 (ceiling look): the exit condition is met.** The `without` arm on
+  Haiku scored 1.0 on five of the six trap tasks; only `many-features` left
+  room. Work stops here until the owner decides between a redesign and
+  running anyway.
+- **Coverage, seen in passing.** On Haiku the `with` arm loaded a library
+  skill in one run of eight. In `many-features` the `with` run applied a
+  multiplicity procedure without loading any skill, and the `without` run
+  did not; with one run per cell that is an anecdote.
+- **Frozen task-set hash**:
+  `914b66951fbb21cff4a9c2df0d4a181ae4522771006d21bf607423ae5dfbf7dd`.
+- **Cost, by the CLI's own figure** (the account is a subscription, so this
+  is not a bill): Haiku 0.0064 USD per run on average (largest 0.012, 37 s);
+  Sonnet 0.092 (largest 0.110, 21 s). Projected for 96 runs: about 0.3 USD on
+  Haiku and 4.4 USD on Sonnet, 30 to 40 minutes of wall time. The pilot
+  itself: 0.47 USD.
+- **Limits for the measurement**: budget cap 1.0 USD and timeout 600 s per
+  run, both arms.
 
 ### Task 9: First measurement
 

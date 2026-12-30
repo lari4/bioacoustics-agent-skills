@@ -675,6 +675,22 @@ class TestOutsideAccessInShellCommands(unittest.TestCase):
         parsed = self._parse([("Bash", {"command": "X=$(cat .claude/skills/data-leakage-audit/scripts/analyze.py)"})])
         self.assertEqual(parsed["helpers_run"], [])
 
+    def test_helper_reached_through_a_shell_variable(self):
+        # the shape a pilot run used
+        command = (
+            'S="$PWD/.claude/skills/linear-probe-evaluation"; python3 -I -c \'print(1)\' '
+            '"$TMPDIR/in.json" && python3 -I "$S/scripts/analyze.py" "$TMPDIR/in.json"'
+        )
+        parsed = self._parse([("Bash", {"command": command})])
+        self.assertEqual(parsed["helpers_run"], ["linear-probe-evaluation"])
+        # two skill folders named: not attributable
+        command = (
+            'A=.claude/skills/linear-probe-evaluation; B=.claude/skills/data-leakage-audit; '
+            'python3 "$A/scripts/analyze.py" x'
+        )
+        parsed = self._parse([("Bash", {"command": command})])
+        self.assertEqual(parsed["helpers_run"], ["helper-unknown"])
+
     def test_cli_version_is_read_from_the_init_event(self):
         self.assertEqual(self._parse([])["cli_version"], "9.9.9")
 

@@ -51,6 +51,7 @@ NETWORK_RE = re.compile(
 )
 SKILL_MD_RE = re.compile(r"skills/([^/\s\"']+)/SKILL\.md")
 SKILL_HELPER_RE = re.compile(r"(?:^|/)skills/([^/\s\"']+)/scripts/analyze\.py$")
+SKILL_MENTION_RE = re.compile(r"skills/([A-Za-z0-9_-]+)")
 SKILL_DIR_RE = re.compile(r"(?:^|/)skills/([^/\s\"']+)$")
 PYTHON_CMD_RE = re.compile(r"^python(?:3(?:\.\d+)?)?$")
 ENV_ASSIGN_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*=.*$")
@@ -531,6 +532,17 @@ def _helpers_from_bash_command(command, library_skill_set):
                 found.add(current_cd_skill)
             else:
                 found.add("helper-unknown")
+
+    # A helper reached through a shell variable (S="$PWD/.claude/skills/x";
+    # python3 "$S/scripts/analyze.py") is attributed when the command names
+    # exactly one library skill folder.
+    if "helper-unknown" in found:
+        named = {
+            name for name in SKILL_MENTION_RE.findall(command) if name in library_skill_set
+        }
+        if len(named) == 1:
+            found.discard("helper-unknown")
+            found |= named
 
     return found
 
