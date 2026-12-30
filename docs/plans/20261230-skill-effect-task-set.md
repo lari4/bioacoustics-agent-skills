@@ -567,16 +567,16 @@ A few cheap runs in a scratch folder, to replace guesses with observed facts.
 - Create: `evals/score.py`
 - Create: `tests/test_evals_score.py`
 
-- [ ] write tests for each of the seven checks: pass, fail, missing field,
+- [x] write tests for each of the seven checks: pass, fail, missing field,
       wrong type, `null`
-- [ ] write tests for `number_within_truth_by`: each mapped name, an unmapped
+- [x] write tests for `number_within_truth_by`: each mapped name, an unmapped
       name, a missing selector field
-- [ ] write tests for the weighted score, an unknown check name (error when
+- [x] write tests for the weighted score, an unknown check name (error when
       the task is loaded), an answer that is not a JSON object, and the
       failure classes `no-answer` and `bad-answer`
-- [ ] implement `score.py`: load and validate a task, score an answer against
+- [x] implement `score.py`: load and validate a task, score an answer against
       truth, CLI that prints the result as JSON
-- [ ] run tests on 3.11 and 3.13 - must pass before Task 3
+- [x] run tests on 3.11 and 3.13 - must pass before Task 3
 
 ### Task 3: Generator and one task end to end
 
