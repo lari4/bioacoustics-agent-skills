@@ -709,14 +709,14 @@ USD by the CLI's figure): both arms wrote a valid answer and scored 1.0; the
 - Create: `evals/summarize.py`
 - Create: `tests/test_evals_summarize.py`
 
-- [ ] write tests on a hand-made `records.jsonl`: means, minimum and maximum,
+- [x] write tests on a hand-made `records.jsonl`: means, minimum and maximum,
       per-task differences, sign counts for trap and clean tasks, false-alarm
       shares, coverage, failures, both kinds of mean, unstable cells, totals;
       expected values worked out by hand in the test
-- [ ] write tests for edge cases: a failed run, a rerun cell, a missing cell,
+- [x] write tests for edge cases: a failed run, a rerun cell, a missing cell,
       a library skill loaded in a `without` run
-- [ ] implement `summarize.py` writing `summary.md`
-- [ ] run tests on 3.11 and 3.13 - must pass before Task 8
+- [x] implement `summarize.py` writing `summary.md`
+- [x] run tests on 3.11 and 3.13 - must pass before Task 8
 
 ### Task 8: Pilot, ceiling look and freeze
 
