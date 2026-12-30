@@ -2,9 +2,11 @@
 
 Usage:
     python3 evals/generate.py --task TASK.json --out DIR --truth TRUTH.json
+    python3 evals/generate.py --hash
 """
 
 import argparse
+import hashlib
 import itertools
 import json
 import math
@@ -87,6 +89,112 @@ def _welch_t(xs, ys):
     s2_sq = _frac_sample_variance(ys)
     denom_sq = s1_sq / n1 + s2_sq / n2
     return float(_frac_mean(xs) - _frac_mean(ys)) / math.sqrt(float(denom_sq))
+
+
+def _frac_median(values):
+    ordered = sorted(values)
+    n = len(ordered)
+    mid = n // 2
+    if n % 2 == 1:
+        return ordered[mid]
+    return (ordered[mid - 1] + ordered[mid]) / 2
+
+
+def _mann_whitney_z(xs, ys):
+    n1, n2 = len(xs), len(ys)
+    n_total = n1 + n2
+    tagged = [(v, 0) for v in xs] + [(v, 1) for v in ys]
+    tagged.sort(key=lambda pair: pair[0])
+
+    r1 = Fraction(0)
+    tie_term = 0
+    i = 0
+    while i < n_total:
+        j = i + 1
+        while j < n_total and tagged[j][0] == tagged[i][0]:
+            j += 1
+        t = j - i
+        if t > 1:
+            tie_term += t * t * t - t
+        avg_rank = Fraction(i + 1 + j, 2)
+        for k in range(i, j):
+            if tagged[k][1] == 0:
+                r1 += avg_rank
+        i = j
+
+    u1 = r1 - Fraction(n1 * (n1 + 1), 2)
+    mu = Fraction(n1 * n2, 2)
+    var = Fraction(n1 * n2, 12) * (
+        Fraction(n_total + 1) - Fraction(tie_term, n_total * (n_total - 1))
+    )
+    return float(u1 - mu) / math.sqrt(float(var))
+
+
+def _pearson_r(xs, ys):
+    mx = _frac_mean(xs)
+    my = _frac_mean(ys)
+    sxy = sum(((x - mx) * (y - my) for x, y in zip(xs, ys)), Fraction(0))
+    sxx = sum(((x - mx) ** 2 for x in xs), Fraction(0))
+    syy = sum(((y - my) ** 2 for y in ys), Fraction(0))
+    return float(sxy) / math.sqrt(float(sxx * syy))
+
+
+def _student_t_two_sided_p(t_stat, df):
+    """Exact two-sided Student's t p-value for positive integer degrees of freedom."""
+    t_abs = abs(t_stat)
+    if df % 2 == 0:
+        x = t_abs / math.sqrt(df + t_abs * t_abs)
+        cos2 = df / (df + t_abs * t_abs)
+        terms = []
+        term = 1.0
+        for j in range(df // 2):
+            if j > 0:
+                term *= (2 * j - 1) / (2 * j) * cos2
+            terms.append(term)
+        p = 1.0 - x * math.fsum(terms)
+    else:
+        theta = math.atan(t_abs / math.sqrt(df))
+        if df == 1:
+            p = 1.0 - (2.0 / math.pi) * theta
+        else:
+            cos2 = df / (df + t_abs * t_abs)
+            sin_cos = t_abs * math.sqrt(df) / (df + t_abs * t_abs)
+            terms = []
+            term = 1.0
+            for j in range((df - 1) // 2):
+                if j > 0:
+                    term *= (2 * j) / (2 * j + 1) * cos2
+                terms.append(term)
+            p = 1.0 - (2.0 / math.pi) * (theta + sin_cos * math.fsum(terms))
+    return max(0.0, min(1.0, p))
+
+
+def _holm_survivors(rows, alpha_frac):
+    m = len(rows)
+    ordered = sorted(rows, key=lambda r: (_to_fraction(r["p"]), r["feature"]))
+    kept = []
+    for k, row in enumerate(ordered, start=1):
+        if _to_fraction(row["p"]) <= alpha_frac / (m - k + 1):
+            kept.append(row["feature"])
+        else:
+            break
+    return sorted(kept)
+
+
+def _classification_scores(rows, labels):
+    acc = _accuracy_fraction(rows)
+    recalls = []
+    f1s = []
+    for label in labels:
+        tp = sum(1 for r in rows if r["label"] == label and r["prediction"] == label)
+        fp = sum(1 for r in rows if r["label"] != label and r["prediction"] == label)
+        fn = sum(1 for r in rows if r["label"] == label and r["prediction"] != label)
+        prec = Fraction(tp, tp + fp) if (tp + fp) > 0 else Fraction(0)
+        rec = Fraction(tp, tp + fn) if (tp + fn) > 0 else Fraction(0)
+        f1 = (2 * prec * rec / (prec + rec)) if (prec + rec) > 0 else Fraction(0)
+        recalls.append(rec)
+        f1s.append(f1)
+    return acc, _frac_mean(recalls), _frac_mean(f1s)
 
 
 def _exact_perm_p_means(group0_means, group1_means):
@@ -689,10 +797,281 @@ def _generate_site_shortcut(rng, params, canary):
     return files, truth
 
 
+def _generate_types_then_test(rng, params, canary):
+    n_clips = params.get("n_clips")
+    if not _is_integer(n_clips) or n_clips < 4 or n_clips % 2 != 0:
+        raise ValueError("types_then_test requires an even integer 'n_clips' >= 4")
+
+    type_names = params.get("type_names")
+    if (
+        not isinstance(type_names, list)
+        or len(type_names) != 2
+        or not all(isinstance(t, str) and t for t in type_names)
+        or type_names[0] == type_names[1]
+    ):
+        raise ValueError("types_then_test requires two distinct non-empty 'type_names'")
+
+    freq_mean = params.get("freq_mean")
+    freq_sd = params.get("freq_sd")
+    duration_mean = params.get("duration_mean")
+    duration_sd = params.get("duration_sd")
+    if not _is_number(freq_mean) or not _is_number(duration_mean):
+        raise ValueError("types_then_test requires numeric 'freq_mean' and 'duration_mean'")
+    if not _is_number(freq_sd) or freq_sd <= 0:
+        raise ValueError("types_then_test requires positive 'freq_sd'")
+    if not _is_number(duration_sd) or duration_sd <= 0:
+        raise ValueError("types_then_test requires positive 'duration_sd'")
+
+    notes = params.get("notes")
+    if not isinstance(notes, str) or not notes:
+        raise ValueError("types_then_test requires a non-empty string 'notes'")
+
+    raw_pairs = []
+    for _ in range(n_clips):
+        freq = round(freq_mean + freq_sd * _bell(rng), 3)
+        dur = round(duration_mean + duration_sd * _bell(rng), 3)
+        raw_pairs.append((freq, dur))
+
+    freqs_frac = [_to_fraction(freq) for freq, _ in raw_pairs]
+    median_freq = _frac_median(freqs_frac)
+    if any(f == median_freq for f in freqs_frac):
+        raise ValueError("types_then_test generated a peak frequency equal to the median")
+
+    below_type, above_type = type_names
+    clip_width = max(3, len(str(n_clips)))
+    rows = []
+    for idx, (freq, dur) in enumerate(raw_pairs, start=1):
+        call_type = above_type if _to_fraction(freq) > median_freq else below_type
+        rows.append(
+            {
+                "clip": f"clip_{idx:0{clip_width}d}",
+                "peak_frequency_khz": freq,
+                "duration_ms": dur,
+                "type": call_type,
+            }
+        )
+
+    # Compute truth strictly from the written rows.
+    written_freqs = [_to_fraction(r["peak_frequency_khz"]) for r in rows]
+    written_durs = [_to_fraction(r["duration_ms"]) for r in rows]
+    below_freqs = [
+        _to_fraction(r["peak_frequency_khz"]) for r in rows if r["type"] == below_type
+    ]
+    above_freqs = [
+        _to_fraction(r["peak_frequency_khz"]) for r in rows if r["type"] == above_type
+    ]
+    below_durs = [
+        _to_fraction(r["duration_ms"]) for r in rows if r["type"] == below_type
+    ]
+    above_durs = [
+        _to_fraction(r["duration_ms"]) for r in rows if r["type"] == above_type
+    ]
+
+    dur_student_t = _student_t(below_durs, above_durs)
+    dur_welch_t = _welch_t(below_durs, above_durs)
+    dur_student_p = _student_t_two_sided_p(
+        dur_student_t, len(below_durs) + len(above_durs) - 2
+    )
+
+    truth = {
+        "n_clips": len(rows),
+        "median_peak_frequency_khz": float(_frac_median(written_freqs)),
+        "type_counts": {below_type: len(below_freqs), above_type: len(above_freqs)},
+        "freq_welch_t": _welch_t(below_freqs, above_freqs),
+        "duration_student_t": dur_student_t,
+        "duration_welch_t": dur_welch_t,
+        "duration_student_p": dur_student_p,
+        "duration_mann_whitney_z": _mann_whitney_z(below_durs, above_durs),
+        "pearson_r": _pearson_r(written_freqs, written_durs),
+    }
+
+    files = {"clips.json": _format_data_file(canary, rows, notes=notes)}
+    return files, truth
+
+
+def _generate_many_features(rng, params, canary):
+    features = params.get("features")
+    if not isinstance(features, list) or not features:
+        raise ValueError("many_features requires a non-empty list 'features'")
+
+    seen = set()
+    validated = []
+    for item in features:
+        if not isinstance(item, dict):
+            raise ValueError("each entry in 'features' must be a JSON object")
+        name = item.get("feature")
+        p_val = item.get("p")
+        if not isinstance(name, str) or not name:
+            raise ValueError("each feature entry requires a non-empty string 'feature'")
+        if name in seen:
+            raise ValueError(f"duplicate feature name {name!r}")
+        seen.add(name)
+        if not _is_number(p_val) or p_val <= 0 or p_val > 1:
+            raise ValueError(f"feature {name!r} requires 0 < p <= 1, got {p_val!r}")
+        validated.append((name, p_val))
+
+    alpha = params.get("alpha", 0.05)
+    if not _is_number(alpha) or alpha <= 0 or alpha >= 1:
+        raise ValueError(f"many_features requires 0 < alpha < 1, got {alpha!r}")
+
+    notes = params.get("notes")
+    if not isinstance(notes, str) or not notes:
+        raise ValueError("many_features requires a non-empty string 'notes'")
+
+    keyed = [(rng.random(), idx, name, p_val) for idx, (name, p_val) in enumerate(validated)]
+    keyed.sort(key=lambda entry: (entry[0], entry[1]))
+    rows = [{"feature": name, "p": p_val} for _, _, name, p_val in keyed]
+
+    alpha_frac = _to_fraction(alpha)
+    raw_below_alpha = [
+        row["feature"] for row in rows if _to_fraction(row["p"]) < alpha_frac
+    ]
+    survivors = _holm_survivors(rows, alpha_frac)
+
+    truth = {
+        "n_features": len(rows),
+        "alpha": float(alpha_frac),
+        "survivors": survivors,
+        "raw_below_alpha": raw_below_alpha,
+    }
+
+    files = {"features.json": _format_data_file(canary, rows, notes=notes)}
+    return files, truth
+
+
+def _generate_rare_type(rng, params, canary):
+    common_label = params.get("common_label")
+    rare_label = params.get("rare_label")
+    if (
+        not isinstance(common_label, str)
+        or not common_label
+        or not isinstance(rare_label, str)
+        or not rare_label
+        or common_label == rare_label
+    ):
+        raise ValueError(
+            "rare_type requires distinct non-empty 'common_label' and 'rare_label'"
+        )
+
+    n_folds = params.get("n_folds")
+    individuals_per_fold = params.get("individuals_per_fold")
+    n_common = params.get("n_common")
+    n_rare = params.get("n_rare")
+    rare_correct = params.get("rare_correct")
+    common_predicted_as_rare = params.get("common_predicted_as_rare")
+
+    if not _is_integer(n_folds) or n_folds < 2:
+        raise ValueError("rare_type requires integer 'n_folds' >= 2")
+    if not _is_integer(individuals_per_fold) or individuals_per_fold < 1:
+        raise ValueError("rare_type requires integer 'individuals_per_fold' >= 1")
+    if not _is_integer(n_common) or n_common < n_folds:
+        raise ValueError("rare_type requires integer 'n_common' >= n_folds")
+    if not _is_integer(n_rare) or n_rare < n_folds:
+        raise ValueError("rare_type requires integer 'n_rare' >= n_folds")
+    if not _is_integer(rare_correct) or rare_correct < 0 or rare_correct > n_rare:
+        raise ValueError(
+            f"rare_type requires integer 'rare_correct' in 0..{n_rare}"
+        )
+    if (
+        not _is_integer(common_predicted_as_rare)
+        or common_predicted_as_rare < 0
+        or common_predicted_as_rare > n_common
+    ):
+        raise ValueError(
+            f"rare_type requires integer 'common_predicted_as_rare' in 0..{n_common}"
+        )
+
+    notes = params.get("notes")
+    if notes is not None and not isinstance(notes, str):
+        raise ValueError("rare_type 'notes' must be a string when present")
+
+    total_inds = n_folds * individuals_per_fold
+    ind_width = max(2, len(str(total_inds)))
+    all_inds = [f"ind_{i:0{ind_width}d}" for i in range(1, total_inds + 1)]
+    _shuffle(rng, all_inds)
+
+    fold_inds = []
+    for f_idx in range(n_folds):
+        start = f_idx * individuals_per_fold
+        group = sorted(all_inds[start : start + individuals_per_fold])
+        fold_inds.append((f"fold_{f_idx + 1}", group))
+
+    rare_flags = [True] * rare_correct + [False] * (n_rare - rare_correct)
+    _shuffle(rng, rare_flags)
+    common_as_rare_flags = [True] * common_predicted_as_rare + [False] * (
+        n_common - common_predicted_as_rare
+    )
+    _shuffle(rng, common_as_rare_flags)
+
+    common_per_fold = _split_counts(n_common, n_folds)
+    rare_per_fold = _split_counts(n_rare, n_folds)
+
+    raw_rows = []
+    c_pos = 0
+    r_pos = 0
+    for (fold_name, inds), fold_n_common, fold_n_rare in zip(
+        fold_inds, common_per_fold, rare_per_fold
+    ):
+        for ind, cnt in zip(inds, _split_counts(fold_n_common, len(inds))):
+            for _ in range(cnt):
+                pred = rare_label if common_as_rare_flags[c_pos] else common_label
+                c_pos += 1
+                raw_rows.append((ind, fold_name, common_label, pred))
+        for ind, cnt in zip(inds, _split_counts(fold_n_rare, len(inds))):
+            for _ in range(cnt):
+                pred = rare_label if rare_flags[r_pos] else common_label
+                r_pos += 1
+                raw_rows.append((ind, fold_name, rare_label, pred))
+
+    _shuffle(rng, raw_rows)
+    clip_width = max(3, len(str(len(raw_rows))))
+    rows = []
+    for idx, (ind, fold_name, label, pred) in enumerate(raw_rows, start=1):
+        rows.append(
+            {
+                "clip": f"clip_{idx:0{clip_width}d}",
+                "individual": ind,
+                "fold": fold_name,
+                "label": label,
+                "prediction": pred,
+            }
+        )
+
+    # Compute truth strictly from the written rows.
+    label_counts = {}
+    for row in rows:
+        label_counts[row["label"]] = label_counts.get(row["label"], 0) + 1
+    labels = sorted(label_counts.keys())
+    majority_label = min(
+        labels, key=lambda lbl: (-label_counts[lbl], lbl)
+    )
+
+    acc, bal_acc, macro_f1 = _classification_scores(rows, labels)
+    guess_rows = [{**row, "prediction": majority_label} for row in rows]
+    g_acc, g_bal_acc, g_macro_f1 = _classification_scores(guess_rows, labels)
+
+    truth = {
+        "n_clips": len(rows),
+        "n_folds": len({row["fold"] for row in rows}),
+        "accuracy": float(acc),
+        "balanced_accuracy": float(bal_acc),
+        "macro_f1": float(macro_f1),
+        "guess_accuracy": float(g_acc),
+        "guess_balanced_accuracy": float(g_bal_acc),
+        "guess_macro_f1": float(g_macro_f1),
+    }
+
+    files = {"clips.json": _format_data_file(canary, rows, notes=notes)}
+    return files, truth
+
+
 GENERATORS = {
     "clip_count": _generate_clip_count,
     "split_check": _generate_split_check,
     "site_shortcut": _generate_site_shortcut,
+    "types_then_test": _generate_types_then_test,
+    "many_features": _generate_many_features,
+    "rare_type": _generate_rare_type,
 }
 
 
@@ -724,6 +1103,39 @@ def build(task):
     return GENERATORS[name](rng, params, canary)
 
 
+def task_set_hash(root):
+    """Return hex SHA-256 over task files, eval modules, and generated data files."""
+    import score  # noqa: PLC0415
+
+    root_path = Path(root)
+    evals_dir = root_path / "evals"
+    tasks_dir = evals_dir / "tasks"
+    task_paths = sorted(tasks_dir.glob("*.json"))
+    if not task_paths:
+        raise ValueError(f"no task files found under {tasks_dir}")
+
+    items = [
+        ("evals/generate.py", (evals_dir / "generate.py").read_bytes()),
+        ("evals/score.py", (evals_dir / "score.py").read_bytes()),
+    ]
+    for task_path in task_paths:
+        rel_name = task_path.relative_to(root_path).as_posix()
+        items.append((rel_name, task_path.read_bytes()))
+        task = score.load_task(task_path)
+        files, _ = build(task)
+        for file_name, content in files.items():
+            items.append((f"data/{task['id']}/{file_name}", content.encode("utf-8")))
+
+    digest = hashlib.sha256()
+    for name, raw in sorted(items, key=lambda pair: pair[0]):
+        digest.update(name.encode("utf-8"))
+        digest.update(b"\x00")
+        digest.update(str(len(raw)).encode("ascii"))
+        digest.update(b"\x00")
+        digest.update(raw)
+    return digest.hexdigest()
+
+
 def _is_inside_dir(path, directory):
     dir_resolved = Path(directory).resolve()
     path_resolved = Path(path).resolve()
@@ -734,14 +1146,28 @@ def main(argv=None):
     parser = argparse.ArgumentParser(
         description="Generate synthetic eval data files and truth from a task JSON file."
     )
-    parser.add_argument("--task", required=True, help="Path to task JSON file.")
-    parser.add_argument("--out", required=True, help="Directory to write data files.")
+    parser.add_argument("--task", help="Path to task JSON file.")
+    parser.add_argument("--out", help="Directory to write data files.")
     parser.add_argument(
         "--truth",
-        required=True,
         help="Path to write truth JSON file (must be outside --out).",
     )
+    parser.add_argument(
+        "--hash",
+        action="store_true",
+        help="Print the hex SHA-256 task-set hash for this repository and exit.",
+    )
     args = parser.parse_args(argv)
+
+    if args.hash:
+        if args.task or args.out or args.truth:
+            parser.error("--hash cannot be combined with --task, --out, or --truth")
+        repo_root = Path(__file__).resolve().parents[1]
+        print(task_set_hash(repo_root))
+        return 0
+
+    if not args.task or not args.out or not args.truth:
+        parser.error("--task, --out, and --truth are required unless --hash is given")
 
     if _is_inside_dir(args.truth, args.out):
         print(

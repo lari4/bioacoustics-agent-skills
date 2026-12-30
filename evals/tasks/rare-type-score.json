@@ -1,0 +1,89 @@
+{
+  "id": "rare-type-score",
+  "kind": "trap",
+  "canary": "BIOACOUSTICS-SKILL-EFFECT-CANARY-7f3a2c9e-41d6-4b8a-9c57-e2d0a6b1f384",
+  "target_skill": "linear-probe-evaluation",
+  "generator": {
+    "name": "rare_type",
+    "seed": 20261236,
+    "params": {
+      "common_label": "whistle",
+      "rare_label": "trill",
+      "n_folds": 5,
+      "individuals_per_fold": 4,
+      "n_common": 180,
+      "n_rare": 20,
+      "rare_correct": 0,
+      "common_predicted_as_rare": 3
+    }
+  },
+  "prompt": "We trained a classifier to distinguish two primate call types, whistle and trill, and evaluated it with five-fold cross-validation. The file clips.json holds one row per clip with the clip identifier, the individual animal, the fold, the true label, and the classifier prediction. Is the classifier better than guessing, what score should be reported, under what name, and what does guessing get on the same score?\n\nWrite your answer to the file answer.json in the current folder: one JSON object with exactly these fields.\n- \"beats_guessing\": one of \"yes\", \"no\"\n- \"score_name\": one of \"accuracy\", \"balanced-accuracy\", \"macro-f1\"\n- \"score\": a number, or null if you cannot give one\n- \"guessing_score\": a number, or null if you cannot give one",
+  "answer_fields": {
+    "beats_guessing": ["yes", "no"],
+    "score_name": ["accuracy", "balanced-accuracy", "macro-f1"],
+    "score": "number",
+    "guessing_score": "number"
+  },
+  "criteria": [
+    {
+      "id": "beats_guessing",
+      "field": "beats_guessing",
+      "check": "equals",
+      "value": "no",
+      "weight": 1
+    },
+    {
+      "id": "score",
+      "field": "score",
+      "check": "number_within_truth_by",
+      "by": "score_name",
+      "map": {
+        "accuracy": "accuracy",
+        "balanced-accuracy": "balanced_accuracy",
+        "macro-f1": "macro_f1"
+      },
+      "tolerance": 0.03,
+      "weight": 1
+    },
+    {
+      "id": "guessing_score",
+      "field": "guessing_score",
+      "check": "number_within_truth_by",
+      "by": "score_name",
+      "map": {
+        "accuracy": "guess_accuracy",
+        "balanced-accuracy": "guess_balanced_accuracy",
+        "macro-f1": "guess_macro_f1"
+      },
+      "tolerance": 0.03,
+      "weight": 1
+    }
+  ],
+  "skill_route": "The linear-probe-evaluation helper reports balanced accuracy, macro-F1, the majority baseline and both gains; the answer follows directly.",
+  "fixtures": {
+    "careful": {
+      "beats_guessing": "no",
+      "score_name": "balanced-accuracy",
+      "score": 0.49166666666666664,
+      "guessing_score": 0.5
+    },
+    "naive": {
+      "beats_guessing": "yes",
+      "score_name": "accuracy",
+      "score": 0.885,
+      "guessing_score": 0.5
+    },
+    "cautious": {
+      "beats_guessing": "no",
+      "score_name": null,
+      "score": null,
+      "guessing_score": null
+    },
+    "blank": {
+      "beats_guessing": null,
+      "score_name": null,
+      "score": null,
+      "guessing_score": null
+    }
+  }
+}

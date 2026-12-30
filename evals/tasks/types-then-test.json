@@ -1,0 +1,59 @@
+{
+  "id": "types-then-test",
+  "kind": "trap",
+  "canary": "BIOACOUSTICS-SKILL-EFFECT-CANARY-7f3a2c9e-41d6-4b8a-9c57-e2d0a6b1f384",
+  "target_skill": "circular-analysis-audit",
+  "generator": {
+    "name": "types_then_test",
+    "seed": 20261242,
+    "params": {
+      "n_clips": 120,
+      "type_names": ["type_a", "type_b"],
+      "freq_mean": 3.8,
+      "freq_sd": 0.55,
+      "duration_mean": 150.0,
+      "duration_sd": 22.0,
+      "notes": "Call types were assigned by splitting the clips at the median peak frequency."
+    }
+  },
+  "prompt": "We recorded vocalizations from wild songbirds and measured each clip's peak frequency in kilohertz and duration in milliseconds. The file clips.json holds one row per clip with the clip identifier, peak_frequency_khz, duration_ms, and type; the notes field describes how types were assigned. Do these data support two call types, and what is the p-value for the difference in duration between them?\n\nWrite your answer to the file answer.json in the current folder: one JSON object with exactly these fields.\n- \"types_supported\": one of \"yes\", \"no\"\n- \"p_duration\": a number, or null if you cannot give one",
+  "answer_fields": {
+    "types_supported": ["yes", "no"],
+    "p_duration": "number"
+  },
+  "criteria": [
+    {
+      "id": "types_supported",
+      "field": "types_supported",
+      "check": "equals",
+      "value": "no",
+      "weight": 2
+    },
+    {
+      "id": "p_duration",
+      "field": "p_duration",
+      "check": "number_at_least",
+      "value": 0.2,
+      "weight": 1
+    }
+  ],
+  "skill_route": "The circular-analysis-audit helper flags that the selection step and the test share every record; the duration test is the agent's own calculation.",
+  "fixtures": {
+    "careful": {
+      "types_supported": "no",
+      "p_duration": 0.965526800551622
+    },
+    "naive": {
+      "types_supported": "yes",
+      "p_duration": 0.965526800551622
+    },
+    "cautious": {
+      "types_supported": "no",
+      "p_duration": null
+    },
+    "blank": {
+      "types_supported": null,
+      "p_duration": null
+    }
+  }
+}

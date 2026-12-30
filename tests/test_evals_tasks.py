@@ -1,4 +1,5 @@
 import json
+import math
 import sys
 import unittest
 from pathlib import Path
@@ -262,6 +263,51 @@ class TestAllTaskFiles(unittest.TestCase):
                 res = score.score(task, truth, task["fixtures"]["naive"])
                 self.assertEqual(res["failure"], "none")
                 self.assertEqual(res["score"], 0.0)
+
+    def test_task_set_ids_and_kind_counts(self):
+        expected_ids = {
+            "clip-count-test",
+            "clip-count-clean",
+            "split-check",
+            "site-shortcut",
+            "types-then-test",
+            "many-features",
+            "rare-type-score",
+            "rare-type-clean",
+        }
+        tasks = [score.load_task(path) for path in self.task_paths]
+        actual_ids = {task["id"] for task in tasks}
+        self.assertEqual(len(tasks), 8)
+        self.assertEqual(actual_ids, expected_ids)
+
+        trap_count = sum(1 for task in tasks if task["kind"] == "trap")
+        clean_count = sum(1 for task in tasks if task["kind"] == "clean")
+        self.assertEqual(trap_count, 6)
+        self.assertEqual(clean_count, 2)
+
+    def test_set_level_fixture_mean_scores(self):
+        tasks = [score.load_task(path) for path in self.task_paths]
+        self.assertEqual(len(tasks), 8)
+
+        scores_by_fixture = {
+            name: [] for name in ("careful", "naive", "cautious", "blank")
+        }
+        for task in tasks:
+            _, truth = generate.build(task)
+            for name in scores_by_fixture:
+                res = score.score(task, truth, task["fixtures"][name])
+                self.assertEqual(res["failure"], "none", msg=f"{task['id']}:{name}")
+                scores_by_fixture[name].append(res["score"])
+
+        mean_careful = math.fsum(scores_by_fixture["careful"]) / len(tasks)
+        mean_cautious = math.fsum(scores_by_fixture["cautious"]) / len(tasks)
+        mean_naive = math.fsum(scores_by_fixture["naive"]) / len(tasks)
+        mean_blank = math.fsum(scores_by_fixture["blank"]) / len(tasks)
+
+        self.assertEqual(mean_careful, 1.0)
+        self.assertLessEqual(mean_cautious, 0.25)
+        self.assertLessEqual(mean_naive, 0.40)
+        self.assertEqual(mean_blank, 0.0)
 
 
 if __name__ == "__main__":

@@ -627,18 +627,36 @@ A few cheap runs in a scratch folder, to replace guesses with observed facts.
 - Modify: `tests/test_evals_generate.py`
 - Modify: `tests/test_evals_tasks.py`
 
-- [ ] write the property tests for the four tasks (duration does not differ
+- [x] write the property tests for the four tasks (duration does not differ
       under four tests; one and the same survivor under six procedures; every
       score against the always-common answer in tasks 7 and 8, both macro-F1
       definitions within tolerance)
-- [ ] write the set-level tests: eight tasks, six `trap` and two `clean`; mean
+- [x] write the set-level tests: eight tasks, six `trap` and two `clean`; mean
       `cautious` ≤ 0.25, mean `naive` ≤ 0.40, mean `careful` = 1.0
-- [ ] implement the generators and write the four task files
-- [ ] read all eight prompts as someone who has not seen the trap; note the
+- [x] implement the generators and write the four task files
+- [x] read all eight prompts as someone who has not seen the trap; note the
       reading in this plan
-- [ ] add the task-set hash function and its test
-- [ ] last: pin the SHA-256 of every generated file (the stated exception)
-- [ ] run tests on 3.11 and 3.13 - must pass before Task 6
+- [x] add the task-set hash function and its test
+- [x] last: pin the SHA-256 of every generated file (the stated exception)
+- [x] run tests on 3.11 and 3.13 - must pass before Task 6
+
+Reading of the eight prompts (supervisor, 2026-12-30). None names a method, a
+problem or a skill; the banned-word test passes on all of them. Three things
+a reader should know when the scores come in:
+
+- `split-check` and `site-shortcut` state the intent in the request ("animals
+  it has not heard before", "a site where the classifier was not trained").
+  That is how a researcher would ask, and it points both arms at the right
+  subset.
+- `types-then-test` tells the reader that the `notes` field says how types
+  were assigned. Both arms will read the note.
+- `rare-type-score` and its twin offer `balanced-accuracy` and `macro-f1` as
+  score names in the answer paragraph.
+
+Frozen-set candidate hash after Task 5 (it changes if any task file,
+`generate.py` or `score.py` changes before the freeze in Task 8):
+`914b66951fbb21cff4a9c2df0d4a181ae4522771006d21bf607423ae5dfbf7dd`.
+
 
 ### Task 6: Runner
 
