@@ -6,15 +6,17 @@ directory through them. The three questions the runner asks about a command
 outside the agent's folder) are all answered from that one walk, so they
 cannot disagree about where a relative path points.
 
-This is a reader for the shapes agents write, not a shell. What it cannot
-resolve is reported as `skill-unknown`, `helper-unknown` or an outside path,
-so that the log gets looked at. It cannot see a path that a program builds at
-run time.
+This is a reader for the shapes agents write, not a shell. No list of shapes
+is ever complete, so the default is to say so: a command that touches the
+skills and is not understood is reported as `skill-unknown` or
+`helper-unknown`, and the log gets looked at. It does not weigh `&&` and `||`,
+and it cannot see a path that a program builds at run time.
 """
 
 import posixpath
 import re
 import shlex
+from fnmatch import fnmatchcase
 from typing import NamedTuple
 
 SKILL_UNKNOWN = "skill-unknown"
@@ -37,20 +39,45 @@ ROOT_READERS = frozenset(
     "ls find grep egrep rg ag fd tree du cat cd pushd tar cp".split()
 )
 CODE_ROOT_RE = re.compile(r"(?:walk|listdir|scandir|glob|Path)\(\s*[\"']/[\"'*]")
-HOME_REF_RE = re.compile(r"(?:^|[\s\"'=(:])~(?=/|\s|$)|\$\{?HOME\b")
+# "~" is also an operator in awk and in model formulas, so it counts only as a
+# word of the shell or at the start of a quoted path in a program.
+HOME_WORD_RE = re.compile(r"(?:^|[=:<>])~(?:/|$)|\$\{?HOME\b")
+HOME_CODE_RE = re.compile(
+    r"[\"']~/|\$\{?HOME\b|expanduser|Path\.home|environ[^\n]{0,6}[\"']HOME[\"']"
+)
 PIECE_SPLIT_RE = re.compile(r"[\s\"'`=:,;()<>|&\[\]{}+]+")
 
 SKILL_MD_RE = re.compile(r"(?:^|[\s/\"'=])([A-Za-z0-9_-]+)/SKILL\.md")
 SKILL_HELPER_RE = re.compile(r"(?:^|/)skills/([^/\s\"']+)/scripts/analyze\.py$")
 SKILL_MENTION_RE = re.compile(r"skills/([A-Za-z0-9_-]+)")
+SKILLS_HINT_RE = re.compile(r"\.claude\b|\bskills\b|SKILL")
+HELPER_HINT_RE = re.compile(r"\.claude\b|\bskills\b|\banalyze\.py\b")
+UNKNOWN_WORD_RE = re.compile(r"\$(?:\{|[A-Za-z_])")
 # These name a file without showing what is in it.
-NOT_READERS = frozenset("ls find test [ [[ echo printf stat wc du rm mkdir touch".split())
+NOT_READERS = frozenset(
+    "ls find test [ [[ echo printf stat wc du rm mkdir touch chmod cd pushd popd "
+    "for while until read case export declare local readonly set unset true false "
+    "done fi esac which type seq sleep exit return basename dirname realpath".split()
+)
+SEARCHERS = frozenset("grep egrep fgrep rg ag".split())
+# The first operand of these is a program or a pattern, not a path.
+PATTERN_PROGRAMS = SEARCHERS | frozenset("sed gsed awk gawk mawk perl".split())
+SEARCH_VALUE_FLAGS = ("-A", "-B", "-C", "-m", "-g", "-t")
+# Programs that take a script's path without running the script.
+NOT_RUNNERS = NOT_READERS | PATTERN_PROGRAMS | frozenset(
+    "cat head tail less more bat nl tac sort uniq cut tr tee cp mv ln diff cmp file "
+    "md5 md5sum shasum sha256sum tar git open strings xxd od".split()
+)
+SHELLS = ("bash", "sh", "zsh")
+CODE_FILES_RE = re.compile(r"\b(?:r?glob|walk)\b")
+CODE_OPENS_RE = re.compile(r"\bopen\(|\bread_text\b")
 CODE_RUNS_RE = re.compile(
     r"\b(?:subprocess|os\.system|os\.popen|runpy|importlib|exec\(|(?:import|from)\s+analyze\b)"
 )
 
 PYTHON_CMD_RE = re.compile(r"^python(?:3(?:\.\d+)?)?$")
 PYTHON_VALUE_FLAGS = ("-W", "-X", "-Q")
+PYTHON_RUNNER_MODULES = ("cProfile", "profile", "pdb", "trace", "coverage", "runpy")
 ENV_ASSIGN_RE = re.compile(r"^([A-Za-z_][A-Za-z0-9_]*)=(.*)$", re.DOTALL)
 VAR_RE = re.compile(r"\$(?:\{([A-Za-z_]\w*)\}|([A-Za-z_]\w*))")
 BRACE_RE = re.compile(r"\{([^{}\s]*,[^{}\s]*)\}")
@@ -61,7 +88,11 @@ KEYWORDS = frozenset(
 WRAPPERS = frozenset("timeout gtimeout nice stdbuf xargs env".split())
 WRAPPER_VALUE_FLAGS = ("-u", "-s", "-k", "-n", "-I", "-P", "-L")
 DURATION_RE = re.compile(r"^\d+(?:\.\d+)?[smhd]?$")
+UV_VALUE_FLAGS = ("--with", "--python", "-p")
+LOOP_RE = re.compile(r"^(?:(?:do|then|else|\{|!|time)\s+)*(?:(for|while|until|select)|(done))\b")
 MAX_BRACE_WORDS = 256
+MAX_LOOP_VALUES = 64
+MAX_COMMANDS = 5000
 
 
 class Command(NamedTuple):
@@ -265,6 +296,13 @@ def _strip_wrappers(words):
             argv.pop(0)
             while argv and argv[0].startswith("-"):
                 argv.pop(0)
+        elif argv[:2] == ["uv", "run"]:
+            del argv[:2]
+            while argv and argv[0].startswith("-"):
+                if argv.pop(0) in UV_VALUE_FLAGS and argv:
+                    argv.pop(0)
+            if argv and argv[0].endswith(".py"):
+                argv.insert(0, "python3")
         elif posixpath.basename(argv[0]) in WRAPPERS:
             argv.pop(0)
             while argv and (
@@ -316,8 +354,14 @@ class _Walker:
         self.previous, self.cwd = self.cwd, new
 
     def run(self, text):
+        self._run_ops(_scan(text))
+
+    def _run_ops(self, ops):
         stack = []
-        for op in _scan(text):
+        i = 0
+        while i < len(ops):
+            op = ops[i]
+            i += 1
             if op[0] == "open":
                 stack.append(self._save())
             elif op[0] == "close":
@@ -326,7 +370,35 @@ class _Walker:
             elif op[0] == "sub":
                 self.run_in_subshell(op[1])
             else:
-                self._simple(op[1], op[2])
+                argv = self._simple(op[1], op[2])
+                if argv[:1] == ["for"] and len(argv) > 1:
+                    end = self._loop_end(ops, i)
+                    self._for(argv, ops[i:end])
+                    i = end
+
+    @staticmethod
+    def _loop_end(ops, start):
+        depth = 1
+        for i in range(start, len(ops)):
+            match = LOOP_RE.match(ops[i][1]) if ops[i][0] == "cmd" else None
+            if match:
+                depth += 1 if match.group(1) else -1
+                if depth == 0:
+                    return i
+        return len(ops)
+
+    def _for(self, argv, body):
+        """Run a loop body once for each value, as the shell does."""
+        name = argv[1]
+        values = argv[3:] if argv[2:3] == ["in"] else []
+        too_many = len(values) > MAX_LOOP_VALUES or len(self.commands) > MAX_COMMANDS
+        if not values or too_many:
+            self.variables.pop(name, None)  # stays "$name", which is not resolved
+            self._run_ops(body)
+            return
+        for value in values:
+            self.variables[name] = value
+            self._run_ops(body)
 
     def run_in_subshell(self, text):
         state = self._save()
@@ -344,22 +416,25 @@ class _Walker:
                 assignment = ENV_ASSIGN_RE.match(word)
                 if assignment:
                     self.variables[assignment.group(1)] = assignment.group(2)
-        elif name == "for" and len(argv) > 3 and argv[2] == "in":
-            values = argv[3:]
-            self.variables[argv[1]] = (
-                values[0] if len(values) == 1 else "{" + ",".join(values) + "}"
-            )
+        elif name == "read":
+            for word in argv[1:]:
+                self.variables.pop(word, None)
         elif name in ("cd", "pushd"):
             self._cd(argv[1:])
         elif name == "popd":
             self._cd(["-"])
         elif name == "eval":
             self.run(" ".join(argv[1:]))
-        elif name in ("bash", "sh", "zsh"):
+        elif name in SHELLS:
             for flag, script in zip(argv[1:], argv[2:]):
                 if re.fullmatch(r"-[a-z]*c", flag):
                     self.run_in_subshell(script)
                     break
+            else:
+                if all(word.startswith("-") for word in argv[1:]):
+                    for body in bodies:
+                        self.run_in_subshell(body)
+        return argv
 
 
 def walk(command, cwd):
@@ -379,44 +454,121 @@ def _texts(cmd):
     return cmd.code + [word for word in cmd.words if _is_text(word)]
 
 
-def skill_reads(commands, library):
-    """Names of library skills whose SKILL.md the commands read."""
+def _program(cmd):
+    return posixpath.basename(cmd.argv[0]) if cmd.argv else ""
+
+
+def _pattern_index(argv):
+    """Index in argv of the pattern or program that sed, awk or grep is given."""
+    program = posixpath.basename(argv[0]) if argv else ""
+    if program not in PATTERN_PROGRAMS:
+        return None
+    takes_value = SEARCH_VALUE_FLAGS if program in SEARCHERS else ()
+    if program.endswith("awk"):
+        takes_value = ("-F", "-v")
+    idx = 1
+    while idx < len(argv):
+        word = argv[idx]
+        if word in ("-e", "--regexp", "--expression"):
+            return idx + 1 if idx + 1 < len(argv) else None
+        if word in ("-f", "--file"):
+            return None
+        if word in takes_value:
+            idx += 2
+        elif word.startswith("-") or not word:  # also the '' of BSD "sed -i ''"
+            idx += 1
+        else:
+            return idx
+    return None
+
+
+def _operands(cmd):
+    """(words that may be paths, pattern of sed, awk or grep or None)."""
+    idx = _pattern_index(cmd.argv)
+    if idx is None:
+        return cmd.words, None
+    idx += len(cmd.words) - len(cmd.argv)
+    return cmd.words[:idx] + cmd.words[idx + 1 :], cmd.words[idx]
+
+
+def _in_skills(path):
+    return "/.claude/skills/" in f"{path}/"
+
+
+def _skill_of(path, library):
+    """The library skill whose folder holds path, or None."""
+    names = [name for name in SKILL_MENTION_RE.findall(path) if name in library]
+    return names[-1] if names else None
+
+
+def skill_reads(command, commands, library, cwd):
+    """Names of library skills whose SKILL.md the commands read.
+
+    cwd is the directory the command line started in.
+    """
     found = set()
-    pipes_names = any(
+    touches_skills = bool(SKILLS_HINT_RE.search(command)) or (
+        cwd is not None and _in_skills(cwd)
+    )
+    # "find ... | xargs cat": the reader gets its files from another command.
+    fed_by_xargs = any(
         posixpath.basename(word) == "xargs" for cmd in commands for word in cmd.words[:1]
     )
     for cmd in commands:
-        program = posixpath.basename(cmd.argv[0]) if cmd.argv else ""
-        if program in NOT_READERS:
-            hands_over = pipes_names or "-exec" in cmd.words or "-execdir" in cmd.words
-            if (
-                program in ("find", "ls")
-                and hands_over
-                and any(posixpath.basename(w) == "SKILL.md" for w in cmd.words)
-            ):
+        program = _program(cmd)
+        if program in NOT_READERS or not program:
+            hands_over = fed_by_xargs or "-exec" in cmd.words or "-execdir" in cmd.words
+            if program in ("find", "ls") and hands_over and touches_skills:
                 found.add(SKILL_UNKNOWN)
             continue
-        for word in cmd.words:
+
+        is_python = bool(PYTHON_CMD_RE.fullmatch(program))
+        for word in _operands(cmd)[0]:
             if _is_text(word):
                 continue
             for piece in re.split(r"[=:<>,]", word):
-                if posixpath.basename(piece) != "SKILL.md":
-                    continue
-                parent = posixpath.basename(posixpath.dirname(piece))
-                if parent in library:
-                    found.add(parent)
-                elif _unresolved(piece) or (cmd.cwd is None and not piece.startswith("/")):
+                name = _skill_file(piece, cmd.cwd, library)
+                if name:
+                    found.add(name)
+                elif is_python or not touches_skills:
+                    continue  # an argument of a script is not a file shown
+                elif UNKNOWN_WORD_RE.search(piece):
                     found.add(SKILL_UNKNOWN)
-                else:
-                    full = _norm(posixpath.join(cmd.cwd or "/", piece))
-                    parent = posixpath.basename(posixpath.dirname(full))
-                    if parent in library:
-                        found.add(parent)
+                elif program in SEARCHERS and cmd.cwd is not None and piece:
+                    folder = _norm(posixpath.join(cmd.cwd, piece))
+                    if folder.endswith("/.claude") or (
+                        _in_skills(folder) and "." not in posixpath.basename(folder)
+                    ):
+                        found.add(SKILL_UNKNOWN)
+
         for text in _texts(cmd):
-            if "SKILL.md" in text:
-                named = {name for name in SKILL_MD_RE.findall(text) if name in library}
-                found |= named or {SKILL_UNKNOWN}
+            named = {name for name in SKILL_MD_RE.findall(text) if name in library}
+            if named:
+                found |= named
+            elif "SKILL.md" in text or (
+                SKILLS_HINT_RE.search(text)
+                and CODE_FILES_RE.search(text)
+                and CODE_OPENS_RE.search(text)
+            ):
+                found.add(SKILL_UNKNOWN)
     return found
+
+
+def _skill_file(piece, cwd, library):
+    """Skill whose SKILL.md piece names, SKILL_UNKNOWN, or None for another file."""
+    base = posixpath.basename(piece)
+    if not base or not fnmatchcase("SKILL.md", base):
+        return None
+    parent = posixpath.basename(posixpath.dirname(piece))
+    if parent in library:
+        return parent
+    folder = posixpath.dirname(piece)
+    if _unresolved(folder) or (cwd is None and not piece.startswith("/")):
+        # "cat */*" outside the skills is not a sign of anything.
+        exact = base == "SKILL.md" or "skills" in folder
+        return SKILL_UNKNOWN if exact or (cwd and _in_skills(cwd)) else None
+    parent = posixpath.basename(_norm(posixpath.join(cwd or "/", folder)))
+    return parent if parent in library else None
 
 
 def _python_script(argv):
@@ -430,6 +582,8 @@ def _python_script(argv):
             return argv[idx + 1] if idx + 1 < len(argv) else None
         if word == "-m":
             module = argv[idx + 1] if idx + 1 < len(argv) else ""
+            if module in PYTHON_RUNNER_MODULES:
+                return next((w for w in argv[idx + 2 :] if w.endswith(".py")), None)
             return module.replace(".", "/") + ".py"
         if word == "-c":
             return None
@@ -442,14 +596,22 @@ def _python_script(argv):
     return None
 
 
-def _helper_name(script, cwd, library):
-    """Skill name, HELPER_UNKNOWN, or None when script is not a skill's helper."""
-    if posixpath.basename(script) != "analyze.py":
+def _helper_name(script, cwd, library, hinted):
+    """Skill name, HELPER_UNKNOWN, or None when script is not a skill's helper.
+
+    hinted says that the command line mentions the skills or a helper, so a
+    script that cannot be resolved may well be one.
+    """
+    folder, base = posixpath.split(script)
+    if UNKNOWN_WORD_RE.search(base):
+        return HELPER_UNKNOWN if hinted else None
+    if not fnmatchcase("analyze.py", base):
         return None
+    script = posixpath.join(folder, "analyze.py")
     match = SKILL_HELPER_RE.search(_norm(script))
     if match and match.group(1) in library:
         return match.group(1)
-    if _unresolved(script) or (cwd is None and not script.startswith("/")):
+    if _unresolved(folder) or (cwd is None and not script.startswith("/")):
         return HELPER_UNKNOWN
     full = _norm(posixpath.join(cwd or "/", script))
     match = SKILL_HELPER_RE.search(full)
@@ -459,28 +621,50 @@ def _helper_name(script, cwd, library):
     return HELPER_UNKNOWN if full.endswith("/scripts/analyze.py") else None
 
 
-def helper_runs(command, commands, library):
-    """Names of skills whose helper the commands ran."""
+def helper_runs(command, commands, library, cwd):
+    """Names of skills whose helper the commands ran.
+
+    cwd is the directory the command line started in.
+    """
     found = set()
+    in_skills = cwd is not None and _in_skills(cwd)
+    hinted = in_skills or bool(HELPER_HINT_RE.search(command))
     for cmd in commands:
+        program = _program(cmd)
         script = _python_script(cmd.argv)
-        name = _helper_name(script, cmd.cwd, library) if script else None
-        if name:
-            found.add(name)
+        if script:
+            found.add(_helper_name(script, cmd.cwd, library, hinted))
+        elif (
+            program
+            and not PYTHON_CMD_RE.fullmatch(program)
+            and program not in NOT_RUNNERS
+            and program not in SHELLS
+            and any(word.endswith("scripts/analyze.py") for word in cmd.argv)
+        ):
+            found.add(HELPER_UNKNOWN)  # some other way to start it
+
         for text in _texts(cmd):
-            if "scripts" in text and "analyze" in text and CODE_RUNS_RE.search(text):
+            if "analyze" in command and CODE_RUNS_RE.search(text):
                 named = {m for m in SKILL_MENTION_RE.findall(text) if m in library}
-                found |= named or {HELPER_UNKNOWN}
-    if HELPER_UNKNOWN in found:
-        # Attributable after all when the command names exactly one skill folder.
-        named = {m for m in SKILL_MENTION_RE.findall(command) if m in library}
-        if len(named) == 1:
-            found.discard(HELPER_UNKNOWN)
-            found |= named
-    return found
+                if not named:
+                    named = {_skill_of(word, library) for word in cmd.words} - {None}
+                if not named and cmd.cwd is not None and _skill_of(cmd.cwd, library):
+                    named = {_skill_of(cmd.cwd, library)}
+                if named:
+                    found |= named
+                elif in_skills or SKILLS_HINT_RE.search(command) or "scripts" in text:
+                    found.add(HELPER_UNKNOWN)
+        if program not in SHELLS:
+            # A shell script written to a file may be run later.
+            for body in cmd.code:
+                if "analyze.py" in body and helper_runs(
+                    body, walk(body, cmd.cwd)[0], library, cmd.cwd
+                ) - {None}:
+                    found.add(HELPER_UNKNOWN)
+    return found - {None}
 
 
-def leaves_workdir(command, commands, workdirs, outside_roots):
+def leaves_workdir(commands, workdirs, outside_roots):
     """True when the commands name a path outside the agent's folder.
 
     workdirs are the spellings of the agent's folder. outside_roots (the home
@@ -489,8 +673,6 @@ def leaves_workdir(command, commands, workdirs, outside_roots):
     top-level directory. Programs, /dev and the sandbox's temporary folder do
     not count.
     """
-    if HOME_REF_RE.search(command):
-        return True
 
     def is_outside(path):
         if is_under_any(path, workdirs):
@@ -503,24 +685,36 @@ def leaves_workdir(command, commands, workdirs, outside_roots):
             return True
         return path.split("/")[1].casefold() in TOP_LEVEL_DIRS
 
+    def names_outside(text, cwd):
+        for piece in PIECE_SPLIT_RE.split(text):
+            if piece.startswith("/"):
+                if is_outside(_norm(piece)):
+                    return True
+            elif ".." in piece.split("/"):
+                if cwd is None or piece.startswith("$"):
+                    return True
+                if not is_under_any(_norm(posixpath.join(cwd, piece)), workdirs):
+                    return True
+        return False
+
     for cmd in commands:
-        program = posixpath.basename(cmd.argv[0]) if cmd.argv else ""
+        program = _program(cmd)
+        if program == "cd" and len(cmd.argv) == 1:  # goes to the home directory
+            return True
+        words, pattern = _operands(cmd)
         if program in ROOT_READERS and any(
             word.startswith("/*") or (word.startswith("/") and _norm(word) == "/")
-            for word in cmd.argv[1:]
+            for word in words
         ):
             return True
-        for text in cmd.words + cmd.code:
-            if CODE_ROOT_RE.search(text):
+        texts = words + cmd.code
+        if pattern is not None:
+            # An awk program can still open a file, by a quoted name.
+            texts = texts + [f'"{name}"' for name in re.findall(r'"([^"]*)"', pattern)]
+        for text in texts:
+            is_code = _is_text(text) or text in cmd.code
+            if (HOME_CODE_RE if is_code else HOME_WORD_RE).search(text):
                 return True
-            for piece in PIECE_SPLIT_RE.split(text):
-                climbs = ".." in piece.split("/")
-                if piece.startswith("/"):
-                    if is_outside(_norm(piece)):
-                        return True
-                elif climbs:
-                    if cmd.cwd is None or piece.startswith("$"):
-                        return True
-                    if not is_under_any(_norm(posixpath.join(cmd.cwd, piece)), workdirs):
-                        return True
+            if CODE_ROOT_RE.search(text) or names_outside(text, cmd.cwd):
+                return True
     return False

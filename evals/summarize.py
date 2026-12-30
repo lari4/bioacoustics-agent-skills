@@ -430,7 +430,8 @@ def summarize(records, tasks, manifest=None):
         if rec["arm"] != "without":
             continue
         listed = sorted(rec.get("listed_library_skills") or [])
-        loaded = sorted(rec.get("skills_loaded") or [])
+        # The marker alone is a command that found no skill to read.
+        loaded = sorted(set(rec.get("skills_loaded") or []) - {"skill-unknown"})
         if listed or loaded:
             without_violations.append(
                 {

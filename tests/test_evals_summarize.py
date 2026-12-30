@@ -1000,6 +1000,17 @@ class TestAdditionalEdgeCases(unittest.TestCase):
         self.assertEqual(coverage["helper_run_count"], 0)
         self.assertIn(warning, summarize.render(summary))
 
+    def test_unattributed_mark_alone_does_not_break_a_without_run(self):
+        records = [
+            make_record(self.tasks, "many-features", "without", "claude-haiku-5-5", repeat,
+                        skills_loaded=loaded)
+            for repeat, loaded in ((1, ["skill-unknown"]),
+                                   (2, ["skill-unknown", "multiple-testing-control"]))
+        ]
+        violations = summarize.summarize(records, self.tasks)["without_violations"]
+        self.assertEqual([v["repeat"] for v in violations], [2])
+        self.assertEqual(violations[0]["skills_loaded"], ["multiple-testing-control"])
+
     def test_repeat_gap_without_manifest_reports_missing_repeat(self):
         records = [
             make_record(self.tasks, "clip-count-test", "with", "claude-haiku-5-5", 1,

@@ -71,8 +71,14 @@ a long run. Do not start the same `--out` twice at the same time.
 
 To keep a finished run, copy `manifest.json`, `records.jsonl` and `summary.md`
 into `results/<run-id>/`. `summarize.py` refuses records that were made with
-another task set; to summarize those again, check out the commit they were
-measured on.
+another task set. To summarize those again, check out a repository commit where
+`python3 evals/generate.py --hash` prints the records' `task_set_hash`, such as
+the commit that added `results/<run-id>/`. This is not `skills_commit`, which
+only says which skills the agent got.
+
+`summary.md` warns about runs with a `skill-unknown` or `helper-unknown` mark:
+a command touched the skills in a way `shell_log.py` does not understand. Look
+at the log of such a run before you quote how often the skills were used.
 
 The run folder must be outside the repository. It keeps the raw logs, which
 hold local paths and stay out of version control. Records are scrubbed of

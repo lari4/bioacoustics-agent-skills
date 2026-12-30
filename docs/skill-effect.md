@@ -164,7 +164,7 @@ pilot.
   the file can read that it is being tested, which may make either arm more
   careful. The next task set should use a canary that says nothing.
 - **Cost figures are the CLI's own**: 4.94 USD for the 96 runs (0.28 on
-  Haiku, 4.66 on Sonnet), 29 minutes of wall time.
+  Haiku, 4.65 on Sonnet, rounded), 29 minutes of wall time.
 
 ## What would make the next measurement informative
 

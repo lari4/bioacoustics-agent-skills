@@ -706,13 +706,18 @@ class TestOutsideAccessInShellCommands(unittest.TestCase):
         self.assertEqual(parsed["skills_loaded"], [])
 
     def _parse_bash(self, *steps):
-        """steps: (command, result text) pairs, one Bash call each."""
+        """steps: (command, result text[, is_error]), one Bash call each.
+
+        A command may be a (tool name, input) pair for another tool.
+        """
         events = []
-        for i, (command, result) in enumerate(steps):
+        for i, (command, result, *is_error) in enumerate(steps):
+            name, inp = ("Bash", {"command": command}) if isinstance(command, str) else command
             events.append({"type": "assistant", "message": {"content": [
-                {"type": "tool_use", "id": f"b{i}", "name": "Bash", "input": {"command": command}}]}})
+                {"type": "tool_use", "id": f"b{i}", "name": name, "input": inp}]}})
             events.append({"type": "user", "message": {"content": [
-                {"type": "tool_result", "tool_use_id": f"b{i}", "content": result}]}})
+                {"type": "tool_result", "tool_use_id": f"b{i}", "content": result,
+                 "is_error": bool(is_error and is_error[0])}]}})
         with tempfile.TemporaryDirectory() as tmp:
             log = Path(tmp) / "log.jsonl"
             log.write_text(
@@ -743,14 +748,59 @@ class TestOutsideAccessInShellCommands(unittest.TestCase):
                 self.assertEqual(
                     parsed["outside_access"], [{"tool": "Bash", "kind": "path-outside"}]
                 )
+        # a call that fails leaves the shell where it was
+        for step in ((enter + " && python3 scripts/analyze.py --bad", "usage", True),
+                     (enter + " && false", "Exit code 1")):
+            with self.subTest(step=step):
+                parsed = self._parse_bash(step, ("cat ../other/answer.json; cat SKILL.md", ""))
+                self.assertEqual(
+                    parsed["outside_access"], [{"tool": "Bash", "kind": "path-outside"}]
+                )
+                self.assertEqual(parsed["skills_loaded"], [])
+        # one cd failed and another worked: the directory is not known
+        parsed = self._parse_bash(
+            (f"cd nope || {enter}", "cd: no such file or directory: nope"), ("cat SKILL.md", "x")
+        )
+        self.assertEqual(parsed["skills_loaded"], ["skill-unknown"])
         # the CLI does not leave the shell outside the workdir
         parsed = self._parse_bash(("cd ../..", ""), ("cat ../x", ""))
         self.assertEqual(len(parsed["outside_access"]), 2)
         parsed = self._parse_bash(("cd ../..", ""), ("cat clips.json", ""))
         self.assertEqual(len(parsed["outside_access"]), 1)
 
+    def test_file_tools_follow_the_directory_of_the_shell(self):
+        enter = ("cd .claude/skills/data-leakage-audit", "")
+        parsed = self._parse_bash(
+            enter,
+            (("Read", {"file_path": "SKILL.md"}), "# x"),
+            (("Grep", {"path": "../../../clips.json", "pattern": "a"}), ""),
+            (("Glob", {"pattern": "../../../*.json"}), ""),
+        )
+        self.assertEqual(parsed["skills_loaded"], ["data-leakage-audit"])
+        self.assertEqual(parsed["outside_access"], [])
+        parsed = self._parse_bash(enter, (("Glob", {"pattern": "../../../../*.json"}), ""))
+        self.assertEqual(parsed["outside_access"], [{"tool": "Glob", "kind": "path-outside"}])
+
+    def test_grep_tool_that_shows_skill_text_is_marked(self):
+        for mode, expected in (("content", ["skill-unknown"]), ("files_with_matches", [])):
+            call = ("Grep", {"path": ".claude/skills", "pattern": "p", "output_mode": mode})
+            self.assertEqual(self._parse_bash((call, "x"))["skills_loaded"], expected)
+
     def test_unattributed_skill_read_needs_a_file_that_was_there(self):
         command = "cat .claude/skills/*/SKILL.md"
+        # another missing file, or the phrase in a skill's own text, changes nothing
+        for result in ("---\nname: x\ncat: notes.md: No such file or directory",
+                       "---\nname: x\ncat: .claude/skills/y/SKILL.md: No such file or directory",
+                       "text\ncat: notes.md: No such file or directory"):
+            self.assertEqual(
+                self._parse_bash((command + "; cat notes.md", result))["skills_loaded"],
+                ["skill-unknown"],
+            )
+        self.assertEqual(
+            self._parse_bash((command + "; ls", "zsh: no matches found: .claude/skills/*/SKILL.md\n"
+                              "clips.json"))["skills_loaded"],
+            [],
+        )
         self.assertEqual(
             self._parse_bash((command, "---\nname: x"))["skills_loaded"], ["skill-unknown"]
         )
@@ -1255,23 +1305,45 @@ class TestRunnerWithFakeAgent(unittest.TestCase):
         self.assertFalse(self._is_alive(int(pid_file.read_text(encoding="utf-8"))))
 
     def test_terminated_runner_stops_the_agent(self):
+        for signum in (signal.SIGTERM, signal.SIGHUP):
+            with self.subTest(signal=signum.name):
+                self._check_signal_stops_the_agent(signum)
+
+    def test_runner_under_nohup_ignores_a_closed_terminal(self):
         agent, pid_file = self._sleeping_agent()
-        proc = subprocess.Popen(
-            [sys.executable, str(ROOT / "evals" / "run.py"), "--out", str(self.tmp_path / "run_term"),
-             "--tasks", "clip-count-test", "--arms", "without", "--models", "fake-m1",
-             "--repeats", "1", "--skills-commit", self.dummy_sha, "--agent-cmd", str(agent)],
-            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        )
+        proc = self._start_runner(agent, "run_nohup", ["nohup"])
         try:
             self._wait_for(pid_file.exists, "the agent did not start")
-            proc.terminate()
-            self.assertEqual(proc.wait(timeout=20), 128 + signal.SIGTERM)
+            proc.send_signal(signal.SIGHUP)
+            with self.assertRaises(subprocess.TimeoutExpired):
+                proc.wait(timeout=0.5)
+        finally:
+            proc.terminate()  # stops the agent too
+            proc.wait(timeout=20)
+
+    def _start_runner(self, agent, out_name, prefix=()):
+        return subprocess.Popen(
+            [*prefix, sys.executable, str(ROOT / "evals" / "run.py"),
+             "--out", str(self.tmp_path / out_name),
+             "--tasks", "clip-count-test", "--arms", "without", "--models", "fake-m1",
+             "--repeats", "1", "--skills-commit", self.dummy_sha, "--agent-cmd", str(agent)],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+
+    def _check_signal_stops_the_agent(self, signum):
+        agent, pid_file = self._sleeping_agent()
+        pid_file.unlink(missing_ok=True)
+        proc = self._start_runner(agent, f"run_{signum.name}")
+        try:
+            self._wait_for(pid_file.exists, "the agent did not start")
+            proc.send_signal(signum)
+            self.assertEqual(proc.wait(timeout=20), 128 + signum)
         finally:
             proc.kill()
             proc.wait()
         pid = int(pid_file.read_text(encoding="utf-8"))
         self._wait_for(lambda: not self._is_alive(pid), "the agent outlived the runner")
-        self.assertFalse((self.tmp_path / "run_term" / "records.jsonl").exists())
+        self.assertFalse((self.tmp_path / f"run_{signum.name}" / "records.jsonl").exists())
 
     def test_records_survive_odd_characters_in_an_answer(self):
         path = self.tmp_path / "records.jsonl"
@@ -1609,6 +1681,10 @@ class TestRunnerWithFakeAgent(unittest.TestCase):
             bad_seed[bad_seed.index("11")] = "12"
             with self.assertRaises(ValueError):
                 run.main(bad_seed)
+
+            # Rerun with a different limit of attempts is refused.
+            with self.assertRaisesRegex(ValueError, "max_attempts"):
+                run.main(base_argv[:-1] + ["3"])
 
             # Rerun with a different model is refused.
             bad_model = list(base_argv)

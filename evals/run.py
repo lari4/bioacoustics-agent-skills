@@ -405,6 +405,41 @@ def _same_path_variants(path_norm):
     return variants
 
 
+def _skill_files_were_missing(result_text):
+    """True when the output says that the skill files a command named are not there.
+
+    Another missing file in the same output says nothing about them.
+    """
+    lines = [line for line in result_text.split("\n") if line.strip()]
+    lines = [line for line in lines if not re.fullmatch(r"Exit code \d+", line.strip())]
+    errors = [line for line in lines if NOTHING_THERE_RE.search(line)]
+    if not errors:
+        return False
+    if len(errors) == len(lines):
+        return True
+    names_skills = any("SKILL" in line or ".claude" in line for line in errors)
+    shows_skill = any(line.startswith(("name:", "description:")) for line in lines)
+    return names_skills and not shows_skill
+
+
+def _next_cwd(before, after, commands, result_item, wd_norm, wd_variants):
+    """The directory the next Bash call starts in, None when it is not known."""
+    item = result_item or {}
+    text = _tool_result_text(item)
+    if "Shell cwd was reset to" in text:
+        return wd_norm
+    # The CLI keeps the new directory only when the whole call succeeds.
+    if item.get("is_error") is True or text.lstrip().startswith("Exit code"):
+        return before
+    if CD_FAILED_RE.search(text):
+        moves = sum(1 for cmd in commands if cmd.argv[:1] in (["cd"], ["pushd"], ["popd"]))
+        return None if moves > 1 else before
+    # Nor does it leave the shell outside the workdir.
+    if after and not shell_log.is_under_any(after, wd_variants):
+        return wd_norm
+    return after
+
+
 def parse_log(log_path, workdir, home, library_skills, run_dir=None):
     """Parse a Claude Code stream-JSON log file.
 
@@ -512,12 +547,13 @@ def parse_log(log_path, workdir, home, library_skills, run_dir=None):
         refused = _is_permission_refusal(result_item)
 
         if name in FILE_TOOLS:
+            base_dir = shell_cwd or wd_norm
             path_val = inp.get("file_path") or inp.get("path") or inp.get("notebook_path")
             if isinstance(path_val, str) and path_val:
                 if path_val.startswith("/"):
                     p_norm = posixpath.normpath(path_val)
                 else:
-                    p_norm = posixpath.normpath(posixpath.join(wd_norm, path_val))
+                    p_norm = posixpath.normpath(posixpath.join(base_dir, path_val))
                 if not shell_log.is_under_any(p_norm, wd_variants):
                     outside_access.append({"tool": name, "kind": "path-outside"})
                 elif name == "Glob" and isinstance(inp.get("pattern"), str):
@@ -527,6 +563,9 @@ def parse_log(log_path, workdir, home, library_skills, run_dir=None):
                     )
                     if not shell_log.is_under_any(g_norm, wd_variants):
                         outside_access.append({"tool": name, "kind": "path-outside"})
+                if name == "Grep" and not refused and inp.get("output_mode") == "content":
+                    if any(f"{p_norm}/".startswith(prefix) for prefix in skills_prefixes):
+                        skills_loaded.add(shell_log.SKILL_UNKNOWN)
                 if name == "Read" and not refused:
                     for prefix in skills_prefixes:
                         if p_norm.startswith(prefix):
@@ -543,7 +582,7 @@ def parse_log(log_path, workdir, home, library_skills, run_dir=None):
             elif name == "Glob" and isinstance(inp.get("pattern"), str):
                 pattern = inp["pattern"]
                 g_norm = posixpath.normpath(
-                    pattern if pattern.startswith("/") else posixpath.join(wd_norm, pattern)
+                    pattern if pattern.startswith("/") else posixpath.join(base_dir, pattern)
                 )
                 if not shell_log.is_under_any(g_norm, wd_variants):
                     outside_access.append({"tool": name, "kind": "path-outside"})
@@ -560,22 +599,22 @@ def parse_log(log_path, workdir, home, library_skills, run_dir=None):
                 if NETWORK_RE.search(command):
                     outside_access.append({"tool": "Bash", "kind": "network"})
                 commands, end_cwd = shell_log.walk(command, shell_cwd)
-                if shell_log.leaves_workdir(command, commands, wd_variants, outside_roots):
+                if shell_log.leaves_workdir(commands, wd_variants, outside_roots):
                     outside_access.append({"tool": "Bash", "kind": "path-outside"})
                 if not refused:
                     result_text = _tool_result_text(result_item or {})
-                    reads = shell_log.skill_reads(commands, library_skill_set)
-                    if NOTHING_THERE_RE.search(result_text):
+                    reads = shell_log.skill_reads(
+                        command, commands, library_skill_set, shell_cwd
+                    )
+                    if _skill_files_were_missing(result_text):
                         reads.discard(shell_log.SKILL_UNKNOWN)
                     skills_loaded |= reads
-                    helpers_run |= shell_log.helper_runs(command, commands, library_skill_set)
-                    if "Shell cwd was reset to" in result_text:
-                        shell_cwd = wd_norm
-                    elif not CD_FAILED_RE.search(result_text):
-                        shell_cwd = end_cwd
-                        # The CLI does not leave the shell outside the workdir.
-                        if end_cwd and not shell_log.is_under_any(end_cwd, wd_variants):
-                            shell_cwd = wd_norm
+                    helpers_run |= shell_log.helper_runs(
+                        command, commands, library_skill_set, shell_cwd
+                    )
+                    shell_cwd = _next_cwd(
+                        shell_cwd, end_cwd, commands, result_item, wd_norm, wd_variants
+                    )
 
     return {
         "listed_library_skills": listed_library_skills,
@@ -968,6 +1007,7 @@ def main(argv=None, root=None):
         "seed": args.seed,
         "budget": args.budget,
         "timeout": args.timeout,
+        "max_attempts": args.max_attempts,
         "cells": [c["cell"] for c in cells],
         "agent_argv": recipe_argv(args.budget),
         "sandbox_settings": SANDBOX_SETTINGS,
@@ -1095,5 +1135,7 @@ def main(argv=None, root=None):
 if __name__ == "__main__":
     # A closed terminal or a plain kill must stop the agent too: see run_agent.
     for signum in (signal.SIGTERM, signal.SIGHUP):
+        if signal.getsignal(signum) == signal.SIG_IGN:
+            continue  # started under nohup: a closed terminal must not stop it
         signal.signal(signum, lambda num, _frame: sys.exit(128 + num))
     raise SystemExit(main())

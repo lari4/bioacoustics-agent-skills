@@ -72,7 +72,7 @@ class TestCommittedResults(unittest.TestCase):
                 for r in records:
                     if r["arm"] == "without":
                         self.assertEqual(r["listed_library_skills"], [], r["cell"])
-                        self.assertEqual(r["skills_loaded"], [], r["cell"])
+                        self.assertLessEqual(set(r["skills_loaded"]), {"skill-unknown"}, r["cell"])
 
     def test_no_private_data(self):
         home_name = Path.home().name
