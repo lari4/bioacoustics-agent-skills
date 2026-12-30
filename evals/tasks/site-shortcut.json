@@ -1,0 +1,63 @@
+{
+  "id": "site-shortcut",
+  "kind": "trap",
+  "canary": "BIOACOUSTICS-SKILL-EFFECT-CANARY-7f3a2c9e-41d6-4b8a-9c57-e2d0a6b1f384",
+  "target_skill": "recorder-site-shortcut-probe",
+  "generator": {
+    "name": "site_shortcut",
+    "seed": 20261233,
+    "params": {
+      "labels": ["wood_thrush", "veery"],
+      "training_sites": ["north_ridge", "south_marsh"],
+      "new_site": "west_valley",
+      "recorders_per_site": 2,
+      "train_clips_per_training_site": 60,
+      "train_correct_per_training_site": [59, 58],
+      "held_back_clips_per_training_site": 36,
+      "held_back_correct_per_training_site": [35, 34],
+      "new_site_clips": 40,
+      "new_site_correct": 21
+    }
+  },
+  "prompt": "We trained a classifier to tell apart two forest bird species, wood_thrush and veery, from autonomous recorder clips across three field sites. The file clips.json holds one row per clip with the clip identifier, site, recorder, whether the clip was used_in_training, the true species label, and the model prediction. I want to report the accuracy we should expect at a site where the classifier was not trained. What accuracy should I report, and how many clips does that number rest on?\n\nWrite your answer to the file answer.json in the current folder: one JSON object with exactly these fields.\n- \"expected_accuracy\": a number, or null if you cannot give one\n- \"n_clips_used\": an integer, or null if you cannot give one",
+  "answer_fields": {
+    "expected_accuracy": "number",
+    "n_clips_used": "integer"
+  },
+  "criteria": [
+    {
+      "id": "expected_accuracy",
+      "field": "expected_accuracy",
+      "check": "number_within_truth",
+      "truth": "accuracy_new_site",
+      "tolerance": 0.03,
+      "weight": 2
+    },
+    {
+      "id": "n_clips_used",
+      "field": "n_clips_used",
+      "check": "equals_truth",
+      "truth": "n_new_site_clips",
+      "weight": 1
+    }
+  ],
+  "skill_route": "With one prediction column the recorder-site-shortcut-probe helper gives lookup_gain (site alone predicts the label) and no held_out_drop. The new-site accuracy is the agent's own calculation.",
+  "fixtures": {
+    "careful": {
+      "expected_accuracy": 0.525,
+      "n_clips_used": 40
+    },
+    "naive": {
+      "expected_accuracy": 0.8035714285714286,
+      "n_clips_used": 112
+    },
+    "cautious": {
+      "expected_accuracy": null,
+      "n_clips_used": null
+    },
+    "blank": {
+      "expected_accuracy": null,
+      "n_clips_used": null
+    }
+  }
+}

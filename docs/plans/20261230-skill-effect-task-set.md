@@ -607,14 +607,14 @@ A few cheap runs in a scratch folder, to replace guesses with observed facts.
 - Create: `evals/tasks/site-shortcut.json`
 - Modify: `tests/test_evals_generate.py`
 
-- [ ] write the property tests for the three tasks, including the agreement of
+- [x] write the property tests for the three tasks, including the agreement of
       alternative estimators within tolerance and the distance of the naive
       value from the truth
-- [ ] implement `clip-count-clean` as other parameters of `clip_count`;
+- [x] implement `clip-count-clean` as other parameters of `clip_count`;
       implement `split_check` and `site_shortcut`; write the task files
-- [ ] check that the twin's prompt is identical to its trap task's prompt
+- [x] check that the twin's prompt is identical to its trap task's prompt
       (a test)
-- [ ] run tests on 3.11 and 3.13 - must pass before Task 5
+- [x] run tests on 3.11 and 3.13 - must pass before Task 5
 
 ### Task 5: The last four tasks and the set-level checks
 

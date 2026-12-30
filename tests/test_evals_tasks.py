@@ -209,6 +209,60 @@ class TestAllTaskFiles(unittest.TestCase):
                                 msg=f"{path.name}: criterion {criterion['id']!r} missing truth key {truth_key!r}",
                             )
 
+    def test_twin_of_invariants(self):
+        tasks_by_id = {}
+        for path in self.task_paths:
+            task = score.load_task(path)
+            tasks_by_id[task["id"]] = task
+
+        for task_id, task in tasks_by_id.items():
+            with self.subTest(task=task_id):
+                if task["kind"] == "clean":
+                    self.assertIn(
+                        "twin_of",
+                        task,
+                        msg=f"clean task {task_id!r} must define 'twin_of'",
+                    )
+                    twin_id = task["twin_of"]
+                    self.assertIsInstance(twin_id, str)
+                    self.assertIn(
+                        twin_id,
+                        tasks_by_id,
+                        msg=f"clean task {task_id!r} references missing twin {twin_id!r}",
+                    )
+                    twin = tasks_by_id[twin_id]
+                    self.assertEqual(
+                        twin["kind"],
+                        "trap",
+                        msg=f"twin {twin_id!r} of {task_id!r} must be a trap task",
+                    )
+                    self.assertEqual(task["prompt"], twin["prompt"])
+                    self.assertEqual(task["answer_fields"], twin["answer_fields"])
+                    self.assertEqual(task["target_skill"], twin["target_skill"])
+                    self.assertEqual(
+                        task["generator"]["name"], twin["generator"]["name"]
+                    )
+                elif task["kind"] == "trap":
+                    self.assertNotIn(
+                        "twin_of",
+                        task,
+                        msg=f"trap task {task_id!r} must not define 'twin_of'",
+                    )
+
+    def test_accuracy_tasks_naive_fixture_scores_zero(self):
+        tasks_by_id = {
+            score.load_task(path)["id"]: score.load_task(path)
+            for path in self.task_paths
+        }
+        for task_id in ("split-check", "site-shortcut"):
+            with self.subTest(task=task_id):
+                self.assertIn(task_id, tasks_by_id)
+                task = tasks_by_id[task_id]
+                _, truth = generate.build(task)
+                res = score.score(task, truth, task["fixtures"]["naive"])
+                self.assertEqual(res["failure"], "none")
+                self.assertEqual(res["score"], 0.0)
+
 
 if __name__ == "__main__":
     unittest.main()
