@@ -1,4 +1,5 @@
 import contextlib
+import hashlib
 import io
 import json
 import os
@@ -23,6 +24,7 @@ TASKS_DIR = ROOT / "evals" / "tasks"
 sys.path.insert(0, str(ROOT / "evals"))
 
 import generate  # noqa: E402
+import generate2  # noqa: E402
 import run  # noqa: E402
 import score  # noqa: E402
 import summarize  # noqa: E402
@@ -1064,6 +1066,7 @@ class TestPureHelpers(unittest.TestCase):
             home=home,
         )
         self.assertEqual(rec["cell"], cell["cell"])
+        self.assertEqual(rec["task_set"], 1)
         self.assertEqual(rec["failure"], "budget")
         self.assertEqual(rec["score"], 0.0)
         self.assertTrue(all(c["passed"] is False for c in rec["criteria"]))
@@ -1235,9 +1238,12 @@ class TestGitSkillExport(unittest.TestCase):
                 if line.strip()
             ]
             self.assertEqual(len(records), 4)
+            manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
+            self.assertEqual(manifest["task_set"], 1)
             for rec in records:
                 self.assertEqual(rec["failure"], "none")
                 self.assertEqual(rec["score"], 1.0)
+                self.assertEqual(rec["task_set"], 1)
             wd_with = run_dir / "work" / "clip-count-test__with__fake-m1__r1.a1"
             self.assertTrue(
                 (wd_with / ".claude" / "skills" / "pseudoreplication-audit" / "SKILL.md").is_file()
@@ -1457,6 +1463,7 @@ class TestRunnerWithFakeAgent(unittest.TestCase):
         self.assertEqual(len(printed_lines), 4)
 
         manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["task_set"], 1)
         self.assertEqual(manifest["task_set_hash"], generate.task_set_hash(ROOT))
         self.assertEqual(manifest["skills_commit"], self.dummy_sha)
         self.assertEqual(manifest["cli_version"], "2.1.358-fake (Claude Code)")
@@ -1527,6 +1534,7 @@ class TestRunnerWithFakeAgent(unittest.TestCase):
         for rec in records:
             self.assertEqual(rec["failure"], "none")
             self.assertEqual(rec["score"], 1.0)
+            self.assertEqual(rec["task_set"], 1)
             self.assertEqual(rec["task_set_hash"], manifest["task_set_hash"])
             self.assertEqual(rec["skills_commit"], self.dummy_sha)
 
@@ -1857,6 +1865,197 @@ class TestRunnerWithFakeAgent(unittest.TestCase):
         self.assertIn("<workdir>", rec["answer"]["debug_note"])
         self.assertIn("<run>", rec["answer"]["debug_note"])
         self.assertIn("<home>", rec["answer"]["debug_note"])
+
+
+SET2_PLAIN = "Selection\tCall type\n1\tsong\n1\tsong\n2\tcall\n"
+_SET2_GENERATOR = "_test_plain"
+
+
+def _framed_sha256(items):
+    """Set-1 framing: name, NUL, decimal length, NUL, bytes, sorted by name."""
+    digest = hashlib.sha256()
+    for name, raw in sorted(items, key=lambda pair: pair[0]):
+        digest.update(name.encode("utf-8"))
+        digest.update(b"\x00")
+        digest.update(str(len(raw)).encode("ascii"))
+        digest.update(b"\x00")
+        digest.update(raw)
+    return digest.hexdigest()
+
+
+def _set2_task(task_id):
+    return {
+        "id": task_id,
+        "kind": "clean",
+        "canary": "b3f1c6d2-8e47-4a90-b5d3-2f7c9e01a6d4",
+        "target_skill": "demo",
+        "generator": {"name": _SET2_GENERATOR, "seed": 1, "params": {}},
+        "prompt": "How many rows are in the table?",
+        "answer_fields": {"n": "integer"},
+        "criteria": [
+            {"id": "n", "field": "n", "check": "equals", "value": 1, "weight": 1}
+        ],
+        "skill_route": "count the rows",
+        "fixtures": {
+            "careful": {"n": 1},
+            "naive": {"n": 2},
+            "cautious": {"n": None},
+            "blank": {"n": None},
+        },
+    }
+
+
+def _expected_set2_hash(repo, task_id, plain):
+    items = []
+    for rel in ("evals/generate.py", "evals/generate2.py", "evals/score.py"):
+        items.append((rel, (repo / rel).read_bytes()))
+    task_rel = f"evals/set2/tasks/{task_id}.json"
+    items.append((task_rel, (repo / task_rel).read_bytes()))
+    items.append((f"data/{task_id}/table.txt", plain.encode("utf-8")))
+    return _framed_sha256(items)
+
+
+class TestTaskSetSwitch(unittest.TestCase):
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.tmp_path = Path(self._tmp.name)
+        bin_dir = self.tmp_path / "bin"
+        bin_dir.mkdir()
+        self.agent = _write_fake_agent(bin_dir)
+        self.dummy_sha = "a" * 40
+        _tag_agent_runs(self)
+
+        def _gen(rng, params, canary):
+            return {"table.txt": SET2_PLAIN}, {"n": 1}
+
+        generate2.GENERATORS[_SET2_GENERATOR] = _gen
+
+    def tearDown(self):
+        generate2.GENERATORS.pop(_SET2_GENERATOR, None)
+        self._tmp.cleanup()
+
+    def _make_repo(self):
+        repo = self.tmp_path / "repo"
+        evals = repo / "evals"
+        (evals / "tasks").mkdir(parents=True)
+        (evals / "set2" / "tasks").mkdir(parents=True)
+        for name in ("generate.py", "generate2.py", "score.py"):
+            shutil.copyfile(ROOT / "evals" / name, evals / name)
+        shutil.copyfile(
+            ROOT / "evals" / "tasks" / "many-features.json",
+            evals / "tasks" / "many-features.json",
+        )
+        task_id = "plain-note"
+        (evals / "set2" / "tasks" / f"{task_id}.json").write_text(
+            json.dumps(_set2_task(task_id), indent=2) + "\n",
+            encoding="utf-8",
+        )
+        (repo / "skills").mkdir()
+        (repo / "skills" / "catalog.json").write_text(
+            json.dumps({"skills": []}) + "\n",
+            encoding="utf-8",
+        )
+        return repo
+
+    def _argv(self, run_dir, task_set, task_id):
+        return [
+            "--out", str(run_dir),
+            "--task-set", str(task_set),
+            "--tasks", task_id,
+            "--arms", "without",
+            "--models", "fake-m1",
+            "--repeats", "1",
+            "--seed", "4",
+            "--budget", "0.5",
+            "--timeout", "10",
+            "--skills-commit", self.dummy_sha,
+            "--agent-cmd", str(self.agent),
+            "--max-attempts", "1",
+        ]
+
+    def _run(self, repo, argv):
+        with contextlib.redirect_stdout(io.StringIO()):
+            return run.main(argv, root=repo)
+
+    def test_task_set_2_uses_set2_tasks_and_keeps_plain_text(self):
+        repo = self._make_repo()
+        run_dir = self.tmp_path / "run-set2"
+        argv = self._argv(run_dir, 2, "plain-note")
+        self.assertEqual(self._run(repo, argv), 0)
+
+        expected_hash = _expected_set2_hash(repo, "plain-note", SET2_PLAIN)
+        manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
+        self.assertEqual(manifest["task_set"], 2)
+        self.assertIs(type(manifest["task_set"]), int)
+        self.assertEqual(manifest["task_set_hash"], expected_hash)
+        self.assertNotEqual(manifest["task_set_hash"], generate.task_set_hash(repo))
+        self.assertEqual(manifest["tasks"], ["plain-note"])
+
+        self.assertEqual(
+            (run_dir / "prompts" / "plain-note.txt").read_text(encoding="utf-8"),
+            "How many rows are in the table?",
+        )
+        self.assertEqual(
+            json.loads((run_dir / "truth" / "plain-note.json").read_text(encoding="utf-8")),
+            {"n": 1},
+        )
+        work = run_dir / "work" / "plain-note__without__fake-m1__r1.a1"
+        self.assertEqual((work / "table.txt").read_bytes(), SET2_PLAIN.encode("utf-8"))
+        self.assertFalse((work / "features.json").exists())
+
+        records = [
+            json.loads(line)
+            for line in (run_dir / "records.jsonl").read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["task"], "plain-note")
+        self.assertEqual(records[0]["task_set"], 2)
+        self.assertIs(type(records[0]["task_set"]), int)
+        self.assertEqual(records[0]["task_set_hash"], expected_hash)
+
+        # The same task set may continue. The other set may not.
+        self.assertEqual(self._run(repo, argv), 0)
+        again = (run_dir / "records.jsonl").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len([line for line in again if line.strip()]), 1)
+
+    def test_run_folder_refuses_the_other_task_set(self):
+        repo = self._make_repo()
+        started_as_1 = self.tmp_path / "run-from-1"
+        argv_1 = self._argv(started_as_1, 1, "many-features")
+        argv_2 = self._argv(started_as_1, 2, "plain-note")
+        self.assertEqual(self._run(repo, argv_1), 0)
+        with self.assertRaisesRegex(ValueError, "'task_set'"):
+            self._run(repo, argv_2)
+        self.assertEqual(
+            len((started_as_1 / "records.jsonl").read_text(encoding="utf-8").splitlines()),
+            1,
+        )
+
+        started_as_2 = self.tmp_path / "run-from-2"
+        argv_2b = self._argv(started_as_2, 2, "plain-note")
+        argv_1b = self._argv(started_as_2, 1, "many-features")
+        self.assertEqual(self._run(repo, argv_2b), 0)
+        with self.assertRaisesRegex(ValueError, "'task_set'"):
+            self._run(repo, argv_1b)
+        self.assertEqual(
+            len((started_as_2 / "records.jsonl").read_text(encoding="utf-8").splitlines()),
+            1,
+        )
+
+    def test_prepare_workdir_rejects_an_unknown_task_set(self):
+        with self.assertRaisesRegex(ValueError, "task set"):
+            run.prepare_workdir(
+                self.tmp_path / "wd",
+                _set2_task("plain-note"),
+                "without",
+                task_set=9,
+            )
+
+    def test_rejects_a_task_set_other_than_1_or_2(self):
+        with self.assertRaises(SystemExit) as raised:
+            run.main(["--task-set", "3"])
+        self.assertEqual(raised.exception.code, 2)
 
 
 if __name__ == "__main__":

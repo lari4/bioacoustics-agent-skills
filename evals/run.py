@@ -3,6 +3,9 @@
 Usage:
     python3 evals/run.py --out DIR --tasks clip-count-test --arms with without \
         --models claude-haiku-5-5 --repeats 1 --seed 20261230
+
+`--task-set` selects set 1 (evals/tasks) or set 2 (evals/set2/tasks).
+The default is 1.
 """
 
 import argparse
@@ -39,6 +42,7 @@ DEFAULT_TIMEOUT = 300.0
 DEFAULT_SKILLS_COMMIT = "HEAD"
 DEFAULT_AGENT_CMD = "claude"
 DEFAULT_MAX_ATTEMPTS = 2
+DEFAULT_TASK_SET = 1
 FORBIDDEN_RUN_DIR_PARTS = ("scratchpad", ".artifact-work")
 
 SANDBOX_SETTINGS = {
@@ -239,16 +243,28 @@ def export_skills(root, commit, dest):
     _extract_skills_tar(proc.stdout, dest)
 
 
-def prepare_workdir(workdir, task, arm, root=None, skills_commit=None):
+def _bind_task_set(task_set):
+    """Return the generator module and the tasks directory for one task set."""
+    if task_set == 1:
+        import generate  # noqa: PLC0415
+
+        return generate, Path("evals") / "tasks"
+    if task_set == 2:
+        import generate2  # noqa: PLC0415
+
+        return generate2, Path("evals") / "set2" / "tasks"
+    raise ValueError(f"unknown task set {task_set!r}; expected 1 or 2")
+
+
+def prepare_workdir(workdir, task, arm, root=None, skills_commit=None, task_set=DEFAULT_TASK_SET):
     """Create a fresh workdir with data files and (in the with arm) exported skills."""
     if arm not in VALID_ARMS:
         raise ValueError(f"unknown arm {arm!r}; expected one of {VALID_ARMS}")
     if arm == "with" and (root is None or not skills_commit):
         raise ValueError("with arm requires root and skills_commit")
 
-    import generate  # noqa: PLC0415
-
-    files, truth = generate.build(task)
+    gen_mod, _ = _bind_task_set(task_set)
+    files, truth = gen_mod.build(task)
     workdir_path = Path(workdir)
     workdir_path.mkdir(parents=True, exist_ok=False)
     workdir_resolved = workdir_path.resolve()
@@ -785,6 +801,7 @@ def make_record(
     workdir,
     run_dir,
     home,
+    task_set=DEFAULT_TASK_SET,
 ):
     """Build and scrub one attempt record."""
     failure = classify(exit_status, timed_out, parsed_log, score_result)
@@ -806,6 +823,7 @@ def make_record(
         "model": cell["model"],
         "repeat": cell["repeat"],
         "attempt": attempt,
+        "task_set": task_set,
         "task_set_hash": task_set_hash,
         "skills_commit": skills_commit,
         "cli_version": cli_version,
@@ -931,10 +949,17 @@ def _build_parser():
         help="Run folder outside the repository (default: new temp directory).",
     )
     parser.add_argument(
+        "--task-set",
+        type=int,
+        choices=(1, 2),
+        default=DEFAULT_TASK_SET,
+        help="Which task set to run: 1 or 2 (default: 1).",
+    )
+    parser.add_argument(
         "--tasks",
         nargs="+",
         action="extend",
-        help="Task IDs to run (default: all tasks in evals/tasks/).",
+        help="Task IDs to run (default: every task of the chosen task set).",
     )
     parser.add_argument(
         "--arms",
@@ -992,14 +1017,14 @@ def _build_parser():
 
 
 def main(argv=None, root=None):
-    import generate  # noqa: PLC0415
     import score  # noqa: PLC0415
 
     parser = _build_parser()
     args = parser.parse_args(argv)
 
     repo_root = Path(root).resolve() if root is not None else ROOT
-    tasks_dir = repo_root / "evals" / "tasks"
+    gen_mod, tasks_rel = _bind_task_set(args.task_set)
+    tasks_dir = repo_root / tasks_rel
 
     if args.budget <= 0:
         raise ValueError(f"budget must be positive, got {args.budget!r}")
@@ -1022,7 +1047,7 @@ def main(argv=None, root=None):
             raise ValueError(f"task file not found: {task_path}")
         tasks[tid] = score.load_task(task_path)
 
-    ts_hash = generate.task_set_hash(repo_root)
+    ts_hash = gen_mod.task_set_hash(repo_root)
 
     if "with" not in arms and FULL_SHA_RE.fullmatch(args.skills_commit):
         resolved_commit = args.skills_commit
@@ -1050,6 +1075,7 @@ def main(argv=None, root=None):
     py_ver = platform.python_version()
 
     manifest = {
+        "task_set": args.task_set,
         "task_set_hash": ts_hash,
         "skills_commit": resolved_commit,
         "cli_version": cli_ver,
@@ -1095,7 +1121,7 @@ def main(argv=None, root=None):
         prompt_path = prompts_dir / f"{tid}.txt"
         if not prompt_path.exists():
             prompt_path.write_text(task["prompt"], encoding="utf-8")
-        _, truth = generate.build(task)
+        _, truth = gen_mod.build(task)
         truths[tid] = truth
         truth_path = truth_dir / f"{tid}.json"
         if not truth_path.exists():
@@ -1129,6 +1155,7 @@ def main(argv=None, root=None):
                 item["arm"],
                 root=repo_root,
                 skills_commit=resolved_commit,
+                task_set=args.task_set,
             )
             argv_cmd = agent_argv(
                 args.agent_cmd, item["model"], settings_path, args.budget, workdir
@@ -1164,6 +1191,7 @@ def main(argv=None, root=None):
                 workdir=workdir,
                 run_dir=run_dir,
                 home=home_dir,
+                task_set=args.task_set,
             )
             # An attempt that was cut short before its record leaves a folder
             # here; the attempt is being redone, so the old folder goes.

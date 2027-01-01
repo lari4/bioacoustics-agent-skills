@@ -529,24 +529,24 @@ higher. Each run is capped at 1.0 USD.
 - Modify: `tests/test_evals_run.py`
 - Modify: `tests/test_evals_generate.py`
 
-- [ ] write a test that pins the hash of set 1 to `914b6695…bf7dd`
-- [ ] write tests for `generate2.build` (unknown generator name is an error;
+- [x] write a test that pins the hash of set 1 to `914b6695…bf7dd`
+- [x] write tests for `generate2.build` (unknown generator name is an error;
       a task without `generator.name` is an error) and for
       `generate2.task_set_hash` (covers `evals/set2/tasks/*.json`,
       `generate.py`, `generate2.py`, `score.py` and generated data; changes
       when any of them changes; errors when the folder has no task)
-- [ ] create `evals/generate2.py`: an empty generator table, `build`,
+- [x] create `evals/generate2.py`: an empty generator table, `build`,
       `task_set_hash`, the canary constant of rule 4, a data-file writer that
       puts `uid` first, and a command line with `--task`, `--out`, `--truth`,
       `--hash`
-- [ ] write tests for `run.py --task-set 2` with the fake agent: tasks are
+- [x] write tests for `run.py --task-set 2` with the fake agent: tasks are
       read from `evals/set2/tasks/`, data come from `generate2.build`, a data
       file that is not JSON reaches the work folder unchanged, the manifest
       and records carry `task_set: 2` and the set-2 hash, and a run folder
       started with one task set refuses to continue with the other
-- [ ] add `--task-set` to `evals/run.py` (default 1; records of set 1 keep
+- [x] add `--task-set` to `evals/run.py` (default 1; records of set 1 keep
       their present shape apart from the new `task_set` field)
-- [ ] run tests on Python 3.11 and 3.13 - must pass before task 2
+- [x] run tests on Python 3.11 and 3.13 - must pass before task 2
 
 ### Task 2: Summary for set 2: switch, pair table, twin failures, fixed wording
 
