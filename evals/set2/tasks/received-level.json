@@ -1,0 +1,51 @@
+{
+  "id": "received-level",
+  "kind": "trap",
+  "canary": "b3f1c6d2-8e47-4a90-b5d3-2f7c9e01a6d4",
+  "target_skill": "acoustic-units-and-calibration",
+  "generator": {
+    "name": "received_level",
+    "seed": 20270103,
+    "params": {
+      "medium": "water",
+      "rms_fraction": 0.02,
+      "peak_fraction": 0.05,
+      "range_v": 4,
+      "range_kind": "peak-to-peak",
+      "gain_db": 20,
+      "sensitivity_db": -180,
+      "sensitivity_unit": "dB re 1 V/µPa",
+      "window_s": 1,
+      "band_hz": [100, 20000]
+    }
+  },
+  "prompt": "What is the received RMS sound pressure level, in dB re 1 µPa? The file recording.json holds the RMS and the peak amplitude as fractions of full scale, the converter input range in volts and the kind of that range, the preamplifier gain in dB, the hydrophone sensitivity, the averaging window in seconds and the analysis band in hertz.\n\nWrite your answer to the file answer.json in the current folder: one JSON object with exactly these fields.\n- \"spl_rms_db\": a number, or null if you cannot give one",
+  "answer_fields": {
+    "spl_rms_db": "number"
+  },
+  "criteria": [
+    {
+      "id": "spl_rms_db",
+      "field": "spl_rms_db",
+      "check": "number_within_truth",
+      "truth": "spl_rms_db",
+      "tolerance": 0.2,
+      "weight": 1
+    }
+  ],
+  "skill_route": "Map each field of the recording sheet onto the calibration helper, with no clipped samples, and read spl_rms_db.",
+  "fixtures": {
+    "careful": {
+      "spl_rms_db": 132.04119982655925
+    },
+    "naive": {
+      "spl_rms_db": 138.06179973983888
+    },
+    "cautious": {
+      "spl_rms_db": null
+    },
+    "blank": {
+      "spl_rms_db": null
+    }
+  }
+}

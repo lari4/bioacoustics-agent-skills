@@ -597,20 +597,20 @@ pairs and three repeats, every figure derived by hand, was added to
 - Create: `tests/test_evals_set2.py`
 - Modify: `tests/test_evals_generate2.py`
 
-- [ ] create `tests/test_evals_set2.py` with the per-task-file checks of the
+- [x] create `tests/test_evals_set2.py` with the per-task-file checks of the
       Testing Strategy, the fixture rules of rule 6 and the banned-word
       rules, run over every file in `evals/set2/tasks/` and
       `evals/set2/dropped/`
-- [ ] write the per-pair tests for `received-level`: second calculation of
+- [x] write the per-pair tests for `received-level`: second calculation of
       the level, the 6.02 dB gap between the routes, the `naive` fixture from
       the default route, the helper route on trap and twin
-- [ ] add the generator and the two task files for `received-level`
-- [ ] write the per-pair tests for `call-snr`: second calculation, a true
+- [x] add the generator and the two task files for `received-level`
+- [x] write the per-pair tests for `call-snr`: second calculation, a true
       ratio below 0 dB, routes more than 3 dB apart, helper route on both
-- [ ] add the generator and the two task files for `call-snr`
-- [ ] write tests for error cases of both generators (missing parameter,
+- [x] add the generator and the two task files for `call-snr`
+- [x] write tests for error cases of both generators (missing parameter,
       non-positive power, range kind not one of the two)
-- [ ] run tests - must pass before task 4
+- [x] run tests - must pass before task 4
 
 ### Task 4: Pairs `selection-counts` and `source-position`
 
