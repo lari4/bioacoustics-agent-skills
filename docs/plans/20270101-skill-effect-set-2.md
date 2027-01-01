@@ -660,17 +660,17 @@ both axes, so the default route fails whichever solver an agent writes.
 - Create: `evals/set2/tasks/detectable-difference-plain.json`
 - Modify: `tests/test_evals_generate2.py`
 
-- [ ] write the per-pair tests for `repertoire-size`: exact expected type
+- [x] write the per-pair tests for `repertoire-size`: exact expected type
       count and its variance with fractions, the two-standard-deviation
       margin, no type heard once in north, Chao1 of both samples, the twin's
       counts, helper route on both
-- [ ] add the generator and the two task files for `repertoire-size`
-- [ ] write the per-pair tests for `detectable-difference`: 0.657, 0.443,
+- [x] add the generator and the two task files for `repertoire-size`
+- [x] write the per-pair tests for `detectable-difference`: 0.657, 0.443,
       0.560 and the t-quantile variant derived in the test, the band admits
       and rejects as the spec says, the twin's value, helper route on both
-- [ ] add the generator and the two task files for `detectable-difference`
-- [ ] write tests for error cases of both generators
-- [ ] run tests - must pass before task 6
+- [x] add the generator and the two task files for `detectable-difference`
+- [x] write tests for error cases of both generators
+- [x] run tests - must pass before task 6
 
 ### Task 6: Pairs `clock-match` and `species-mean`
 

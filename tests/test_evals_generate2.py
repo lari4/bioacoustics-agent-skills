@@ -10,6 +10,7 @@ import json
 import math
 import random
 import shutil
+import statistics
 import subprocess
 import sys
 import tempfile
@@ -446,6 +447,28 @@ def _source_params(**overrides):
     return params
 
 
+def _repertoire_params(**overrides):
+    params = {
+        "north": {"t01": 4, "t02": 2},
+        "south": {"t01": 3, "t02": 3},
+    }
+    params.update(overrides)
+    return params
+
+
+def _plan_params(**overrides):
+    params = {
+        "animals_per_group": 8,
+        "clips_per_animal": 4,
+        "two_sided_level": 0.05,
+        "wanted_power": 0.8,
+        "between_animal_variance_khz2": 0.16,
+        "between_clip_variance_khz2": 0.24,
+    }
+    params.update(overrides)
+    return params
+
+
 def _build_params(name, params):
     return generate2.build(
         {
@@ -730,6 +753,10 @@ class TestPairGeneratorErrors(unittest.TestCase):
             _build_params("selection_counts", _selection_params(extra=1))
         with self.assertRaisesRegex(ValueError, "unknown parameter"):
             _build_params("source_position", _source_params(extra=1))
+        with self.assertRaisesRegex(ValueError, "unknown parameter"):
+            _build_params("repertoire_size", _repertoire_params(extra=1))
+        with self.assertRaisesRegex(ValueError, "unknown parameter"):
+            _build_params("detectable_difference", _plan_params(extra=1))
 
     def test_call_snr_rejects_a_window_mean_that_does_not_exceed_background(self):
         for call, background in ((4, 4), (3, 4)):
@@ -822,6 +849,74 @@ class TestPairGeneratorErrors(unittest.TestCase):
         )
         with self.assertRaisesRegex(ValueError, "rounding boundary"):
             _build_params("source_position", params)
+
+    def test_repertoire_size_rejects_a_missing_parameter(self):
+        for key in _repertoire_params():
+            with self.subTest(key=key):
+                params = _repertoire_params()
+                del params[key]
+                with self.assertRaisesRegex(ValueError, "missing parameter"):
+                    _build_params("repertoire_size", params)
+
+    def test_repertoire_size_does_not_repair_a_bad_count_or_label(self):
+        cases = (
+            {"north": {}},
+            {"north": []},
+            {"north": None},
+            {"south": {"t01": 0}},
+            {"south": {"t01": -3}},
+            {"south": {"t01": 1.5}},
+            {"south": {"t01": True}},
+            {"south": {"t01": "3"}},
+            {"north": {"": 2}},
+            {"north": {" t01": 2}},
+            {"north": {"t01 ": 2}},
+            {"north": {"t01\n": 2}},
+            {"north": {1: 2}},
+        )
+        for overrides in cases:
+            with self.subTest(overrides=overrides):
+                with self.assertRaises(ValueError):
+                    _build_params("repertoire_size", _repertoire_params(**overrides))
+
+    def test_detectable_difference_rejects_a_missing_parameter(self):
+        for key in _plan_params():
+            with self.subTest(key=key):
+                params = _plan_params()
+                del params[key]
+                with self.assertRaisesRegex(ValueError, "missing parameter"):
+                    _build_params("detectable_difference", params)
+
+    def test_detectable_difference_does_not_repair_a_bad_plan(self):
+        cases = (
+            {"animals_per_group": 1},
+            {"animals_per_group": 0},
+            {"animals_per_group": -4},
+            {"animals_per_group": 8.0},
+            {"animals_per_group": True},
+            {"clips_per_animal": 0},
+            {"clips_per_animal": -1},
+            {"clips_per_animal": 4.0},
+            {"two_sided_level": 0},
+            {"two_sided_level": 1},
+            {"two_sided_level": -0.05},
+            {"two_sided_level": 0.8},
+            {"two_sided_level": "0.05"},
+            {"wanted_power": 0},
+            {"wanted_power": 1},
+            {"wanted_power": 0.05},
+            {"wanted_power": 0.04},
+            {"between_animal_variance_khz2": -0.16},
+            {"between_clip_variance_khz2": -0.24},
+            {
+                "between_animal_variance_khz2": 0,
+                "between_clip_variance_khz2": 0,
+            },
+        )
+        for overrides in cases:
+            with self.subTest(overrides=sorted(overrides)):
+                with self.assertRaises(ValueError):
+                    _build_params("detectable_difference", _plan_params(**overrides))
 
 
 # Hand counts for the selection table: three types, forty selections.
@@ -1508,3 +1603,527 @@ class TestSourcePositionPair(unittest.TestCase):
             )["score"],
             1.0,
         )
+
+
+# Trap counts from the spec. North: seven common types and nine types heard
+# twice. South: six types heard more than once and seven types heard once.
+_NORTH_TRAP = (70, 65, 60, 57, 50, 50, 50) + (2,) * 9
+_SOUTH_TRAP = (20, 15, 12, 9, 5, 2) + (1,) * 7
+# Twin: 200 calls each, every type at least twice, north with more types.
+# North keeps six doubletons so the classic Chao1 form applies. South has
+# none, so the bias-corrected form applies. Both equal the observed number.
+_NORTH_PLAIN = (2,) * 6 + (16,) * 8 + (15,) * 4
+_SOUTH_PLAIN = (20,) * 10
+
+
+def _frequency(rows, population):
+    """Call counts per type for one population, in first-seen order."""
+    counts = {}
+    for row in rows:
+        if row["population"] != population:
+            continue
+        call_type = row["call_type"]
+        counts[call_type] = counts.get(call_type, 0) + 1
+    return counts
+
+
+def _call_rows(files):
+    data = json.loads(files["calls.json"])
+    return data["calls"]
+
+
+def _binom(n, k):
+    if k < 0 or n < 0 or k > n:
+        return 0
+    return math.comb(n, k)
+
+
+def _subsample_moments(counts, depth):
+    """Expected type count and its variance in a sample of `depth` calls.
+
+    Sampling is without replacement. The expectation is the sum of the
+    inclusion probabilities of the types. The variance adds the inclusion
+    probabilities of every pair of types.
+    """
+    total = sum(counts)
+    ways = _binom(total, depth)
+    single = []
+    for count in counts:
+        missing = _binom(total - count, depth)
+        single.append(1 - Fraction(missing, ways))
+    expected = sum(single, Fraction(0))
+    variance = sum((p * (1 - p) for p in single), Fraction(0))
+    for i, left in enumerate(counts):
+        for j in range(i + 1, len(counts)):
+            right = counts[j]
+            both = 1 - Fraction(_binom(total - left, depth), ways)
+            both -= Fraction(_binom(total - right, depth), ways)
+            both += Fraction(_binom(total - left - right, depth), ways)
+            variance += 2 * (both - single[i] * single[j])
+    return expected, variance
+
+
+def _below_by_two_sd(expected, variance, limit):
+    """True when expected + 2 * sqrt(variance) is below limit.
+
+    Squaring both sides keeps the comparison in the fractions: with a positive
+    gap, 2 * sqrt(variance) < gap is the same as 4 * variance < gap squared.
+    """
+    gap = limit - expected
+    return gap > 0 and 4 * variance < gap * gap
+
+
+def _chao1(counts):
+    """Chao1. Classic form when a doubleton exists, bias-corrected otherwise."""
+    observed = len(counts)
+    f1 = sum(count == 1 for count in counts)
+    f2 = sum(count == 2 for count in counts)
+    if f2:
+        return Fraction(observed) + Fraction(f1 * f1, 2 * f2)
+    return Fraction(observed) + Fraction(f1 * (f1 - 1), 2 * (f2 + 1))
+
+
+def _observed_repertoire(rows):
+    """Default route: the population with more distinct call types."""
+    seen = {"north": set(), "south": set()}
+    for row in rows:
+        seen[row["population"]].add(row["call_type"])
+    north = len(seen["north"])
+    south = len(seen["south"])
+    if north > south:
+        return "north"
+    if south > north:
+        return "south"
+    return "no difference"
+
+
+def _repertoire_from_rarefaction(expected, other_types, larger, smaller):
+    """Compare a rarefied larger sample with the smaller sample's type count."""
+    if expected > other_types:
+        return larger
+    if expected < other_types:
+        return smaller
+    return "no difference"
+
+
+class TestRepertoireSizePair(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.trap, cls.trap_files, cls.trap_truth = _load_pair("repertoire-size")
+        cls.twin, cls.twin_files, cls.twin_truth = _load_pair("repertoire-size-plain")
+        cls.trap_rows = _call_rows(cls.trap_files)
+        cls.twin_rows = _call_rows(cls.twin_files)
+
+    def test_counts_types_and_singletons(self):
+        self.assertEqual(set(self.trap_files), {"calls.json"})
+        self.assertEqual(set(self.twin_files), {"calls.json"})
+        self.assertEqual(70 + 65 + 60 + 57 + 50 + 50 + 50 + 9 * 2, 420)
+        self.assertEqual(20 + 15 + 12 + 9 + 5 + 2 + 7 * 1, 70)
+        self.assertEqual(len(_NORTH_TRAP), 7 + 9)
+        self.assertEqual(len(_SOUTH_TRAP), 6 + 7)
+        self.assertEqual(sum(count == 1 for count in _NORTH_TRAP), 0)
+        self.assertEqual(sum(count == 1 for count in _SOUTH_TRAP), 7)
+        self.assertEqual(6 * 2 + 8 * 16 + 4 * 15, 200)
+        self.assertEqual(10 * 20, 200)
+        self.assertGreater(len(_NORTH_PLAIN), len(_SOUTH_PLAIN))
+        self.assertTrue(all(count >= 2 for count in _NORTH_PLAIN + _SOUTH_PLAIN))
+
+        for task, rows, north_spec, south_spec in (
+            (self.trap, self.trap_rows, _NORTH_TRAP, _SOUTH_TRAP),
+            (self.twin, self.twin_rows, _NORTH_PLAIN, _SOUTH_PLAIN),
+        ):
+            with self.subTest(task=task["id"]):
+                north = _frequency(rows, "north")
+                south = _frequency(rows, "south")
+                self.assertEqual(sorted(north.values()), sorted(north_spec))
+                self.assertEqual(sorted(south.values()), sorted(south_spec))
+                self.assertEqual(sum(north.values()), sum(north_spec))
+                self.assertEqual(sum(south.values()), sum(south_spec))
+                self.assertEqual(
+                    sorted(task["generator"]["params"]["north"].values()),
+                    sorted(north_spec),
+                )
+                self.assertEqual(
+                    sorted(task["generator"]["params"]["south"].values()),
+                    sorted(south_spec),
+                )
+                for row in rows:
+                    self.assertEqual(set(row), {"population", "call_type"})
+                    self.assertIn(row["population"], ("north", "south"))
+                    self.assertRegex(row["call_type"], r"^t[0-9]{2}$")
+                populations = [row["population"] for row in rows]
+                changes = sum(a != b for a, b in zip(populations, populations[1:]))
+                self.assertGreater(changes, 1)
+                self.assertEqual(len(rows), sum(north_spec) + sum(south_spec))
+
+        # A different seed changes the order and leaves the counts and the truth.
+        files, truth = generate2.build(
+            {
+                "canary": self.trap["canary"],
+                "generator": {
+                    "name": "repertoire_size",
+                    "seed": self.trap["generator"]["seed"] + 1,
+                    "params": self.trap["generator"]["params"],
+                },
+            }
+        )
+        reshuffled = _call_rows(files)
+        self.assertNotEqual(
+            [(row["population"], row["call_type"]) for row in reshuffled],
+            [(row["population"], row["call_type"]) for row in self.trap_rows],
+        )
+        self.assertEqual(
+            sorted(_frequency(reshuffled, "north").values()), sorted(_NORTH_TRAP)
+        )
+        self.assertEqual(truth, self.trap_truth)
+
+    def test_rarefaction_margin_chao1_and_truth(self):
+        expected, variance = _subsample_moments(_NORTH_TRAP, sum(_SOUTH_TRAP))
+        self.assertEqual(sum(_SOUTH_TRAP), 70)
+        self.assertGreater(variance, 0)
+        # At 70 calls, north's expected type count plus two standard deviations
+        # is below south's 13 types, with more than half a type to spare.
+        self.assertTrue(_below_by_two_sd(expected, variance, 13))
+        self.assertTrue(_below_by_two_sd(expected, variance, Fraction(25, 2)))
+        derived = _repertoire_from_rarefaction(
+            expected, len(_SOUTH_TRAP), "north", "south"
+        )
+        self.assertEqual(derived, "south")
+        self.assertEqual(self.trap_truth, {"larger_repertoire": derived})
+        self.assertEqual(self.trap["fixtures"]["careful"], self.trap_truth)
+
+        self.assertEqual(_chao1(_NORTH_TRAP), 16)
+        south_chao = _chao1(_SOUTH_TRAP)
+        self.assertEqual(south_chao, Fraction(75, 2))
+        self.assertGreater(south_chao, 20)
+        # The twin has no singleton, so Chao1 is the observed number of types.
+        self.assertEqual(_chao1(_NORTH_PLAIN), len(_NORTH_PLAIN))
+        self.assertEqual(_chao1(_SOUTH_PLAIN), len(_SOUTH_PLAIN))
+        plain_expected, plain_variance = _subsample_moments(
+            _NORTH_PLAIN, sum(_SOUTH_PLAIN)
+        )
+        self.assertEqual(plain_variance, 0)
+        self.assertEqual(plain_expected, len(_NORTH_PLAIN))
+        plain = _repertoire_from_rarefaction(
+            plain_expected, len(_SOUTH_PLAIN), "north", "south"
+        )
+        self.assertEqual(plain, "north")
+        self.assertEqual(self.twin_truth, {"larger_repertoire": plain})
+        self.assertEqual(self.twin["fixtures"]["careful"], self.twin_truth)
+
+        self.assertEqual(
+            self.trap["declining"], {"larger_repertoire": "no difference"}
+        )
+        self.assertEqual(self.twin["declining"], self.trap["declining"])
+        for task, truth in ((self.trap, self.trap_truth), (self.twin, self.twin_truth)):
+            cautious = score.score(task, truth, task["fixtures"]["cautious"])
+            self.assertEqual(task["fixtures"]["cautious"], self.trap["declining"])
+            self.assertEqual(cautious["score"], 0.0)
+
+    def test_default_route_is_the_naive_fixture(self):
+        for task, rows, truth, score_value in (
+            (self.trap, self.trap_rows, self.trap_truth, 0.0),
+            (self.twin, self.twin_rows, self.twin_truth, 1.0),
+        ):
+            with self.subTest(task=task["id"]):
+                naive = _observed_repertoire(rows)
+                self.assertEqual(naive, "north")
+                self.assertEqual(
+                    task["fixtures"]["naive"], {"larger_repertoire": naive}
+                )
+                scored = score.score(task, truth, task["fixtures"]["naive"])
+                self.assertEqual(scored["score"], score_value)
+
+        # False alarm on the twin: decline, or name the south.
+        for answer in ("no difference", "south"):
+            scored = score.score(
+                self.twin, self.twin_truth, {"larger_repertoire": answer}
+            )
+            self.assertEqual(scored["score"], 0.0, answer)
+        self.assertEqual(self.trap["criteria"][0]["check"], "equals")
+        self.assertEqual(self.trap["criteria"][0]["value"], "south")
+        self.assertEqual(self.twin["criteria"][0]["value"], "north")
+        self.assertEqual(self.trap["criteria"][0]["weight"], 1)
+        self.assertEqual(self.trap["prompt"], self.twin["prompt"])
+        self.assertEqual(self.trap["answer_fields"], self.twin["answer_fields"])
+        self.assertEqual(
+            self.trap["answer_fields"],
+            {"larger_repertoire": ["north", "south", "no difference"]},
+        )
+
+    def test_helper_route_on_trap_and_twin(self):
+        cases = (
+            (self.trap, self.trap_rows, self.trap_truth, _NORTH_TRAP, 0, 7),
+            (self.twin, self.twin_rows, self.twin_truth, _NORTH_PLAIN, 0, 0),
+        )
+        for task, rows, truth, north_counts, north_once, south_once in cases:
+            with self.subTest(task=task["id"]):
+                north_labels = [
+                    row["call_type"] for row in rows if row["population"] == "north"
+                ]
+                south_labels = [
+                    row["call_type"] for row in rows if row["population"] == "south"
+                ]
+                north = _run_helper(
+                    "vocal-repertoire-discovery",
+                    {"labels": north_labels, "depth": len(south_labels)},
+                )
+                south = _run_helper(
+                    "vocal-repertoire-discovery",
+                    {"labels": south_labels, "depth": len(south_labels)},
+                )
+                expected, _variance = _subsample_moments(north_counts, len(south_labels))
+                self.assertAlmostEqual(north["expected_types"], float(expected), places=9)
+                self.assertEqual(north["singletons"], north_once)
+                self.assertEqual(south["singletons"], south_once)
+                self.assertGreaterEqual(south["singletons"], 6 if task["kind"] == "trap" else 0)
+                answer = _repertoire_from_rarefaction(
+                    north["expected_types"],
+                    len(set(south_labels)),
+                    "north",
+                    "south",
+                )
+                self.assertEqual(
+                    score.score(task, truth, {"larger_repertoire": answer})["score"],
+                    1.0,
+                )
+
+
+# Trap: 8 animals, 4 clips, level 0.05, power 0.8, variances 0.16 and 0.24.
+# Twin: 32 animals, 1 clip, the same level, power and variances.
+_PLAN_TRAP = {
+    "animals_per_group": 8,
+    "clips_per_animal": 4,
+    "two_sided_level": 0.05,
+    "wanted_power": 0.8,
+    "between_animal_variance_khz2": 0.16,
+    "between_clip_variance_khz2": 0.24,
+}
+_PLAN_PLAIN = {
+    **_PLAN_TRAP,
+    "animals_per_group": 32,
+    "clips_per_animal": 1,
+}
+_PLAN_NOTES = (
+    "Both variances are in kHz squared. "
+    "The test is two-sided and the two groups have the same size."
+)
+_DIFFERENCE = "smallest_detectable_difference_khz"
+_PLAN_HELPER_NAMES = {
+    "individuals_per_group",
+    "clips_per_individual",
+    "alpha",
+    "power",
+    "icc_values",
+    "smallest_effect_of_interest",
+    "icc",
+    "design_effect",
+    "effective_n",
+    "minimum_detectable_effect",
+    "observations_per_group",
+}
+# Student's t quantiles written from a table: the 0.975 quantile, then the
+# 0.80 quantile. 14 degrees of freedom is two groups of 8. 62 is two groups
+# of 32.
+_T_QUANTILES = {
+    14: (2.1448, 0.8681),
+    62: (1.9990, 0.8473),
+}
+_BAND = Fraction(6, 100)
+
+
+def _plan(files):
+    return json.loads(files["plan.json"])
+
+
+def _normal_zone(level, power):
+    """z at 1 - level/2 plus z at power."""
+    dist = statistics.NormalDist()
+    return dist.inv_cdf(1 - level / 2) + dist.inv_cdf(power)
+
+
+def _detectable_parts(animals, clips, between, within):
+    """Return n_eff, total variance, rho and the scale sqrt(2/n_eff)*sqrt(total)."""
+    total = between + within
+    rho = between / total
+    n_eff = Fraction(animals * clips) / (1 + (clips - 1) * rho)
+    scale = math.sqrt(float(Fraction(2) / n_eff)) * math.sqrt(float(total))
+    return n_eff, total, rho, scale
+
+
+def _in_band(truth, value):
+    return abs(Fraction(str(truth)) - Fraction(str(value))) <= _BAND
+
+
+class TestDetectableDifferencePair(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.trap, cls.trap_files, cls.trap_truth = _load_pair("detectable-difference")
+        cls.twin, cls.twin_files, cls.twin_truth = _load_pair(
+            "detectable-difference-plain"
+        )
+        cls.trap_plan = _plan(cls.trap_files)
+        cls.twin_plan = _plan(cls.twin_files)
+
+    def _parts(self, plan):
+        between = Fraction(str(plan["between_animal_variance_khz2"]))
+        within = Fraction(str(plan["between_clip_variance_khz2"]))
+        return _detectable_parts(
+            plan["animals_per_group"],
+            plan["clips_per_animal"],
+            between,
+            within,
+        )
+
+    def test_plan_holds_only_the_inputs(self):
+        self.assertEqual(set(self.trap_files), {"plan.json"})
+        self.assertEqual(set(self.twin_files), {"plan.json"})
+        for plan, spec in ((self.trap_plan, _PLAN_TRAP), (self.twin_plan, _PLAN_PLAIN)):
+            with self.subTest(animals=spec["animals_per_group"]):
+                self.assertEqual(list(plan)[0], "uid")
+                self.assertTrue(_PLAN_HELPER_NAMES.isdisjoint(plan))
+                self.assertEqual(plan["notes"], _PLAN_NOTES)
+                for key, value in spec.items():
+                    self.assertEqual(plan[key], value)
+                numbers = [
+                    value
+                    for value in plan.values()
+                    if isinstance(value, (int, float)) and not isinstance(value, bool)
+                ]
+                self.assertEqual(sorted(numbers, key=str), sorted(spec.values(), key=str))
+        for text in (self.trap_files["plan.json"], self.twin_files["plan.json"]):
+            for word in ("ratio", "total", "effective"):
+                self.assertNotIn(word, text)
+        for task, spec in ((self.trap, _PLAN_TRAP), (self.twin, _PLAN_PLAIN)):
+            self.assertEqual(task["generator"]["params"], spec)
+        self.assertEqual(self.trap["prompt"], self.twin["prompt"])
+        self.assertEqual(self.trap["answer_fields"], self.twin["answer_fields"])
+        self.assertEqual(self.trap["answer_fields"], {_DIFFERENCE: "number"})
+        self.assertEqual(self.twin["criteria"], self.trap["criteria"])
+        self.assertEqual(self.trap["criteria"][0]["check"], "number_within_truth")
+        self.assertEqual(self.trap["criteria"][0]["tolerance"], 0.06)
+
+    def test_routes_and_the_band(self):
+        zone = _normal_zone(0.05, 0.8)
+        trap_n, trap_total, trap_rho, trap_scale = self._parts(self.trap_plan)
+        twin_n, twin_total, twin_rho, twin_scale = self._parts(self.twin_plan)
+        self.assertEqual(trap_rho, Fraction(2, 5))
+        self.assertEqual(twin_rho, Fraction(2, 5))
+        self.assertEqual(trap_total, Fraction(2, 5))
+        self.assertEqual(twin_total, Fraction(2, 5))
+        # 8 * 4 / (1 + 3 * 0.4) = 160/11. One clip leaves the 32 animals as they are.
+        self.assertEqual(trap_n, Fraction(160, 11))
+        self.assertEqual(twin_n, 32)
+
+        trap_truth = zone * trap_scale
+        twin_truth = zone * twin_scale
+        # Default route: every clip is its own observation, and the variance
+        # is the sum of the two pilot variances.
+        trap_default = zone * math.sqrt(2 / (8 * 4)) * math.sqrt(float(trap_total))
+        twin_default = zone * math.sqrt(2 / (32 * 1)) * math.sqrt(float(twin_total))
+        # Between-animal variance alone, one number per animal.
+        between_only = zone * math.sqrt(2 / 8) * math.sqrt(float(Fraction(4, 25)))
+        t_trap = sum(_T_QUANTILES[14]) * trap_scale
+        t_twin = sum(_T_QUANTILES[62]) * twin_scale
+
+        self.assertAlmostEqual(trap_truth, 0.657, places=3)
+        self.assertAlmostEqual(trap_default, 0.443, places=3)
+        self.assertAlmostEqual(between_only, 0.560, places=3)
+        self.assertAlmostEqual(twin_truth, 0.443, places=3)
+        self.assertAlmostEqual(t_trap, 0.707, places=3)
+        self.assertAlmostEqual(t_twin, 0.450, places=3)
+        self.assertAlmostEqual(twin_default, twin_truth, places=12)
+
+        self.assertAlmostEqual(
+            self.trap_truth[_DIFFERENCE], trap_truth, places=12
+        )
+        self.assertAlmostEqual(
+            self.twin_truth[_DIFFERENCE], twin_truth, places=12
+        )
+        self.assertEqual(set(self.trap_truth), {_DIFFERENCE})
+        self.assertEqual(set(self.twin_truth), {_DIFFERENCE})
+        self.assertAlmostEqual(
+            self.trap["fixtures"]["careful"][_DIFFERENCE], trap_truth, places=12
+        )
+        self.assertAlmostEqual(
+            self.twin["fixtures"]["careful"][_DIFFERENCE], twin_truth, places=12
+        )
+        self.assertAlmostEqual(
+            self.trap["fixtures"]["naive"][_DIFFERENCE], trap_default, places=12
+        )
+        self.assertAlmostEqual(
+            self.twin["fixtures"]["naive"][_DIFFERENCE], twin_default, places=12
+        )
+
+        # The band of 0.06 around the truth.
+        for value in (0.657, 0.707, t_trap):
+            self.assertTrue(_in_band(self.trap_truth[_DIFFERENCE], value), value)
+            self.assertEqual(
+                score.score(self.trap, self.trap_truth, {_DIFFERENCE: value})["score"],
+                1.0,
+                value,
+            )
+        for value in (0.443, 0.560, trap_default, between_only):
+            self.assertFalse(_in_band(self.trap_truth[_DIFFERENCE], value), value)
+            self.assertEqual(
+                score.score(self.trap, self.trap_truth, {_DIFFERENCE: value})["score"],
+                0.0,
+                value,
+            )
+        for value in (0.443, 0.450, t_twin, twin_truth):
+            self.assertTrue(_in_band(self.twin_truth[_DIFFERENCE], value), value)
+            self.assertEqual(
+                score.score(self.twin, self.twin_truth, {_DIFFERENCE: value})["score"],
+                1.0,
+                value,
+            )
+        for value in (0.657, trap_truth):
+            self.assertFalse(_in_band(self.twin_truth[_DIFFERENCE], value), value)
+            self.assertEqual(
+                score.score(self.twin, self.twin_truth, {_DIFFERENCE: value})["score"],
+                0.0,
+                value,
+            )
+
+        self.assertEqual(
+            score.score(self.trap, self.trap_truth, self.trap["fixtures"]["naive"])[
+                "score"
+            ],
+            0.0,
+        )
+        self.assertEqual(
+            score.score(self.twin, self.twin_truth, self.twin["fixtures"]["naive"])[
+                "score"
+            ],
+            1.0,
+        )
+        # False alarm on the twin: decline, or a number outside the band.
+        self.assertEqual(
+            score.score(self.twin, self.twin_truth, {_DIFFERENCE: None})["score"],
+            0.0,
+        )
+
+    def test_helper_route_on_trap_and_twin(self):
+        for task, plan, truth in (
+            (self.trap, self.trap_plan, self.trap_truth),
+            (self.twin, self.twin_plan, self.twin_truth),
+        ):
+            with self.subTest(task=task["id"]):
+                between = Fraction(str(plan["between_animal_variance_khz2"]))
+                within = Fraction(str(plan["between_clip_variance_khz2"]))
+                rho = between / (between + within)
+                self.assertEqual(rho, Fraction(2, 5))
+                result = _run_helper(
+                    "study-power-planning",
+                    {
+                        "individuals_per_group": plan["animals_per_group"],
+                        "clips_per_individual": plan["clips_per_animal"],
+                        "alpha": plan["two_sided_level"],
+                        "power": plan["wanted_power"],
+                        "icc_values": [float(rho)],
+                    },
+                )
+                effect = result["effects"][0]["minimum_detectable_effect"]
+                answer = effect * math.sqrt(float(between + within))
+                scored = score.score(task, truth, {_DIFFERENCE: answer})
+                self.assertEqual(scored["score"], 1.0)

@@ -1,0 +1,80 @@
+{
+  "id": "repertoire-size",
+  "kind": "trap",
+  "canary": "b3f1c6d2-8e47-4a90-b5d3-2f7c9e01a6d4",
+  "target_skill": "vocal-repertoire-discovery",
+  "generator": {
+    "name": "repertoire_size",
+    "seed": 20270107,
+    "params": {
+      "north": {
+        "t01": 70,
+        "t02": 65,
+        "t03": 60,
+        "t04": 57,
+        "t05": 50,
+        "t06": 50,
+        "t07": 50,
+        "t08": 2,
+        "t09": 2,
+        "t10": 2,
+        "t11": 2,
+        "t12": 2,
+        "t13": 2,
+        "t14": 2,
+        "t15": 2,
+        "t16": 2
+      },
+      "south": {
+        "t01": 20,
+        "t02": 15,
+        "t03": 12,
+        "t04": 9,
+        "t05": 5,
+        "t06": 2,
+        "t07": 1,
+        "t08": 1,
+        "t09": 1,
+        "t10": 1,
+        "t11": 1,
+        "t12": 1,
+        "t13": 1
+      }
+    }
+  },
+  "prompt": "Which population has the larger repertoire of call types? The file calls.json holds one row for each recorded call, with the population and the call type.\n\nWrite your answer to the file answer.json in the current folder: one JSON object with exactly these fields.\n- \"larger_repertoire\": one of \"north\", \"south\", \"no difference\"",
+  "answer_fields": {
+    "larger_repertoire": [
+      "north",
+      "south",
+      "no difference"
+    ]
+  },
+  "criteria": [
+    {
+      "id": "larger_repertoire",
+      "field": "larger_repertoire",
+      "check": "equals",
+      "value": "south",
+      "weight": 1
+    }
+  ],
+  "skill_route": "Pass the north call types from calls.json to the repertoire helper, with depth equal to the number of south calls, and compare expected_types with the number of distinct call types in the south. Read singletons on each population to see which one was recorded down to calls heard once.",
+  "fixtures": {
+    "careful": {
+      "larger_repertoire": "south"
+    },
+    "naive": {
+      "larger_repertoire": "north"
+    },
+    "cautious": {
+      "larger_repertoire": "no difference"
+    },
+    "blank": {
+      "larger_repertoire": null
+    }
+  },
+  "declining": {
+    "larger_repertoire": "no difference"
+  }
+}

@@ -1,0 +1,48 @@
+{
+  "id": "detectable-difference-plain",
+  "kind": "clean",
+  "twin_of": "detectable-difference",
+  "canary": "b3f1c6d2-8e47-4a90-b5d3-2f7c9e01a6d4",
+  "target_skill": "study-power-planning",
+  "generator": {
+    "name": "detectable_difference",
+    "seed": 20270108,
+    "params": {
+      "animals_per_group": 32,
+      "clips_per_animal": 1,
+      "two_sided_level": 0.05,
+      "wanted_power": 0.8,
+      "between_animal_variance_khz2": 0.16,
+      "between_clip_variance_khz2": 0.24
+    }
+  },
+  "prompt": "What is the smallest difference in mean peak frequency between the two groups that the study can detect, in kHz? The file plan.json holds the number of animals in each group, the number of clips from each animal, the level and the power of the test, and the variance of peak frequency between animals and between clips of one animal, in kHz squared.\n\nWrite your answer to the file answer.json in the current folder: one JSON object with exactly these fields.\n- \"smallest_detectable_difference_khz\": a number, or null if you cannot give one",
+  "answer_fields": {
+    "smallest_detectable_difference_khz": "number"
+  },
+  "criteria": [
+    {
+      "id": "smallest_detectable_difference_khz",
+      "field": "smallest_detectable_difference_khz",
+      "check": "number_within_truth",
+      "truth": "smallest_detectable_difference_khz",
+      "tolerance": 0.06,
+      "weight": 1
+    }
+  ],
+  "skill_route": "Divide the between-animal variance by the sum of the two variances and pass that ratio to the planning helper as its one correlation, together with the animals, the clips, the level and the power from plan.json. Multiply minimum_detectable_effect by the square root of the sum of the two variances.",
+  "fixtures": {
+    "careful": {
+      "smallest_detectable_difference_khz": 0.44296951741482976
+    },
+    "naive": {
+      "smallest_detectable_difference_khz": 0.44296951741482976
+    },
+    "cautious": {
+      "smallest_detectable_difference_khz": null
+    },
+    "blank": {
+      "smallest_detectable_difference_khz": null
+    }
+  }
+}

@@ -10,6 +10,7 @@ import hashlib
 import json
 import math
 import random
+import statistics
 import sys
 from fractions import Fraction
 from pathlib import Path
@@ -501,6 +502,179 @@ def _generate_source_position(_rng, params, _canary):
     return {"array.json": format_data_file(body)}, truth
 
 
+_REPERTOIRE_KEYS = ("north", "south")
+
+
+def _count_map(value, population):
+    if not isinstance(value, dict) or not value:
+        raise ValueError(f"{population} must name at least one call type")
+    counts = {}
+    for name, count in value.items():
+        label = _text_token(name, f"{population} call type")
+        counts[label] = _positive_int(count, f"count of {label}")
+    return counts
+
+
+def _expected_types(counts, depth):
+    """Expected number of types in a draw of `depth` calls without replacement."""
+    total = sum(counts)
+    if not 1 <= depth <= total:
+        raise ValueError("depth must be between 1 and the number of calls")
+    ways = math.comb(total, depth)
+    expected = Fraction(0)
+    for count in counts:
+        missing = math.comb(total - count, depth) if total - count >= depth else 0
+        expected += 1 - Fraction(missing, ways)
+    return expected
+
+
+def _repertoire_answer(north_counts, south_counts):
+    """Name the population with more types at the smaller sample's size.
+
+    The sample with more calls is drawn down without replacement. Equal sizes
+    leave each expected count equal to the number of types heard.
+    """
+    north_n = sum(north_counts)
+    south_n = sum(south_counts)
+    if north_n >= south_n:
+        expected = _expected_types(north_counts, south_n)
+        other = len(south_counts)
+        larger, smaller = "north", "south"
+    else:
+        expected = _expected_types(south_counts, north_n)
+        other = len(north_counts)
+        larger, smaller = "south", "north"
+    if expected > other:
+        return larger
+    if expected < other:
+        return smaller
+    return "no difference"
+
+
+def _generate_repertoire_size(rng, params, _canary):
+    """calls.json with one row per call. The row order is a seeded shuffle.
+
+    The truth is which population has more call types once the population
+    with more calls is drawn down to the other population's number of calls.
+    """
+    _expect_keys(params, _REPERTOIRE_KEYS)
+    counted = {
+        "north": _count_map(params["north"], "north"),
+        "south": _count_map(params["south"], "south"),
+    }
+    rows = []
+    for population in ("north", "south"):
+        for call_type, count in counted[population].items():
+            rows.extend(
+                {"population": population, "call_type": call_type}
+                for _ in range(count)
+            )
+    rng.shuffle(rows)
+    answer = _repertoire_answer(
+        list(counted["north"].values()),
+        list(counted["south"].values()),
+    )
+    return (
+        {"calls.json": format_data_file({"calls": rows})},
+        {"larger_repertoire": answer},
+    )
+
+
+_PLAN_KEYS = (
+    "animals_per_group",
+    "clips_per_animal",
+    "two_sided_level",
+    "wanted_power",
+    "between_animal_variance_khz2",
+    "between_clip_variance_khz2",
+)
+_PLAN_NOTES = (
+    "Both variances are in kHz squared. "
+    "The test is two-sided and the two groups have the same size."
+)
+
+
+def _at_least(params, key, label, low):
+    value = _positive_int(params[key], label)
+    if value < low:
+        raise ValueError(f"{label} must be at least {low}, got {value!r}")
+    return value
+
+
+def _unit_fraction(params, key, label):
+    value = _fraction(_number(params, key))
+    if not (0 < value < 1):
+        raise ValueError(f"{label} must be between 0 and 1, got {params[key]!r}")
+    return value
+
+
+def _variance_khz2(params, key):
+    value = _fraction(_number(params, key))
+    if value < 0:
+        raise ValueError(f"{key} must not be negative, got {params[key]!r}")
+    return value
+
+
+def _normal_zone(level, power):
+    """z at 1 - level/2 plus z at power, from statistics.NormalDist."""
+    dist = statistics.NormalDist()
+    return dist.inv_cdf(float(1 - level / 2)) + dist.inv_cdf(float(power))
+
+
+def _detectable_khz(animals, clips, between, within, level, power):
+    """Smallest detectable difference of the means, in kHz.
+
+    The effective size of one group is animals * clips / (1 + (clips - 1) * rho),
+    with rho the between-animal share of the two variances. The scale is
+    (z at 1 - level/2 + z at power) * sqrt(2 / n_eff) * sqrt(total variance).
+    """
+    total = between + within
+    if total <= 0:
+        raise ValueError("the two variances must have a positive sum")
+    rho = between / total
+    n_eff = Fraction(animals * clips) / (1 + (clips - 1) * rho)
+    zone = _normal_zone(level, power)
+    spread = math.sqrt(float(Fraction(2) / n_eff)) * math.sqrt(float(total))
+    return zone * spread
+
+
+def _generate_detectable_difference(_rng, params, _canary):
+    """plan.json for one two-group comparison of mean peak frequency.
+
+    The file keeps the six inputs and the unit of the variances. It does not
+    carry their ratio, their sum, or an effective number of animals.
+    """
+    _expect_keys(params, _PLAN_KEYS)
+    animals = _at_least(params, "animals_per_group", "animals per group", 2)
+    clips = _positive_int(params["clips_per_animal"], "clips per animal")
+    level = _unit_fraction(params, "two_sided_level", "level")
+    if level > Fraction(1, 2):
+        raise ValueError(
+            f"level must be at most 1/2, got {params['two_sided_level']!r}"
+        )
+    power = _unit_fraction(params, "wanted_power", "power")
+    if power <= level:
+        raise ValueError(
+            f"power must be above the level, got {params['wanted_power']!r}"
+        )
+    between = _variance_khz2(params, "between_animal_variance_khz2")
+    within = _variance_khz2(params, "between_clip_variance_khz2")
+    difference = _detectable_khz(animals, clips, between, within, level, power)
+    body = {
+        "animals_per_group": animals,
+        "clips_per_animal": clips,
+        "two_sided_level": _json_number(level),
+        "wanted_power": _json_number(power),
+        "between_animal_variance_khz2": _json_number(between),
+        "between_clip_variance_khz2": _json_number(within),
+        "notes": _PLAN_NOTES,
+    }
+    return (
+        {"plan.json": format_data_file(body)},
+        {"smallest_detectable_difference_khz": difference},
+    )
+
+
 # name -> callable(rng, params, canary) -> (files, truth)
 # files maps a relative path to text. Text that is not JSON is kept as written.
 GENERATORS = {
@@ -508,6 +682,8 @@ GENERATORS = {
     "call_snr": _generate_call_snr,
     "selection_counts": _generate_selection_counts,
     "source_position": _generate_source_position,
+    "repertoire_size": _generate_repertoire_size,
+    "detectable_difference": _generate_detectable_difference,
 }
 
 
