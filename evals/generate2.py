@@ -193,11 +193,321 @@ def _generate_call_snr(_rng, params, _canary):
     return {"levels.json": format_data_file(body)}, {"snr_db": _decibels(10.0, ratio)}
 
 
+_SELECTION_KEYS = (
+    "types",
+    "counts",
+    "start_s",
+    "call_duration_s",
+    "gap_s",
+    "low_hz",
+    "high_hz",
+    "views",
+    "channel",
+    "file_name",
+    "duration_s",
+    "sample_rate_hz",
+)
+_RAVEN_HEADER = (
+    "Selection",
+    "View",
+    "Channel",
+    "Begin Time (s)",
+    "End Time (s)",
+    "Low Freq (Hz)",
+    "High Freq (Hz)",
+    "Call type",
+)
+
+_SOURCE_KEYS = (
+    "hydrophones_m",
+    "source_m",
+    "sound_speed_m_s",
+    "sound_speed_uncertainty_m_s",
+    "timing_uncertainty_s",
+    "emission_time_s",
+    "shifted_hydrophone",
+    "arrival_shift_s",
+)
+# Arrival times are written to the nearest hundredth of a millisecond.
+_ARRIVAL_STEP = Fraction(1, 100000)
+
+
+def _non_negative(params, key, label):
+    value = _number(params, key)
+    if value < 0:
+        raise ValueError(f"{label} must not be negative, got {value!r}")
+    return value
+
+
+def _positive_int(value, label):
+    if not _is_integer(value) or value <= 0:
+        raise ValueError(f"{label} must be a positive integer, got {value!r}")
+    return value
+
+
+def _text_token(value, label):
+    if not isinstance(value, str) or not value or value.strip() != value:
+        raise ValueError(f"{label} must be a non-empty string without white space at its ends")
+    if any(char in value for char in "\t\r\n"):
+        raise ValueError(f"{label} must not contain a tab or a line break")
+    return value
+
+
+def _token_list(value, label):
+    if not isinstance(value, list) or not value:
+        raise ValueError(f"{label} must be a non-empty list")
+    return [_text_token(item, label) for item in value]
+
+
+def _number_list(value, label):
+    if not isinstance(value, list):
+        raise ValueError(f"{label} must be a list of numbers")
+    numbers = []
+    for item in value:
+        if not _is_number(item):
+            raise ValueError(f"{label} must be a list of finite numbers, got {item!r}")
+        numbers.append(item)
+    return numbers
+
+
+def _milliseconds(value):
+    """Write a time that is a whole number of milliseconds, with three decimals."""
+    scaled = value * 1000
+    if scaled.denominator != 1:
+        raise ValueError("call time must be a whole number of milliseconds")
+    ticks = int(scaled)
+    digits = f"{abs(ticks):04d}"
+    sign = "-" if ticks < 0 else ""
+    return f"{sign}{digits[:-3]}.{digits[-3:]}"
+
+
+def _hertz(value):
+    frac = _fraction(value)
+    if frac.denominator == 1:
+        return str(int(frac))
+    scaled = frac
+    places = 0
+    while scaled.denominator != 1:
+        scaled *= 10
+        places += 1
+        if places > 6:
+            raise ValueError("frequency must be a short decimal")
+    ticks = int(scaled)
+    digits = f"{abs(ticks):0{places + 1}d}"
+    sign = "-" if ticks < 0 else ""
+    return f"{sign}{digits[:-places]}.{digits[-places:]}"
+
+
+def _sqrt(value):
+    """Square root of a non-negative fraction, never above it and short by < 1e-18."""
+    if value < 0:
+        raise ValueError("square root of a negative number")
+    if value == 0:
+        return Fraction(0)
+    scale = 10**18
+    whole = value.numerator * value.denominator
+    return Fraction(math.isqrt(whole * scale * scale), value.denominator * scale)
+
+
+def _round_step(value, step):
+    """Nearest multiple of step. A tie goes to the even multiple.
+
+    The value must not sit within a millionth of a step of a tie, so the
+    truncation in the square root cannot change which multiple is chosen.
+    """
+    scaled = value / step
+    nearest = round(scaled)
+    if abs(abs(scaled - nearest) - Fraction(1, 2)) < Fraction(1, 10**6):
+        raise ValueError("value is too close to a rounding boundary")
+    return nearest * step
+
+
+def _json_number(value):
+    """An int or float whose JSON text is this fraction, exactly."""
+    frac = value if isinstance(value, Fraction) else _fraction(value)
+    if frac.denominator == 1:
+        return int(frac)
+    scaled = frac
+    places = 0
+    while scaled.denominator != 1:
+        scaled *= 10
+        places += 1
+        if places > 12:
+            raise ValueError("value is not a short decimal")
+    ticks = int(scaled)
+    digits = f"{abs(ticks):0{places + 1}d}"
+    sign = "-" if ticks < 0 else ""
+    text = f"{sign}{digits[:-places]}.{digits[-places:]}"
+    if Fraction(text) != frac:
+        raise ValueError("decimal text does not match the value")
+    number = float(text)
+    written = json.dumps(number)
+    if Fraction(written) != frac or Fraction(str(number)) != frac:
+        raise ValueError("value is not a JSON number that round-trips")
+    return number
+
+
+def _generate_selection_counts(_rng, params, _canary):
+    """A Raven selection table and the recording it belongs to.
+
+    Selections are written in blocks, one block per call type, in the order
+    of `types`. Times step forward by the call duration plus the gap. Every
+    view of one selection repeats the same measurements. The truth is the
+    number of distinct selection numbers of each type.
+    """
+    _expect_keys(params, _SELECTION_KEYS)
+    types = _token_list(params["types"], "type")
+    if len(set(types)) != len(types):
+        raise ValueError("type names must be unique")
+    if not isinstance(params["counts"], list):
+        raise ValueError("counts must be a list of positive integers")
+    counts = [_positive_int(item, "count") for item in params["counts"]]
+    if len(counts) != len(types):
+        raise ValueError("types and counts must have the same length")
+    start = _fraction(_non_negative(params, "start_s", "start"))
+    call_length = _fraction(_positive(params, "call_duration_s", "call duration"))
+    gap = _fraction(_positive(params, "gap_s", "gap"))
+    lows = _number_list(params["low_hz"], "low frequency")
+    highs = _number_list(params["high_hz"], "high frequency")
+    if len(lows) != len(types) or len(highs) != len(types):
+        raise ValueError("low_hz and high_hz must have one entry per type")
+    views = _token_list(params["views"], "view")
+    if len(set(views)) != len(views):
+        raise ValueError("view names must be unique")
+    channel = params["channel"]
+    if not _is_integer(channel) or channel < 0:
+        raise ValueError(f"channel must be a whole number from 0 up, got {channel!r}")
+    file_name = _text_token(params["file_name"], "file name")
+    recording_length = _fraction(_positive(params, "duration_s", "recording duration"))
+    sample_rate = _fraction(_positive(params, "sample_rate_hz", "sample rate"))
+    bands = []
+    for low, high in zip(lows, highs):
+        low_frac, high_frac = _fraction(low), _fraction(high)
+        if low_frac < 0 or high_frac <= low_frac:
+            raise ValueError("each frequency band must have 0 <= low_hz < high_hz")
+        if high_frac * 2 > sample_rate:
+            raise ValueError("high frequency must be at most half the sample rate")
+        bands.append((low_frac, high_frac))
+    total = sum(counts)
+    step = call_length + gap
+    last_end = start + (total - 1) * step + call_length
+    if last_end > recording_length:
+        raise ValueError("the last call ends after the recording")
+
+    lines = ["\t".join(_RAVEN_HEADER)]
+    index = 0
+    for type_name, count, (low, high) in zip(types, counts, bands):
+        for _ in range(count):
+            index += 1
+            begin = start + (index - 1) * step
+            end = begin + call_length
+            cells_tail = [
+                str(index),
+                str(channel),
+                _milliseconds(begin),
+                _milliseconds(end),
+                _hertz(low),
+                _hertz(high),
+                type_name,
+            ]
+            for view in views:
+                # View sits between Selection and Channel.
+                row = [cells_tail[0], view, *cells_tail[1:]]
+                lines.append("\t".join(row))
+    table = "\n".join(lines) + "\n"
+    recording = {
+        "file_name": file_name,
+        "duration_s": _json_number(recording_length),
+        "sample_rate_hz": _json_number(sample_rate),
+    }
+    truth = {f"{type_name}_count": count for type_name, count in zip(types, counts)}
+    return {
+        "selections.txt": table,
+        "recording.json": format_data_file(recording),
+    }, truth
+
+
+def _point(value, label):
+    coords = _number_list(value, label)
+    if len(coords) != 2:
+        raise ValueError(f"{label} must be [x, y] in metres")
+    return (_fraction(coords[0]), _fraction(coords[1]))
+
+
+def _hydrophones(value):
+    if not isinstance(value, dict) or len(value) != 5:
+        raise ValueError("hydrophones_m must name exactly five hydrophones")
+    phones = {}
+    for name, coords in value.items():
+        name = _text_token(name, "hydrophone name")
+        phones[name] = _point(coords, f"coordinates of {name}")
+    return phones
+
+
+def _generate_source_position(_rng, params, _canary):
+    """Arrival times of one call at five hydrophones.
+
+    Times are t0 + distance / sound_speed, plus the shift on one hydrophone
+    in the trap, then rounded to 0.01 ms. The truth is the source position
+    the times were computed from.
+    """
+    _expect_keys(params, _SOURCE_KEYS)
+    phones = _hydrophones(params["hydrophones_m"])
+    source = _point(params["source_m"], "source position")
+    for name, coords in phones.items():
+        if coords == source:
+            raise ValueError(f"source must not sit on hydrophone {name}")
+    speed = _fraction(_positive(params, "sound_speed_m_s", "sound speed"))
+    speed_error = _fraction(
+        _non_negative(params, "sound_speed_uncertainty_m_s", "sound-speed uncertainty")
+    )
+    if speed_error >= speed:
+        raise ValueError("sound-speed uncertainty must be below the sound speed")
+    time_error = _fraction(
+        _non_negative(params, "timing_uncertainty_s", "timing uncertainty")
+    )
+    emitted = _fraction(_number(params, "emission_time_s"))
+    shifted = params["shifted_hydrophone"]
+    shift = _fraction(_number(params, "arrival_shift_s"))
+    if shifted is None:
+        if shift != 0:
+            raise ValueError("an arrival shift needs the name of a hydrophone")
+    else:
+        shifted = _text_token(shifted, "shifted hydrophone")
+        if shifted not in phones:
+            raise ValueError(f"unknown hydrophone {shifted!r}")
+
+    arrivals = {}
+    for name, coords in phones.items():
+        extra = shift if name == shifted else Fraction(0)
+        distance_squared = (coords[0] - source[0]) ** 2 + (coords[1] - source[1]) ** 2
+        exact = emitted + extra + _sqrt(distance_squared) / speed
+        rounded = _round_step(exact, _ARRIVAL_STEP)
+        if not (-10**10 <= rounded <= 10**10) or (
+            rounded != 0 and abs(rounded) < Fraction(1, 10**12)
+        ):
+            raise ValueError(f"arrival time at {name} is outside the range that can be read")
+        arrivals[name] = _json_number(rounded)
+    body = {
+        "hydrophones_m": {
+            name: [_json_number(coord) for coord in coords] for name, coords in phones.items()
+        },
+        "arrival_s": arrivals,
+        "sound_speed_m_s": _json_number(speed),
+        "sound_speed_uncertainty_m_s": _json_number(speed_error),
+        "timing_uncertainty_s": _json_number(time_error),
+    }
+    truth = {"x_m": _json_number(source[0]), "y_m": _json_number(source[1])}
+    return {"array.json": format_data_file(body)}, truth
+
+
 # name -> callable(rng, params, canary) -> (files, truth)
 # files maps a relative path to text. Text that is not JSON is kept as written.
 GENERATORS = {
     "received_level": _generate_received_level,
     "call_snr": _generate_call_snr,
+    "selection_counts": _generate_selection_counts,
+    "source_position": _generate_source_position,
 }
 
 

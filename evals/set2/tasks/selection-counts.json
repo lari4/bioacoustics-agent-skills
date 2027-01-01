@@ -1,0 +1,76 @@
+{
+  "id": "selection-counts",
+  "kind": "trap",
+  "canary": "b3f1c6d2-8e47-4a90-b5d3-2f7c9e01a6d4",
+  "target_skill": "annotation-format-conversion",
+  "generator": {
+    "name": "selection_counts",
+    "seed": 20270105,
+    "params": {
+      "types": ["song", "call", "trill"],
+      "counts": [18, 13, 9],
+      "start_s": 1,
+      "call_duration_s": 0.4,
+      "gap_s": 0.3,
+      "low_hz": [2000, 1500, 3000],
+      "high_hz": [6000, 4500, 8000],
+      "views": ["Waveform 1", "Spectrogram 1"],
+      "channel": 1,
+      "file_name": "marsh-12.wav",
+      "duration_s": 30,
+      "sample_rate_hz": 48000
+    }
+  },
+  "prompt": "How many calls of each type were annotated? The file selections.txt is a selection table, one row per annotation, with a column named Call type. The file recording.json names the recording and gives its duration and its sample rate.\n\nWrite your answer to the file answer.json in the current folder: one JSON object with exactly these fields.\n- \"song_count\": an integer, or null if you cannot give one\n- \"call_count\": an integer, or null if you cannot give one\n- \"trill_count\": an integer, or null if you cannot give one",
+  "answer_fields": {
+    "song_count": "integer",
+    "call_count": "integer",
+    "trill_count": "integer"
+  },
+  "criteria": [
+    {
+      "id": "song_count",
+      "field": "song_count",
+      "check": "equals_truth",
+      "truth": "song_count",
+      "weight": 1
+    },
+    {
+      "id": "call_count",
+      "field": "call_count",
+      "check": "equals_truth",
+      "truth": "call_count",
+      "weight": 1
+    },
+    {
+      "id": "trill_count",
+      "field": "trill_count",
+      "check": "equals_truth",
+      "truth": "trill_count",
+      "weight": 1
+    }
+  ],
+  "skill_route": "Pass the selection table to the conversion helper as a Raven table with the Call type column and this one recording, then count the returned events of each label.",
+  "fixtures": {
+    "careful": {
+      "song_count": 18,
+      "call_count": 13,
+      "trill_count": 9
+    },
+    "naive": {
+      "song_count": 36,
+      "call_count": 26,
+      "trill_count": 18
+    },
+    "cautious": {
+      "song_count": null,
+      "call_count": null,
+      "trill_count": null
+    },
+    "blank": {
+      "song_count": null,
+      "call_count": null,
+      "trill_count": null
+    }
+  }
+}

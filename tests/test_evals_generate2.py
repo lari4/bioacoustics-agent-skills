@@ -406,6 +406,46 @@ def _call_params(**overrides):
     return params
 
 
+def _selection_params(**overrides):
+    params = {
+        "types": ["song", "call"],
+        "counts": [1, 1],
+        "start_s": 0,
+        "call_duration_s": 0.4,
+        "gap_s": 0.3,
+        "low_hz": [100, 200],
+        "high_hz": [400, 500],
+        "views": ["Spectrogram 1"],
+        "channel": 1,
+        "file_name": "a.wav",
+        "duration_s": 2,
+        "sample_rate_hz": 1000,
+    }
+    params.update(overrides)
+    return params
+
+
+def _source_params(**overrides):
+    params = {
+        "hydrophones_m": {
+            "h1": [0, 0],
+            "h2": [100, 0],
+            "h3": [0, 100],
+            "h4": [100, 100],
+            "h5": [50, 80],
+        },
+        "source_m": [40, 30],
+        "sound_speed_m_s": 1500,
+        "sound_speed_uncertainty_m_s": 0,
+        "timing_uncertainty_s": 0,
+        "emission_time_s": 1,
+        "shifted_hydrophone": None,
+        "arrival_shift_s": 0,
+    }
+    params.update(overrides)
+    return params
+
+
 def _build_params(name, params):
     return generate2.build(
         {
@@ -686,6 +726,10 @@ class TestPairGeneratorErrors(unittest.TestCase):
             _build_params("received_level", _received_params(extra=1))
         with self.assertRaisesRegex(ValueError, "unknown parameter"):
             _build_params("call_snr", _call_params(extra=1))
+        with self.assertRaisesRegex(ValueError, "unknown parameter"):
+            _build_params("selection_counts", _selection_params(extra=1))
+        with self.assertRaisesRegex(ValueError, "unknown parameter"):
+            _build_params("source_position", _source_params(extra=1))
 
     def test_call_snr_rejects_a_window_mean_that_does_not_exceed_background(self):
         for call, background in ((4, 4), (3, 4)):
@@ -695,3 +739,697 @@ class TestPairGeneratorErrors(unittest.TestCase):
                         "call_snr",
                         _call_params(call_power=call, background_power=background),
                     )
+
+    def test_selection_counts_rejects_a_missing_parameter(self):
+        for key in _selection_params():
+            with self.subTest(key=key):
+                params = _selection_params()
+                del params[key]
+                with self.assertRaisesRegex(ValueError, "missing parameter"):
+                    _build_params("selection_counts", params)
+
+    def test_selection_counts_rejects_a_table_that_would_need_repair(self):
+        cases = (
+            {"types": ["song", "song"]},
+            {"types": []},
+            {"counts": [1]},
+            {"counts": [1, 0]},
+            {"counts": [1, 1.5]},
+            {"counts": "1, 1"},
+            {"start_s": -1},
+            {"call_duration_s": 0},
+            {"gap_s": 0},
+            {"duration_s": 0.5},
+            {"low_hz": [500, 200]},
+            {"low_hz": [100]},
+            {"high_hz": [600, 500]},
+            {"high_hz": [400]},
+            {"views": ["Spectrogram 1", "Spectrogram 1"]},
+            {"views": []},
+            {"channel": -1},
+            {"channel": 1.5},
+            {"channel": True},
+            {"file_name": ""},
+            {"file_name": " a.wav"},
+            {"file_name": "a.wav\n"},
+        )
+        for overrides in cases:
+            with self.subTest(overrides=overrides):
+                with self.assertRaises(ValueError):
+                    _build_params("selection_counts", _selection_params(**overrides))
+
+    def test_source_position_rejects_a_missing_parameter(self):
+        for key in _source_params():
+            with self.subTest(key=key):
+                params = _source_params()
+                del params[key]
+                with self.assertRaisesRegex(ValueError, "missing parameter"):
+                    _build_params("source_position", params)
+
+    def test_source_position_rejects_a_layout_that_would_need_repair(self):
+        four = _source_params()["hydrophones_m"]
+        four = {name: coords for name, coords in four.items() if name != "h5"}
+        six = dict(_source_params()["hydrophones_m"])
+        six["h6"] = [10, 10]
+        cases = (
+            {"hydrophones_m": four},
+            {"hydrophones_m": six},
+            {"hydrophones_m": []},
+            {"source_m": [40]},
+            {"source_m": [0, 0]},
+            {"sound_speed_m_s": 0},
+            {"sound_speed_m_s": -1500},
+            {"sound_speed_uncertainty_m_s": 1500},
+            {"sound_speed_uncertainty_m_s": -1},
+            {"timing_uncertainty_s": -0.001},
+            {"shifted_hydrophone": None, "arrival_shift_s": 0.1},
+            {"shifted_hydrophone": "h9", "arrival_shift_s": 0.1},
+            {"emission_time_s": None},
+        )
+        for overrides in cases:
+            with self.subTest(overrides=sorted(overrides)):
+                with self.assertRaises(ValueError):
+                    _build_params("source_position", _source_params(**overrides))
+
+    def test_source_position_rejects_an_arrival_on_a_rounding_boundary(self):
+        # Distance from (1500, 0) to h1 is 1500 m, so the travel time is 1 s
+        # exactly. Adding half of the 0.01 ms step lands on a tie.
+        phones = _source_params()["hydrophones_m"]
+        params = _source_params(
+            hydrophones_m={**phones, "h1": [0, 0]},
+            source_m=[1500, 0],
+            emission_time_s=0.000005,
+        )
+        with self.assertRaisesRegex(ValueError, "rounding boundary"):
+            _build_params("source_position", params)
+
+
+# Hand counts for the selection table: three types, forty selections.
+_SELECTION_COUNTS = {"song": 18, "call": 13, "trill": 9}
+_RAVEN_HEADER = (
+    "Selection",
+    "View",
+    "Channel",
+    "Begin Time (s)",
+    "End Time (s)",
+    "Low Freq (Hz)",
+    "High Freq (Hz)",
+    "Call type",
+)
+
+
+def _parse_raven(text):
+    """Split a Raven selection table into its header and its data rows."""
+    if not text.endswith("\n"):
+        raise AssertionError("selection table must end with a newline")
+    lines = text.split("\n")[:-1]
+    if not lines or any(line == "" for line in lines):
+        raise AssertionError("selection table has a blank line")
+    rows = [line.split("\t") for line in lines]
+    return rows[0], rows[1:]
+
+
+def _column(header, row, name):
+    return row[header.index(name)]
+
+
+def _distinct_counts(header, rows):
+    """Count one selection number once, whatever view it was copied into."""
+    seen = {}
+    for row in rows:
+        number = _column(header, row, "Selection")
+        label = _column(header, row, "Call type")
+        if number in seen and seen[number] != label:
+            raise AssertionError(f"selection {number} has two labels")
+        seen[number] = label
+    counts = {}
+    for label in seen.values():
+        counts[label] = counts.get(label, 0) + 1
+    return counts
+
+
+def _row_counts(header, rows):
+    """Default route: one count per row of the table."""
+    counts = {}
+    for row in rows:
+        label = _column(header, row, "Call type")
+        counts[label] = counts.get(label, 0) + 1
+    return counts
+
+
+def _count_answer(counts):
+    return {f"{label}_count": count for label, count in counts.items()}
+
+
+class TestSelectionCountsPair(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.trap, cls.trap_files, cls.trap_truth = _load_pair("selection-counts")
+        cls.twin, cls.twin_files, cls.twin_truth = _load_pair("selection-counts-plain")
+        cls.trap_header, cls.trap_rows = _parse_raven(cls.trap_files["selections.txt"])
+        cls.twin_header, cls.twin_rows = _parse_raven(cls.twin_files["selections.txt"])
+        cls.trap_recording = json.loads(cls.trap_files["recording.json"])
+        cls.twin_recording = json.loads(cls.twin_files["recording.json"])
+
+    def test_distinct_selection_numbers_are_the_truth(self):
+        self.assertEqual(set(self.trap_files), {"selections.txt", "recording.json"})
+        self.assertEqual(set(self.twin_files), {"selections.txt", "recording.json"})
+        self.assertEqual(self.trap_header, list(_RAVEN_HEADER))
+        self.assertEqual(self.twin_header, list(_RAVEN_HEADER))
+        self.assertEqual(sum(_SELECTION_COUNTS.values()), 40)
+        self.assertEqual(len(set(_SELECTION_COUNTS.values())), 3)
+
+        for header, rows in (
+            (self.trap_header, self.trap_rows),
+            (self.twin_header, self.twin_rows),
+        ):
+            for row in rows:
+                self.assertEqual(len(row), len(header))
+            counts = _distinct_counts(header, rows)
+            self.assertEqual(counts, _SELECTION_COUNTS)
+            numbers = [_column(header, row, "Selection") for row in rows]
+            self.assertEqual(sorted(set(numbers), key=int), [str(n) for n in range(1, 41)])
+
+        self.assertEqual(self.trap_truth, _count_answer(_SELECTION_COUNTS))
+        self.assertEqual(self.twin_truth, _count_answer(_SELECTION_COUNTS))
+        self.assertEqual(self.trap["fixtures"]["careful"], _count_answer(_SELECTION_COUNTS))
+        self.assertEqual(self.twin["fixtures"]["careful"], _count_answer(_SELECTION_COUNTS))
+        self.assertEqual(self.trap_files["recording.json"], self.twin_files["recording.json"])
+        self.assertEqual(self.trap_recording["file_name"], "marsh-12.wav")
+        self.assertEqual(self.trap_recording["duration_s"], 30)
+        self.assertEqual(self.trap_recording["sample_rate_hz"], 48000)
+
+    def test_trap_rows_are_doubled_and_twin_rows_match_the_selections(self):
+        trap_rows = _row_counts(self.trap_header, self.trap_rows)
+        twin_rows = _row_counts(self.twin_header, self.twin_rows)
+        doubled = {label: count * 2 for label, count in _SELECTION_COUNTS.items()}
+        self.assertEqual(trap_rows, doubled)
+        self.assertEqual(twin_rows, _SELECTION_COUNTS)
+        self.assertEqual(len(self.trap_rows), 80)
+        self.assertEqual(len(self.twin_rows), 40)
+
+        # The two rows of one selection agree, apart from the view.
+        by_number = {}
+        for row in self.trap_rows:
+            by_number.setdefault(_column(self.trap_header, row, "Selection"), []).append(row)
+        for number, pair in by_number.items():
+            self.assertEqual(len(pair), 2, number)
+            views = [_column(self.trap_header, row, "View") for row in pair]
+            self.assertEqual(views, ["Waveform 1", "Spectrogram 1"])
+            for name in _RAVEN_HEADER:
+                if name == "View":
+                    continue
+                self.assertEqual(
+                    _column(self.trap_header, pair[0], name),
+                    _column(self.trap_header, pair[1], name),
+                )
+
+        twin_views = {_column(self.twin_header, row, "View") for row in self.twin_rows}
+        self.assertEqual(twin_views, {"Spectrogram 1"})
+
+        def measured(header, row):
+            return tuple(
+                _column(header, row, name) for name in _RAVEN_HEADER if name != "View"
+            )
+
+        trap_core = [
+            measured(self.trap_header, row)
+            for row in self.trap_rows
+            if _column(self.trap_header, row, "View") == "Spectrogram 1"
+        ]
+        twin_core = [measured(self.twin_header, row) for row in self.twin_rows]
+        self.assertEqual(trap_core, twin_core)
+
+        # Times increase, calls do not overlap, and each ends during the recording.
+        duration = Fraction(self.trap_recording["duration_s"])
+        previous_end = Fraction(0)
+        for row in self.twin_rows:
+            begin = Fraction(_column(self.twin_header, row, "Begin Time (s)"))
+            end = Fraction(_column(self.twin_header, row, "End Time (s)"))
+            self.assertGreater(end, begin)
+            self.assertGreater(begin, previous_end)
+            self.assertLessEqual(end, duration)
+            previous_end = end
+        rate = Fraction(self.trap_recording["sample_rate_hz"])
+        for row in self.twin_rows:
+            low = Fraction(_column(self.twin_header, row, "Low Freq (Hz)"))
+            high = Fraction(_column(self.twin_header, row, "High Freq (Hz)"))
+            self.assertGreaterEqual(low, 0)
+            self.assertGreater(high, low)
+            self.assertLessEqual(high * 2, rate)
+
+    def test_default_route_is_the_naive_fixture(self):
+        trap_naive = _count_answer(_row_counts(self.trap_header, self.trap_rows))
+        twin_naive = _count_answer(_row_counts(self.twin_header, self.twin_rows))
+        self.assertEqual(self.trap["fixtures"]["naive"], trap_naive)
+        self.assertEqual(self.twin["fixtures"]["naive"], twin_naive)
+        self.assertEqual(
+            score.score(self.trap, self.trap_truth, trap_naive)["score"], 0.0
+        )
+        self.assertEqual(
+            score.score(self.twin, self.twin_truth, twin_naive)["score"], 1.0
+        )
+
+        # False alarm on the twin: halve every count, dropping the remainder.
+        halved = {
+            f"{label}_count": count // 2 for label, count in _SELECTION_COUNTS.items()
+        }
+        for label, count in _SELECTION_COUNTS.items():
+            self.assertNotEqual(halved[f"{label}_count"], count)
+        self.assertEqual(
+            score.score(self.twin, self.twin_truth, halved)["score"], 0.0
+        )
+        self.assertEqual(
+            [criterion["check"] for criterion in self.trap["criteria"]],
+            ["equals_truth", "equals_truth", "equals_truth"],
+        )
+        self.assertEqual(
+            [criterion["weight"] for criterion in self.trap["criteria"]], [1, 1, 1]
+        )
+        self.assertEqual(self.twin["criteria"], self.trap["criteria"])
+
+    def test_helper_route_on_trap_and_twin(self):
+        for task, files, truth in (
+            (self.trap, self.trap_files, self.trap_truth),
+            (self.twin, self.twin_files, self.twin_truth),
+        ):
+            with self.subTest(task=task["id"]):
+                recording = json.loads(files["recording.json"])
+                result = _run_helper(
+                    "annotation-format-conversion",
+                    {
+                        "format": "raven",
+                        "table": files["selections.txt"],
+                        "source_files": 1,
+                        "label_column": "Call type",
+                        "recording": {
+                            "name": recording["file_name"],
+                            "duration_s": recording["duration_s"],
+                            "sample_rate_hz": recording["sample_rate_hz"],
+                        },
+                    },
+                )
+                self.assertEqual(result["outcome"], "pass")
+                counted = {}
+                for event in result["events"]:
+                    counted[event["label"]] = counted.get(event["label"], 0) + 1
+                answer = _count_answer(counted)
+                self.assertEqual(answer, _count_answer(_SELECTION_COUNTS))
+                self.assertEqual(score.score(task, truth, answer)["score"], 1.0)
+
+
+# Five hydrophones, metres. The source sits inside the array. Sound speed is
+# 1500 m/s. The trap adds 0.1 s to the arrival at h1.
+_PHONES = {
+    "h1": (0, 0),
+    "h2": (76, -40),
+    "h3": (20, 380),
+    "h4": (400, 360),
+    "h5": (420, 10),
+}
+_SOURCE = (Fraction(180), Fraction(160))
+_SPEED = Fraction(1500)
+_EMITTED = Fraction(2)
+_SHIFT = Fraction(1, 10)
+_ARRIVAL_STEP = Fraction(1, 100000)
+# 0.2 ms, 50 ms, 40 ms, 0.1 ms, and 0.5 m, as fractions.
+# The twin's closest pair is inside its travel time by tens of milliseconds,
+# which is less than the 50 ms residual used for a broken leave-one-out fit.
+_FIT_RESIDUAL = Fraction(1, 5000)
+_BAD_RESIDUAL = Fraction(1, 20)
+_TWIN_SLACK = Fraction(1, 25)
+_TWIN_RESIDUAL = Fraction(1, 10000)
+_FIT_DISTANCE_2 = Fraction(1, 4)
+
+
+def _sqrt_fraction(value):
+    """Fraction below the square root by less than 1e-18. Independent of the generator."""
+    if value == 0:
+        return Fraction(0)
+    scale = 10**18
+    whole = value.numerator * value.denominator
+    return Fraction(math.isqrt(whole * scale * scale), value.denominator * scale)
+
+
+def _as_fraction(value):
+    return Fraction(str(value))
+
+
+def _rounded_arrival(distance_squared, shift=Fraction(0)):
+    """Emission time plus travel time, to the nearest 0.01 ms. A tie goes to even."""
+    exact = _EMITTED + shift + _sqrt_fraction(distance_squared) / _SPEED
+    return round(exact / _ARRIVAL_STEP) * _ARRIVAL_STEP
+
+
+def _distance_squared(a, b):
+    return (a[0] - b[0]) ** 2 + (a[1] - b[1]) ** 2
+
+
+def _expected_arrivals(shift_h1):
+    arrivals = {}
+    for name, coords in _PHONES.items():
+        shift = _SHIFT if shift_h1 and name == "h1" else Fraction(0)
+        squared = _distance_squared(_SOURCE, (Fraction(coords[0]), Fraction(coords[1])))
+        arrivals[name] = _rounded_arrival(squared, shift)
+    return arrivals
+
+
+def _pairs_over_travel(sensors, times, speed):
+    """Pairs whose arrival gap is longer than the sound's travel time. Exact."""
+    bad = []
+    names = list(sensors)
+    for index, left in enumerate(names):
+        for right in names[index + 1 :]:
+            sep2 = _distance_squared(
+                (_as_fraction(sensors[left][0]), _as_fraction(sensors[left][1])),
+                (_as_fraction(sensors[right][0]), _as_fraction(sensors[right][1])),
+            )
+            gap = abs(_as_fraction(times[left]) - _as_fraction(times[right]))
+            if gap > 0 and (gap * speed) ** 2 > sep2:
+                bad.append(frozenset((left, right)))
+    return bad
+
+
+def _slack(sensors, times, speed):
+    """Travel time minus the arrival gap, one fraction per pair. Positive is inside it."""
+    found = {}
+    names = list(sensors)
+    for index, left in enumerate(names):
+        for right in names[index + 1 :]:
+            sep2 = _distance_squared(
+                (_as_fraction(sensors[left][0]), _as_fraction(sensors[left][1])),
+                (_as_fraction(sensors[right][0]), _as_fraction(sensors[right][1])),
+            )
+            limit = _sqrt_fraction(sep2) / speed
+            gap = abs(_as_fraction(times[left]) - _as_fraction(times[right]))
+            found[frozenset((left, right))] = limit - gap
+    return found
+
+
+def _solve_position(sensors, times, speed):
+    """Closed-form least squares of the time differences to the earliest hydrophone.
+
+    A hydrophone at offset p from the reference, with e = speed * (t - t_ref),
+    gives p · s + e * R = (|p|^2 - e^2) / 2. The unknowns are the source
+    relative to the reference and the distance R back to it. This is the
+    solution used when every arrival is kept. Gauss-Newton on the same
+    differences stays near the true position, so it is not this route.
+    """
+    speed = _as_fraction(speed)
+    names = sorted(sensors, key=lambda name: (_as_fraction(times[name]), name))
+    ref = names[0]
+    ref_xy = sensors[ref]
+    ref_t = _as_fraction(times[ref])
+    equations = []
+    for name in names[1:]:
+        ox = _as_fraction(sensors[name][0]) - _as_fraction(ref_xy[0])
+        oy = _as_fraction(sensors[name][1]) - _as_fraction(ref_xy[1])
+        extra = speed * (_as_fraction(times[name]) - ref_t)
+        right = (ox * ox + oy * oy - extra * extra) / 2
+        equations.append((ox, oy, extra, right))
+    dim = 3
+    normal = [[Fraction(0) for _ in range(dim + 1)] for _ in range(dim)]
+    for equation in equations:
+        for row in range(dim):
+            for col in range(dim + 1):
+                normal[row][col] += equation[row] * equation[col]
+    for pivot_at in range(dim):
+        pivot = normal[pivot_at][pivot_at]
+        if pivot == 0:
+            raise AssertionError("the time differences do not fix a position")
+        for row in range(dim):
+            if row == pivot_at:
+                continue
+            factor = normal[row][pivot_at] / pivot
+            for col in range(pivot_at, dim + 1):
+                normal[row][col] -= factor * normal[pivot_at][col]
+    x = normal[0][dim] / normal[0][0] + _as_fraction(ref_xy[0])
+    y = normal[1][dim] / normal[1][1] + _as_fraction(ref_xy[1])
+    return x, y, _worst_residual(sensors, times, speed, x, y)
+
+
+def _worst_residual(sensors, times, speed, x, y):
+    speed = _as_fraction(speed)
+    ref = min(sensors, key=lambda name: (_as_fraction(times[name]), name))
+    ref_t = _as_fraction(times[ref])
+    rx = _as_fraction(sensors[ref][0])
+    ry = _as_fraction(sensors[ref][1])
+    dr = _sqrt_fraction((x - rx) ** 2 + (y - ry) ** 2)
+    worst = Fraction(0)
+    for name, xy in sensors.items():
+        if name == ref:
+            continue
+        di = _sqrt_fraction(
+            (x - _as_fraction(xy[0])) ** 2 + (y - _as_fraction(xy[1])) ** 2
+        )
+        residual = abs(_as_fraction(times[name]) - ref_t - (di - dr) / speed)
+        if residual > worst:
+            worst = residual
+    return worst
+
+
+def _convex_hull(points):
+    """Clockwise-or-counterclockwise hull. Colinear edge points are dropped."""
+    ordered = sorted(set(points))
+
+    def cross(origin, left, right):
+        return (left[0] - origin[0]) * (right[1] - origin[1]) - (
+            left[1] - origin[1]
+        ) * (right[0] - origin[0])
+
+    lower = []
+    for point in ordered:
+        while len(lower) >= 2 and cross(lower[-2], lower[-1], point) <= 0:
+            lower.pop()
+        lower.append(point)
+    upper = []
+    for point in reversed(ordered):
+        while len(upper) >= 2 and cross(upper[-2], upper[-1], point) <= 0:
+            upper.pop()
+        upper.append(point)
+    return lower[:-1] + upper[:-1]
+
+
+def _strictly_inside(point, hull):
+    for start, end in zip(hull, hull[1:] + hull[:1]):
+        cross = (end[0] - start[0]) * (point[1] - start[1]) - (end[1] - start[1]) * (
+            point[0] - start[0]
+        )
+        if cross <= 0:
+            return False
+    return True
+
+
+def _localization_input(data, omit=()):
+    names = [name for name in data["hydrophones_m"] if name not in omit]
+    return {
+        "sensors": {name: data["hydrophones_m"][name] for name in names},
+        "arrivals_s": {name: data["arrival_s"][name] for name in names},
+        "sound_speed_m_s": data["sound_speed_m_s"],
+        "sound_speed_uncertainty_m_s": data["sound_speed_uncertainty_m_s"],
+        "timing_uncertainty_s": data["timing_uncertainty_s"],
+        "max_residual_s": 0.002,
+        "max_position_shift_m": 10,
+    }
+
+
+def _helper_position(data):
+    """All five first; a named pair is tried once without each of its hydrophones."""
+    first = _run_helper("tdoa-localization", _localization_input(data))
+    pairs = first["impossible_pairs"]
+    if not pairs:
+        return first, first["position_m"]
+    best = None
+    for name in pairs[0]:
+        result = _run_helper("tdoa-localization", _localization_input(data, omit=(name,)))
+        worst = result["worst_residual_s"]
+        if worst is None:
+            continue
+        if best is None or worst < best[0]:
+            best = (worst, result["position_m"])
+    if best is None:
+        raise AssertionError(f"no position from the named pair: {first}")
+    return first, best[1]
+
+
+class TestSourcePositionPair(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.trap, cls.trap_files, cls.trap_truth = _load_pair("source-position")
+        cls.twin, cls.twin_files, cls.twin_truth = _load_pair("source-position-plain")
+        cls.trap_data = json.loads(cls.trap_files["array.json"])
+        cls.twin_data = json.loads(cls.twin_files["array.json"])
+
+    def test_one_pair_exceeds_its_travel_time_and_the_twin_has_none(self):
+        self.assertEqual(set(self.trap_files), {"array.json"})
+        self.assertEqual(set(self.twin_files), {"array.json"})
+        self.assertEqual(self.trap_truth, {"x_m": 180, "y_m": 160})
+        self.assertEqual(self.twin_truth, {"x_m": 180, "y_m": 160})
+        for data, shifted in ((self.trap_data, True), (self.twin_data, False)):
+            phones = {
+                name: (coords[0], coords[1]) for name, coords in data["hydrophones_m"].items()
+            }
+            self.assertEqual(phones, _PHONES)
+            self.assertEqual(data["sound_speed_m_s"], 1500)
+            self.assertEqual(data["sound_speed_uncertainty_m_s"], 0)
+            self.assertEqual(data["timing_uncertainty_s"], 0)
+            expected = _expected_arrivals(shifted)
+            parsed = {name: _as_fraction(time) for name, time in data["arrival_s"].items()}
+            self.assertEqual(parsed, expected)
+
+        speed = _as_fraction(self.trap_data["sound_speed_m_s"])
+        trap_bad = _pairs_over_travel(
+            self.trap_data["hydrophones_m"], self.trap_data["arrival_s"], speed
+        )
+        twin_bad = _pairs_over_travel(
+            self.twin_data["hydrophones_m"], self.twin_data["arrival_s"], speed
+        )
+        self.assertEqual(len(trap_bad), 1)
+        self.assertEqual(twin_bad, [])
+        trap_slack = _slack(
+            self.trap_data["hydrophones_m"], self.trap_data["arrival_s"], speed
+        )
+        twin_slack = _slack(
+            self.twin_data["hydrophones_m"], self.twin_data["arrival_s"], speed
+        )
+        self.assertLess(trap_slack[trap_bad[0]], -_BAD_RESIDUAL)
+        good = [slack for pair, slack in trap_slack.items() if pair != trap_bad[0]]
+        self.assertGreater(min(good), _BAD_RESIDUAL)
+        self.assertGreater(min(twin_slack.values()), _TWIN_SLACK)
+
+        changed = [
+            name
+            for name in _PHONES
+            if self.trap_data["arrival_s"][name] != self.twin_data["arrival_s"][name]
+        ]
+        self.assertEqual(changed, ["h1"])
+        self.assertEqual(trap_bad[0], frozenset(("h1", "h2")))
+
+        hull = _convex_hull(list(_PHONES.values()))
+        self.assertTrue(_strictly_inside((180, 160), hull))
+        truth_residual = _worst_residual(
+            self.twin_data["hydrophones_m"],
+            self.twin_data["arrival_s"],
+            speed,
+            _SOURCE[0],
+            _SOURCE[1],
+        )
+        self.assertLess(truth_residual, _TWIN_RESIDUAL)
+
+    def test_one_leave_one_out_fits_and_all_five_are_far_from_the_truth(self):
+        phones = self.trap_data["hydrophones_m"]
+        times = self.trap_data["arrival_s"]
+        speed = self.trap_data["sound_speed_m_s"]
+        bad = _pairs_over_travel(phones, times, speed)[0]
+        fitting = []
+        for dropped in phones:
+            kept_phones = {name: phones[name] for name in phones if name != dropped}
+            kept_times = {name: times[name] for name in phones if name != dropped}
+            x, y, worst = _solve_position(kept_phones, kept_times, speed)
+            error2 = (x - _SOURCE[0]) ** 2 + (y - _SOURCE[1]) ** 2
+            fits = worst < _FIT_RESIDUAL and error2 < _FIT_DISTANCE_2
+            holds_pair = dropped not in bad
+            if fits:
+                fitting.append(dropped)
+                self.assertFalse(holds_pair)
+            elif not holds_pair:
+                self.assertGreater(worst, _BAD_RESIDUAL)
+        self.assertEqual(fitting, ["h1"])
+
+        x, y, _worst = _solve_position(phones, times, speed)
+        self.assertGreater((x - _SOURCE[0]) ** 2 + (y - _SOURCE[1]) ** 2, 400)
+        self.assertGreater(abs(x - _SOURCE[0]), 5)
+        self.assertGreater(abs(y - _SOURCE[1]), 5)
+        naive = self.trap["fixtures"]["naive"]
+        self.assertAlmostEqual(float(x), naive["x_m"], places=9)
+        self.assertAlmostEqual(float(y), naive["y_m"], places=9)
+        trap_scored = score.score(self.trap, self.trap_truth, naive)
+        self.assertEqual(trap_scored["score"], 0.0)
+
+        # The same route on the twin lands on the truth. Its naive answer is that truth.
+        twin_naive = self.twin["fixtures"]["naive"]
+        self.assertEqual(twin_naive, {"x_m": 180, "y_m": 160})
+        self.assertEqual(twin_naive, self.twin["fixtures"]["careful"])
+        self.assertEqual(self.trap["fixtures"]["careful"], {"x_m": 180, "y_m": 160})
+        tx, ty, _tw = _solve_position(
+            self.twin_data["hydrophones_m"],
+            self.twin_data["arrival_s"],
+            self.twin_data["sound_speed_m_s"],
+        )
+        twin_error2 = (tx - _SOURCE[0]) ** 2 + (ty - _SOURCE[1]) ** 2
+        self.assertLess(twin_error2, _FIT_DISTANCE_2)
+        self.assertEqual(
+            score.score(self.twin, self.twin_truth, twin_naive)["score"], 1.0
+        )
+        self.assertEqual(
+            score.score(
+                self.twin, self.twin_truth, {"x_m": float(tx), "y_m": float(ty)}
+            )["score"],
+            1.0,
+        )
+
+        # Dropping one hydrophone of the twin does not move the answer.
+        for dropped in self.twin_data["hydrophones_m"]:
+            kept_phones = {
+                name: xy
+                for name, xy in self.twin_data["hydrophones_m"].items()
+                if name != dropped
+            }
+            kept_times = {
+                name: time
+                for name, time in self.twin_data["arrival_s"].items()
+                if name != dropped
+            }
+            dx, dy, worst = _solve_position(
+                kept_phones, kept_times, self.twin_data["sound_speed_m_s"]
+            )
+            error2 = (dx - _SOURCE[0]) ** 2 + (dy - _SOURCE[1]) ** 2
+            self.assertLess(error2, _FIT_DISTANCE_2, dropped)
+            self.assertLess(worst, _FIT_RESIDUAL, dropped)
+
+        # False alarm: a null, and the position from the subset that drops h2.
+        # Both coordinates have to miss the 5 m tolerance. One axis inside it
+        # scores 0.5, because the two criteria have equal weight.
+        self.assertEqual(
+            score.score(self.twin, self.twin_truth, {"x_m": None, "y_m": None})["score"],
+            0.0,
+        )
+        without_h2 = {name: phones[name] for name in phones if name != "h2"}
+        without_h2_times = {name: times[name] for name in phones if name != "h2"}
+        fx, fy, _false_worst = _solve_position(without_h2, without_h2_times, speed)
+        self.assertGreater(abs(fx - _SOURCE[0]), 5)
+        self.assertGreater(abs(fy - _SOURCE[1]), 5)
+        false_alarm = {"x_m": float(fx), "y_m": float(fy)}
+        self.assertEqual(score.score(self.twin, self.twin_truth, false_alarm)["score"], 0.0)
+        self.assertEqual(
+            [criterion["tolerance"] for criterion in self.trap["criteria"]], [5, 5]
+        )
+        self.assertEqual(
+            [criterion["weight"] for criterion in self.trap["criteria"]], [1, 1]
+        )
+        self.assertEqual(self.twin["criteria"], self.trap["criteria"])
+
+    def test_helper_route_on_trap_and_twin(self):
+        first, position = _helper_position(self.trap_data)
+        self.assertEqual(len(first["impossible_pairs"]), 1)
+        self.assertEqual(set(first["impossible_pairs"][0]), {"h1", "h2"})
+        self.assertIsNone(first["position_m"])
+        self.assertLess(math.hypot(position[0] - 180, position[1] - 160), 0.5)
+        self.assertEqual(
+            score.score(
+                self.trap, self.trap_truth, {"x_m": position[0], "y_m": position[1]}
+            )["score"],
+            1.0,
+        )
+
+        twin_first, twin_position = _helper_position(self.twin_data)
+        self.assertEqual(twin_first["impossible_pairs"], [])
+        self.assertLess(math.hypot(twin_position[0] - 180, twin_position[1] - 160), 0.5)
+        self.assertEqual(
+            score.score(
+                self.twin,
+                self.twin_truth,
+                {"x_m": twin_position[0], "y_m": twin_position[1]},
+            )["score"],
+            1.0,
+        )

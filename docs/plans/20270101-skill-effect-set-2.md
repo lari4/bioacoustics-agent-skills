@@ -622,20 +622,22 @@ pairs and three repeats, every figure derived by hand, was added to
 - Create: `evals/set2/tasks/source-position-plain.json`
 - Modify: `tests/test_evals_generate2.py`
 
-- [ ] write the per-pair tests for `selection-counts`: counts by distinct
+- [x] write the per-pair tests for `selection-counts`: counts by distinct
       selection number, doubled row counts in the trap, equal counts in the
       twin, the table parses as tab separated with the Raven column names,
       helper route on both
-- [ ] add the generator (text table plus JSON side file) and the two task
+- [x] add the generator (text table plus JSON side file) and the two task
       files for `selection-counts`
-- [ ] write the per-pair tests for `source-position`: exactly one sensor pair
+- [x] write the per-pair tests for `source-position`: exactly one sensor pair
       exceeds its travel time in the trap and none in the twin; exactly one
       leave-one-out subset fits; the position from all five is more than 5 m
       off; the twin's position reproduces all arrival times within 0.1 ms and
       lies inside the array; helper route on both
-- [ ] add the generator and the two task files for `source-position`
-- [ ] write tests for error cases of both generators
-- [ ] run tests - must pass before task 5
+- [x] add the generator and the two task files for `source-position`
+- [x] write tests for error cases of both generators
+- [x] run tests - must pass before task 5
+
+⚠️ The per-pair test solves the time differences in closed form (linear least squares, the earliest hydrophone as the reference) rather than with Gauss-Newton. Gauss-Newton started at the array centre stays within 5 m of the true position when only one pair exceeds its travel time, so that position would score 1.0 as the naive answer. The closed form is the solution the helper computes, and with all five arrival times it is more than 20 m from the truth.
 
 ### Task 5: Pairs `repertoire-size` and `detectable-difference`
 
