@@ -637,7 +637,18 @@ pairs and three repeats, every figure derived by hand, was added to
 - [x] write tests for error cases of both generators
 - [x] run tests - must pass before task 5
 
-⚠️ The per-pair test solves the time differences in closed form (linear least squares, the earliest hydrophone as the reference) rather than with Gauss-Newton. Gauss-Newton started at the array centre stays within 5 m of the true position when only one pair exceeds its travel time, so that position would score 1.0 as the naive answer. The closed form is the solution the helper computes, and with all five arrival times it is more than 20 m from the truth.
+⚠️ The per-pair test solves the time differences in closed form (linear
+least squares, the earliest hydrophone as the reference), the solution the
+helper computes. With all five arrival times it is more than 20 m from the
+truth.
+
+➕ Review of Task 4 (orchestrating session): the prompt of `selection-counts`
+said "one row per annotation", which is false in the trap; it now says that
+the table was exported from Raven Pro. A test was added that fits a position
+to all five arrival times by nonlinear least squares in five formulations
+(unknown emission time, and time differences to each hydrophone in turn);
+every one of them is more than 20 m from the truth and more than 5 m off on
+both axes, so the default route fails whichever solver an agent writes.
 
 ### Task 5: Pairs `repertoire-size` and `detectable-difference`
 

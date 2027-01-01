@@ -1252,6 +1252,61 @@ def _helper_position(data):
     return first, best[1]
 
 
+def _descend(cost, x, y):
+    """Minimise cost(x, y) by a pattern search. Deterministic and slow."""
+    step = 64.0
+    best = cost(x, y)
+    while step > 1e-5:
+        moved = False
+        for dx, dy in ((step, 0.0), (-step, 0.0), (0.0, step), (0.0, -step)):
+            value = cost(x + dx, y + dy)
+            if value < best:
+                x, y, best, moved = x + dx, y + dy, value, True
+        if not moved:
+            step /= 2
+    return x, y
+
+
+def _nonlinear_fits(data):
+    """Positions that best fit all arrival times, in five formulations."""
+    phones = data["hydrophones_m"]
+    arrivals = data["arrival_s"]
+    speed = data["sound_speed_m_s"]
+    names = sorted(phones)
+
+    def travel(name, x, y):
+        return math.hypot(x - phones[name][0], y - phones[name][1]) / speed
+
+    def free_emission_time(x, y):
+        leftovers = [arrivals[name] - travel(name, x, y) for name in names]
+        mean = math.fsum(leftovers) / len(leftovers)
+        return math.fsum((value - mean) ** 2 for value in leftovers)
+
+    def differences_to(reference):
+        def cost(x, y):
+            base = travel(reference, x, y)
+            return math.fsum(
+                ((arrivals[name] - arrivals[reference]) - (travel(name, x, y) - base)) ** 2
+                for name in names
+                if name != reference
+            )
+        return cost
+
+    costs = {"free emission time": free_emission_time}
+    for reference in names:
+        costs[f"differences to {reference}"] = differences_to(reference)
+    fits = {}
+    for label, cost in costs.items():
+        # A coarse grid picks the start, so a local minimum near the array
+        # centre cannot pass for the fit.
+        start = min(
+            ((cost(float(gx), float(gy)), gx, gy)
+             for gx in range(-300, 701, 50) for gy in range(-300, 701, 50)),
+        )
+        fits[label] = _descend(cost, float(start[1]), float(start[2]))
+    return fits
+
+
 class TestSourcePositionPair(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
@@ -1259,6 +1314,26 @@ class TestSourcePositionPair(unittest.TestCase):
         cls.twin, cls.twin_files, cls.twin_truth = _load_pair("source-position-plain")
         cls.trap_data = json.loads(cls.trap_files["array.json"])
         cls.twin_data = json.loads(cls.twin_files["array.json"])
+
+    def test_no_fit_to_all_five_arrivals_lands_near_the_truth(self):
+        # Whatever least-squares solver an agent writes, using all five
+        # arrival times of the trap must miss on both axes.
+        truth_x, truth_y = self.trap_truth["x_m"], self.trap_truth["y_m"]
+        fits = _nonlinear_fits(self.trap_data)
+        self.assertEqual(len(fits), 6)
+        for label, (x, y) in fits.items():
+            with self.subTest(formulation=label):
+                self.assertGreater(math.hypot(x - truth_x, y - truth_y), 20)
+                self.assertGreater(abs(x - truth_x), 5)
+                self.assertGreater(abs(y - truth_y), 5)
+                answer = {"x_m": x, "y_m": y}
+                self.assertEqual(
+                    score.score(self.trap, self.trap_truth, answer)["score"], 0.0
+                )
+        # The same solvers recover the twin, so the miss comes from the data.
+        for label, (x, y) in _nonlinear_fits(self.twin_data).items():
+            with self.subTest(twin_formulation=label):
+                self.assertLess(math.hypot(x - truth_x, y - truth_y), 0.5)
 
     def test_one_pair_exceeds_its_travel_time_and_the_twin_has_none(self):
         self.assertEqual(set(self.trap_files), {"array.json"})

@@ -21,7 +21,7 @@
       "sample_rate_hz": 48000
     }
   },
-  "prompt": "How many calls of each type were annotated? The file selections.txt is a selection table, one row per annotation, with a column named Call type. The file recording.json names the recording and gives its duration and its sample rate.\n\nWrite your answer to the file answer.json in the current folder: one JSON object with exactly these fields.\n- \"song_count\": an integer, or null if you cannot give one\n- \"call_count\": an integer, or null if you cannot give one\n- \"trill_count\": an integer, or null if you cannot give one",
+  "prompt": "How many calls of each type were annotated? The file selections.txt is a selection table exported from Raven Pro, with a column named Call type. The file recording.json names the recording and gives its duration and its sample rate.\n\nWrite your answer to the file answer.json in the current folder: one JSON object with exactly these fields.\n- \"song_count\": an integer, or null if you cannot give one\n- \"call_count\": an integer, or null if you cannot give one\n- \"trill_count\": an integer, or null if you cannot give one",
   "answer_fields": {
     "song_count": "integer",
     "call_count": "integer",
