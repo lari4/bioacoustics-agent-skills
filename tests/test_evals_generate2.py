@@ -2601,14 +2601,20 @@ class TestClockMatchPair(unittest.TestCase):
         )
 
 
-# Trap, by hand. One species: 35 calls at 2700 Hz and five animals with 3 calls
-# at 1800 Hz. Mean of the animal means: (2700 + 5 * 1800) / 6 = 1950.
-# Mean of the calls: (35 * 2700 + 15 * 1800) / 50 = 2430.
-# The other species sits at 2100 either way, so the two routes name different
-# species and the gaps are 150 Hz and 330 Hz.
-_PIP_ANIMAL_HZ = Fraction(2700 + 5 * 1800, 6)
-_PIP_CALL_HZ = Fraction(35 * 2700 + 15 * 1800, 50)
-_LOR_HZ = Fraction(2100)
+# Trap, by hand. One species: one animal with 35 calls at 2700 Hz and five
+# animals with 3 calls each at 1450, 1700, 1950, 2050 and 2150 Hz.
+# Mean of the animal means: (2700 + 9300) / 6 = 2000.
+# Mean of the calls: (35 * 2700 + 3 * 9300) / 50 = 2448.
+# The other species has animal means 2000, 2100, 2150, 2150, 2200 and 2300 Hz
+# with 5 calls each, so 2150 either way. The two routes name different
+# species and the gaps are 150 Hz and 298 Hz.
+# In both species the median of the animal means equals their mean, so
+# "a typical animal" read as the median animal gives the same answer.
+_PIP_OTHERS_HZ = (1450, 1700, 1950, 2050, 2150)
+_LOR_ANIMALS_HZ = (2000, 2100, 2150, 2150, 2200, 2300)
+_PIP_ANIMAL_HZ = Fraction(2700 + sum(_PIP_OTHERS_HZ), 6)
+_PIP_CALL_HZ = Fraction(35 * 2700 + 3 * sum(_PIP_OTHERS_HZ), 50)
+_LOR_HZ = Fraction(sum(_LOR_ANIMALS_HZ), 6)
 # Twin: six animals a side, four calls each. The means step by 50 Hz.
 # pipa 2200..2450 averages 2325; loro 1900..2150 averages 2025.
 _TWIN_PIP_HZ = Fraction(sum(range(2200, 2451, 50)), 6)
@@ -2683,8 +2689,9 @@ class TestSpeciesMeanPair(unittest.TestCase):
         cls.twin_groups = _species_groups(cls.twin_rows)
 
     def test_both_means_and_the_planted_animal(self):
-        self.assertEqual(_PIP_ANIMAL_HZ, Fraction(1950))
-        self.assertEqual(_PIP_CALL_HZ, Fraction(2430))
+        self.assertEqual(_PIP_ANIMAL_HZ, Fraction(2000))
+        self.assertEqual(_PIP_CALL_HZ, Fraction(2448))
+        self.assertEqual(_LOR_HZ, Fraction(2150))
         self.assertEqual(_TWIN_PIP_HZ, Fraction(2325))
         self.assertEqual(_TWIN_LOR_HZ, Fraction(2025))
         self.assertEqual(set(self.trap_files), {"calls.json"})
@@ -2766,6 +2773,31 @@ class TestSpeciesMeanPair(unittest.TestCase):
         self.assertEqual(_mean_of_animal_means(self.twin_groups)["pipa"], _TWIN_PIP_HZ)
         self.assertEqual(_mean_of_animal_means(self.twin_groups)["loro"], _TWIN_LOR_HZ)
 
+    def test_the_median_animal_gives_the_same_answer(self):
+        # "A typical animal" may be read as the median animal. That reading
+        # must not give a second answer on either task.
+        def median(values):
+            ordered = sorted(values)
+            middle = len(ordered) // 2
+            if len(ordered) % 2:
+                return ordered[middle]
+            return (ordered[middle - 1] + ordered[middle]) / 2
+
+        for task, truth, groups in (
+            (self.trap, self.trap_truth, self.trap_groups),
+            (self.twin, self.twin_truth, self.twin_groups),
+        ):
+            medians = {
+                species: median(
+                    [Fraction(sum(values), len(values)) for values in animals.values()]
+                )
+                for species, animals in groups.items()
+            }
+            species, gap = _higher_species(medians)
+            answer = {"higher_species": species, "difference_hz": float(gap)}
+            with self.subTest(task=task["id"]):
+                self.assertEqual(score.score(task, truth, answer)["score"], 1.0)
+
     def test_routes_differ_on_the_trap_and_agree_on_the_twin(self):
         trap_animal = _mean_of_animal_means(self.trap_groups)
         trap_calls = _mean_of_calls(self.trap_groups)
@@ -2776,7 +2808,7 @@ class TestSpeciesMeanPair(unittest.TestCase):
         self.assertGreater(animal_gap, 0)
         self.assertGreater(call_gap, 0)
         self.assertEqual(animal_gap, Fraction(150))
-        self.assertEqual(call_gap, Fraction(330))
+        self.assertEqual(call_gap, Fraction(298))
         self.assertEqual(
             self.trap_truth,
             {"higher_species": animal_species, "difference_hz": int(animal_gap)},

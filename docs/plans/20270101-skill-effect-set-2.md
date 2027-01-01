@@ -694,6 +694,13 @@ both axes, so the default route fails whichever solver an agent writes.
 - [x] write tests for error cases of both generators
 - [x] run tests - must pass before task 7
 
+➕ Review of Task 6 (orchestrating session): in the first version of the
+`species-mean` trap five animals sat at 1800 Hz and one at 2700 Hz, so "a
+typical animal" read as the median animal gave 300 Hz and not 150 Hz. The
+animal means are now spread so that the median of the animal means equals
+their mean in both species (trap: 2000 Hz and 2150 Hz; gaps 150 Hz by animal
+and 298 Hz by call). A test scores the median reading 1.0 on both tasks.
+
 ### Task 7: Pairs `transition-rate` and `label-agreement`, and the set checks
 
 **Files:**

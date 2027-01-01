@@ -10,17 +10,17 @@
       "spread_hz": 20,
       "animals": [
         {"species": "pipa", "animal": "a1", "calls": 35, "mean_hz": 2700},
-        {"species": "pipa", "animal": "a2", "calls": 3, "mean_hz": 1800},
-        {"species": "pipa", "animal": "a3", "calls": 3, "mean_hz": 1800},
-        {"species": "pipa", "animal": "a4", "calls": 3, "mean_hz": 1800},
-        {"species": "pipa", "animal": "a5", "calls": 3, "mean_hz": 1800},
-        {"species": "pipa", "animal": "a6", "calls": 3, "mean_hz": 1800},
-        {"species": "loro", "animal": "b1", "calls": 5, "mean_hz": 2100},
+        {"species": "pipa", "animal": "a2", "calls": 3, "mean_hz": 1450},
+        {"species": "pipa", "animal": "a3", "calls": 3, "mean_hz": 1700},
+        {"species": "pipa", "animal": "a4", "calls": 3, "mean_hz": 1950},
+        {"species": "pipa", "animal": "a5", "calls": 3, "mean_hz": 2050},
+        {"species": "pipa", "animal": "a6", "calls": 3, "mean_hz": 2150},
+        {"species": "loro", "animal": "b1", "calls": 5, "mean_hz": 2000},
         {"species": "loro", "animal": "b2", "calls": 5, "mean_hz": 2100},
-        {"species": "loro", "animal": "b3", "calls": 5, "mean_hz": 2100},
-        {"species": "loro", "animal": "b4", "calls": 5, "mean_hz": 2100},
-        {"species": "loro", "animal": "b5", "calls": 5, "mean_hz": 2100},
-        {"species": "loro", "animal": "b6", "calls": 5, "mean_hz": 2100}
+        {"species": "loro", "animal": "b3", "calls": 5, "mean_hz": 2150},
+        {"species": "loro", "animal": "b4", "calls": 5, "mean_hz": 2150},
+        {"species": "loro", "animal": "b5", "calls": 5, "mean_hz": 2200},
+        {"species": "loro", "animal": "b6", "calls": 5, "mean_hz": 2300}
       ]
     }
   },
@@ -54,7 +54,7 @@
     },
     "naive": {
       "higher_species": "pipa",
-      "difference_hz": 330
+      "difference_hz": 298
     },
     "cautious": {
       "higher_species": null,
