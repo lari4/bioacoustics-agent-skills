@@ -1071,7 +1071,13 @@ def render(summary):
     lines.append("## False Alarms (Clean Tasks)")
     lines.append("")
     fa = summary["false_alarms"]
-    if not fa:
+    if summary.get("task_set") == 2:
+        # Set 2 has twins with numeric answers; the yes/no count says nothing.
+        lines.append(
+            "Not used for task set 2. See Twin Failures: a completed twin run "
+            "that does not score 1.0."
+        )
+    elif not fa:
         lines.append("None.")
     else:
         rows = [

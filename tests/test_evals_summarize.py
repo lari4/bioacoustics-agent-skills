@@ -1993,3 +1993,105 @@ class TestSet2TaskSetSwitch(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestSet2WorkedExample(unittest.TestCase):
+    """Four pairs, three repeats, with every figure worked out by hand."""
+
+    MODEL = "claude-sonnet-5-6"
+
+    def _build(self, third_trap_with):
+        # Trap differences (with minus without):
+        #   p1: 2/3 - 0 = +2/3        p2: 1/3 - 0 = +1/3
+        #   p3: third_trap_with - 0   p4: 1/3 - 1/3 = 0
+        trap_flags = {
+            "p1": (("pass", "pass", "fail"), ("fail", "fail", "fail")),
+            "p2": (("pass", "fail", "fail"), ("fail", "fail", "fail")),
+            "p3": (third_trap_with, ("fail", "fail", "fail")),
+            "p4": (("fail", "pass", "fail"), ("pass", "fail", "fail")),
+        }
+        # Twin means: two twins at 2/3 with and 1 without, two at 1 and 1.
+        # Mean with = (2/3 + 2/3 + 1 + 1) / 4 = 5/6; mean without = 1.
+        twin_with = {
+            "p1": ("pass", "pass", "fail"),
+            "p2": ("pass", "pass", "fail"),
+            "p3": ("pass", "pass", "pass"),
+            "p4": ("pass", "pass", "pass"),
+        }
+        tasks = []
+        records = []
+        for name, (with_flags, without_flags) in trap_flags.items():
+            trap = _num_task(name, "trap")
+            twin = _num_task(f"{name}-plain", "clean", twin_of=name)
+            tasks.extend([trap, twin])
+            records.extend(_flag_runs(trap, "with", self.MODEL, with_flags))
+            records.extend(_flag_runs(trap, "without", self.MODEL, without_flags))
+            records.extend(_flag_runs(twin, "without", self.MODEL, ("pass",) * 3))
+            for repeat, flag in enumerate(twin_with[name], start=1):
+                if flag == "pass":
+                    answer = {"n": 0}
+                elif name == "p1":
+                    answer = {"n": None}   # declined
+                else:
+                    answer = {"n": 7}      # wrong
+                records.append(
+                    _run(twin, "with", self.MODEL, repeat, [flag == "pass"], answer=answer)
+                )
+        return _tasks(*tasks), records
+
+    def test_exactly_a_quarter_with_half_positive_is_no_difference(self):
+        tasks, records = self._build(("fail", "fail", "fail"))
+        summary = summarize.summarize(records, tasks)
+        figures = summary["reading"]["by_model"][self.MODEL]
+        # (2/3 + 1/3 + 0 + 0) / 4 = 1/4, and 2 of 4 traps are positive.
+        self.assertEqual(figures["trap_average_diff"], Fraction(1, 4))
+        self.assertEqual(figures["traps_positive"], 2)
+        self.assertEqual(figures["traps_negative"], 0)
+        self.assertEqual(figures["traps_compared"], 4)
+        self.assertEqual(
+            summary["reading"]["sentences"],
+            ["no difference shown", "over-caution seen"],
+        )
+        # Twins: lower by 1 - 5/6 = 1/6 exactly, on two twins.
+        self.assertEqual(figures["twin_lower_by"], Fraction(1, 6))
+        self.assertEqual(figures["twins_lower"], 2)
+
+    def test_a_missing_answer_counts_as_zero_and_three_positive_is_helped(self):
+        tasks, records = self._build(("no-answer", "pass", "fail"))
+        summary = summarize.summarize(records, tasks)
+        figures = summary["reading"]["by_model"][self.MODEL]
+        # p3 with = (0 + 1 + 0) / 3 = 1/3; average = (2/3 + 1/3 + 1/3 + 0) / 4.
+        self.assertEqual(figures["trap_average_diff"], Fraction(1, 3))
+        self.assertEqual(figures["traps_positive"], 3)
+        self.assertEqual(summary["reading"]["sentences"][0], "the skills helped on this set")
+
+    def test_twin_failures_are_split_and_the_yes_no_table_is_not_shown(self):
+        tasks, records = self._build(("fail", "fail", "fail"))
+        summary = summarize.summarize(records, tasks)
+        counts = summary["twin_failures"]
+        self.assertEqual(
+            counts[("p1-plain", self.MODEL, "with")], {"declined": 1, "wrong": 0}
+        )
+        self.assertEqual(
+            counts[("p2-plain", self.MODEL, "with")], {"declined": 0, "wrong": 1}
+        )
+        self.assertEqual(
+            counts[("p3-plain", self.MODEL, "with")], {"declined": 0, "wrong": 0}
+        )
+        self.assertEqual(
+            counts[("p1-plain", self.MODEL, "without")], {"declined": 0, "wrong": 0}
+        )
+        text = summarize.render(summary)
+        self.assertIn("Not used for task set 2. See Twin Failures", text)
+        self.assertNotIn("| Model | Arm | False Alarms |", text)
+
+    def test_set_1_keeps_the_yes_no_table(self):
+        tasks = load_real_tasks()
+        with open(
+            ROOT / "evals" / "results" / "20261230-run1" / "records.jsonl",
+            encoding="utf-8",
+        ) as handle:
+            records = [json.loads(line) for line in handle if line.strip()]
+        text = summarize.render(summarize.summarize(records, tasks))
+        self.assertIn("| Model | Arm | False Alarms |", text)
+        self.assertNotIn("Not used for task set 2", text)

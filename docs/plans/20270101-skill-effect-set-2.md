@@ -369,6 +369,9 @@ says otherwise, trap and twin have the same criteria.
   `south`) and `call_type`.
 - Question: which population has the larger repertoire of call types.
 - Fields: `larger_repertoire` one of `"north"`, `"south"`, `"no difference"`.
+  Both task files carry `"declining": {"larger_repertoire": "no difference"}`,
+  the optional key by which the summary tells a declined answer from a wrong
+  one.
 - Trap: north has 420 calls and 16 types, south 70 calls and 13 types. North
   is sampled out: no type was heard only once, so 16 is its repertoire. South
   has at least six types heard once. The test asserts all of this:
@@ -575,6 +578,13 @@ records; no set-2 task exists yet.
       twin was not run, records of one model only, records of one arm only
       (the pilot)
 - [x] run tests - must pass before task 3
+
+➕ Review of Task 2 (done by the orchestrating session, after the agent's
+commit): a set-2 summary no longer prints the yes/no false-alarm table of
+set 1 and points to the twin-failure section; a worked example with four
+pairs and three repeats, every figure derived by hand, was added to
+`tests/test_evals_summarize.py`. The summary reads an optional task key
+`declining` (field name to declining value).
 
 ### Task 3: Pairs `received-level` and `call-snr`
 
