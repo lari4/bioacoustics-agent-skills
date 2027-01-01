@@ -1,8 +1,13 @@
 """Summarize skill-effect evaluation records into metrics and Markdown.
 
 Usage:
-    python3 evals/summarize.py --records RUN/records.jsonl \
-        [--manifest RUN/manifest.json] [--tasks-dir evals/tasks] [--out RUN/summary.md]
+    python3 evals/summarize.py --records RUN/records.jsonl \\
+        [--task-set 1|2] [--manifest RUN/manifest.json] \\
+        [--tasks-dir DIR] [--out RUN/summary.md]
+
+``--task-set`` selects set 1 (evals/tasks) or set 2 (evals/set2/tasks).
+The default is 1. Set 2 adds a pair table, twin failures, and the fixed
+wording of the measurement. Set 1 rendering is unchanged.
 """
 
 import argparse
@@ -13,6 +18,8 @@ from fractions import Fraction
 from pathlib import Path
 
 DEFAULT_TASKS_DIR = Path(__file__).resolve().parent / "tasks"
+DEFAULT_TASK_SET = 1
+SONNET_MODEL = "claude-sonnet-5-6"
 KINDS = ("trap", "clean")
 FAILURE_CLASSES = (
     "none",
@@ -159,8 +166,291 @@ def _coverage_stats(group, tasks_map):
     }
 
 
+def _scored_fields(task):
+    fields = []
+    seen = set()
+    for criterion in task.get("criteria") or []:
+        field = criterion.get("field")
+        if isinstance(field, str) and field not in seen:
+            seen.add(field)
+            fields.append(field)
+    return fields
+
+
+def _declining_map(task):
+    raw = task.get("declining")
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise ValueError(
+            "task 'declining' must be an object mapping field names to values"
+        )
+    known = set(task.get("answer_fields") or ())
+    known.update(_scored_fields(task))
+    for key in raw:
+        if key not in known:
+            raise ValueError(f"declining field {key!r} is not an answer field")
+    return raw
+
+
+def is_declined_answer(answer, task):
+    """True when every scored field is null or that field's declining option.
+
+    A task without a ``declining`` map has no declining option. A missing
+    answer is null on every field.
+    """
+    declining = _declining_map(task)
+    if not isinstance(answer, dict):
+        return True
+    for field in _scored_fields(task):
+        value = answer.get(field, None)
+        if value is None:
+            continue
+        if field in declining and value == declining[field]:
+            continue
+        return False
+    return True
+
+
+def twin_failure_kind(record, task):
+    """Classify one twin run that counts as a set-2 twin failure.
+
+    Returns ``"declined"``, ``"wrong"``, or None. None means the run is not
+    counted: it is not a twin, it did not complete, or its score is 1.
+    """
+    if task.get("kind") != "clean" or not task.get("twin_of"):
+        return None
+    if record.get("failure") != "none":
+        return None
+    if run_score(record) == Fraction(1):
+        return None
+    if is_declined_answer(record.get("answer"), task):
+        return "declined"
+    return "wrong"
+
+
+def twin_failure_counts(records, tasks):
+    """Count declined and wrong twin runs per twin, model, and arm.
+
+    Only the latest attempt of each cell is counted. A group with no
+    counted failure is still reported, with both counts at 0.
+    """
+    tasks_map = _normalize_tasks(tasks)
+    selected, _n_reruns = _select_latest_attempts(records)
+    counts = {}
+    for rec in selected:
+        task = tasks_map[rec["task"]]
+        if task.get("kind") != "clean" or not task.get("twin_of"):
+            continue
+        key = (rec["task"], rec["model"], rec["arm"])
+        bucket = counts.setdefault(key, {"declined": 0, "wrong": 0})
+        kind = twin_failure_kind(rec, task)
+        if kind == "declined":
+            bucket["declined"] += 1
+        elif kind == "wrong":
+            bucket["wrong"] += 1
+    return counts
+
+
+def pair_rows(per_task_model_arm, tasks):
+    """One row per trap/twin pair, model, and arm that has a record.
+
+    A trap with no twin file gets an empty twin side. A twin that was not
+    run stays on the row with empty scores. Scores and means are the ones
+    already computed for that cell; a missing repeat is absent, not a zero.
+    """
+    tasks_map = _normalize_tasks(tasks)
+    traps = set()
+    twins_of = {}
+    for tid, task in tasks_map.items():
+        if task.get("kind") == "trap":
+            traps.add(tid)
+        if task.get("kind") == "clean" and task.get("twin_of"):
+            twins_of.setdefault(task["twin_of"], []).append(tid)
+
+    recorded = {tid for (tid, _model, _arm) in per_task_model_arm}
+    pair_keys = []
+    for trap_id in sorted(traps | set(twins_of)):
+        twin_ids = sorted(twins_of.get(trap_id, []))
+        if twin_ids:
+            for twin_id in twin_ids:
+                if trap_id in recorded or twin_id in recorded:
+                    pair_keys.append((trap_id, twin_id))
+        elif trap_id in recorded:
+            pair_keys.append((trap_id, None))
+
+    rows = []
+    for trap_id, twin_id in pair_keys:
+        present = [
+            (model, arm)
+            for (tid, model, arm) in per_task_model_arm
+            if tid == trap_id or tid == twin_id
+        ]
+        models = sorted({model for model, _arm in present})
+        arms = sorted({arm for _model, arm in present})
+        for model in models:
+            for arm in arms:
+                trap_cell = per_task_model_arm.get((trap_id, model, arm))
+                twin_cell = (
+                    per_task_model_arm.get((twin_id, model, arm))
+                    if twin_id is not None
+                    else None
+                )
+                if trap_cell is None and twin_cell is None:
+                    continue
+                rows.append({
+                    "trap": trap_id,
+                    "twin": twin_id,
+                    "model": model,
+                    "arm": arm,
+                    "trap_scores": None if trap_cell is None else list(trap_cell["scores"]),
+                    "trap_mean": None if trap_cell is None else trap_cell["mean"],
+                    "twin_scores": None if twin_cell is None else list(twin_cell["scores"]),
+                    "twin_mean": None if twin_cell is None else twin_cell["mean"],
+                })
+    return rows
+
+
+def trap_result_wording(average_diff, n_positive, n_negative, n_compared):
+    """Fixed trap wording. Exactly +1/4 or -1/4 qualifies; half is not a majority."""
+    if (
+        average_diff is not None
+        and n_compared
+        and average_diff >= Fraction(1, 4)
+        and n_positive * 2 > n_compared
+    ):
+        return "the skills helped on this set"
+    if (
+        average_diff is not None
+        and n_compared
+        and average_diff <= -Fraction(1, 4)
+        and n_negative * 2 > n_compared
+    ):
+        return "the skills hurt on this set"
+    return "no difference shown"
+
+
+def overcaution_wording(lower_by, n_lower):
+    """Fixed twin wording. Exactly 1/6 qualifies, and one twin does not."""
+    if lower_by is not None and n_lower >= 2 and lower_by >= Fraction(1, 6):
+        return "over-caution seen"
+    return "no over-caution seen"
+
+
+def _model_has_both_arms(per_task_model_arm, model):
+    arms = {arm for (_tid, seen, arm) in per_task_model_arm if seen == model}
+    return "with" in arms and "without" in arms
+
+
+def _figures_for_model(per_task_model, model):
+    trap_diffs = []
+    twin_with = []
+    twin_without = []
+    n_lower = 0
+    for (_tid, seen), row in sorted(per_task_model.items()):
+        if seen != model:
+            continue
+        if row["kind"] == "trap" and row["diff"] is not None:
+            trap_diffs.append(row["diff"])
+        if (
+            row["kind"] == "clean"
+            and row.get("twin_of")
+            and row["with_mean"] is not None
+            and row["without_mean"] is not None
+        ):
+            twin_with.append(row["with_mean"])
+            twin_without.append(row["without_mean"])
+            if row["with_mean"] < row["without_mean"]:
+                n_lower += 1
+    mean_with = _mean_fractions(twin_with)
+    mean_without = _mean_fractions(twin_without)
+    lower_by = (
+        None
+        if mean_with is None or mean_without is None
+        else mean_without - mean_with
+    )
+    return {
+        "trap_average_diff": _mean_fractions(trap_diffs),
+        "traps_positive": sum(1 for diff in trap_diffs if diff > 0),
+        "traps_negative": sum(1 for diff in trap_diffs if diff < 0),
+        "traps_compared": len(trap_diffs),
+        "twin_mean_with": mean_with,
+        "twin_mean_without": mean_without,
+        "twin_lower_by": lower_by,
+        "twins_lower": n_lower,
+        "twins_compared": len(twin_with),
+    }
+
+
+def result_reading(per_task_model, per_task_model_arm):
+    """Figures for every model. The two sentences are for Sonnet only.
+
+    A run with one arm has figures stored here but no sentences: the
+    wording needs both arms. The twin mean is the mean of per-twin means.
+    """
+    models = sorted({model for (_tid, model, _arm) in per_task_model_arm})
+    arms = {arm for (_tid, _model, arm) in per_task_model_arm}
+    needs_both = not ("with" in arms and "without" in arms)
+    by_model = {
+        model: _figures_for_model(per_task_model, model) for model in models
+    }
+    sentences = None
+    if (
+        not needs_both
+        and SONNET_MODEL in by_model
+        and _model_has_both_arms(per_task_model_arm, SONNET_MODEL)
+    ):
+        fig = by_model[SONNET_MODEL]
+        sentences = [
+            trap_result_wording(
+                fig["trap_average_diff"],
+                fig["traps_positive"],
+                fig["traps_negative"],
+                fig["traps_compared"],
+            ),
+            overcaution_wording(fig["twin_lower_by"], fig["twins_lower"]),
+        ]
+    return {
+        "needs_both_arms": needs_both,
+        "by_model": by_model,
+        "sentences": sentences,
+    }
+
+
+def records_task_set(records):
+    """Return 1 or 2. A record with no task_set field is a set-1 record."""
+    seen = set()
+    for rec in records:
+        value = rec.get("task_set", 1)
+        if isinstance(value, bool) or value not in (1, 2):
+            raise ValueError(
+                f"record {_cell_id(rec)!r} has task_set {value!r}; expected 1 or 2"
+            )
+        seen.add(value)
+    if len(seen) > 1:
+        listed = ", ".join(str(item) for item in sorted(seen))
+        raise ValueError(f"records mix task sets {listed}")
+    if not seen:
+        return 1
+    return seen.pop()
+
+
+def check_records_task_set(records, task_set):
+    """Refuse records measured on a task set other than ``task_set``."""
+    if isinstance(task_set, bool) or task_set not in (1, 2):
+        raise ValueError(f"unknown task set {task_set!r}; expected 1 or 2")
+    if not records:
+        return
+    seen = records_task_set(records)
+    if seen != task_set:
+        raise ValueError(
+            f"records are task set {seen}, but --task-set is {task_set}"
+        )
+
+
 def summarize(records, tasks, manifest=None):
     """Compute all summary tables and checks from evaluation records."""
+    task_set = records_task_set(records)
     tasks_map = _normalize_tasks(tasks)
     selected, n_reruns = _select_latest_attempts(records)
 
@@ -521,7 +811,7 @@ def summarize(records, tasks, manifest=None):
             "turns_missing": n_runs - len(turns),
         }
 
-    return {
+    result = {
         "header": header,
         "missing_cells": missing_cells,
         "per_task_model_arm": per_task_model_arm,
@@ -540,6 +830,12 @@ def summarize(records, tasks, manifest=None):
         "unstable_cells": unstable_cells,
         "usage": usage,
     }
+    if task_set == 2:
+        result["task_set"] = 2
+        result["pairs"] = pair_rows(per_task_model_arm, tasks_map)
+        result["twin_failures"] = twin_failure_counts(selected, tasks_map)
+        result["reading"] = result_reading(per_task_model, per_task_model_arm)
+    return result
 
 
 def _fmt_frac(value, places=3):
@@ -999,7 +1295,126 @@ def render(summary):
         )
     lines.append("")
 
+    if summary.get("task_set") == 2:
+        lines.extend(_render_pairs(summary["pairs"]))
+        lines.extend(_render_twin_failures(summary["twin_failures"]))
+        lines.extend(_render_reading(summary["reading"]))
+
     return "\n".join(lines)
+
+
+def _fmt_scores(scores):
+    if not scores:
+        return ""
+    return ", ".join(_fmt_frac(score) for score in scores)
+
+
+def _render_pairs(pairs):
+    lines = ["## Pairs", ""]
+    if not pairs:
+        lines.append("None.")
+        lines.append("")
+        return lines
+    rows = []
+    for row in pairs:
+        rows.append([
+            row["trap"] or "",
+            row["twin"] or "",
+            row["model"],
+            row["arm"],
+            _fmt_scores(row["trap_scores"]),
+            _fmt_frac(row["trap_mean"]),
+            _fmt_scores(row["twin_scores"]),
+            _fmt_frac(row["twin_mean"]),
+        ])
+    lines.extend(
+        _table(
+            [
+                "Trap",
+                "Twin",
+                "Model",
+                "Arm",
+                "Trap Scores",
+                "Trap Mean",
+                "Twin Scores",
+                "Twin Mean",
+            ],
+            rows,
+        )
+    )
+    lines.append("")
+    return lines
+
+
+def _render_twin_failures(counts):
+    lines = ["## Twin Failures", ""]
+    if not counts:
+        lines.append("None.")
+        lines.append("")
+        return lines
+    lines.append(
+        "Completed twin runs that score below 1. "
+        "Declined: every scored field is null or the declining option. "
+        "Wrong: any other such run."
+    )
+    lines.append("")
+    rows = [
+        [twin, model, arm, str(bucket["declined"]), str(bucket["wrong"])]
+        for (twin, model, arm), bucket in sorted(counts.items())
+    ]
+    lines.extend(_table(["Twin", "Model", "Arm", "Declined", "Wrong"], rows))
+    lines.append("")
+    return lines
+
+
+def _render_reading(reading):
+    lines = ["## Reading the Result", ""]
+    if reading["needs_both_arms"]:
+        lines.append("The sentences need both arms.")
+        lines.append("")
+        return lines
+    by_model = reading["by_model"]
+    if not by_model:
+        lines.append("None.")
+        lines.append("")
+        return lines
+    rows = []
+    for model, fig in by_model.items():
+        rows.append([
+            model,
+            _fmt_frac(fig["trap_average_diff"]),
+            str(fig["traps_positive"]),
+            str(fig["traps_negative"]),
+            str(fig["traps_compared"]),
+            _fmt_frac(fig["twin_mean_with"]),
+            _fmt_frac(fig["twin_mean_without"]),
+            _fmt_frac(fig["twin_lower_by"]),
+            str(fig["twins_lower"]),
+            str(fig["twins_compared"]),
+        ])
+    lines.extend(
+        _table(
+            [
+                "Model",
+                "Average Trap Diff",
+                "Traps Positive",
+                "Traps Negative",
+                "Traps Compared",
+                "Twin Mean With",
+                "Twin Mean Without",
+                "Twins Lower By",
+                "Twins Lower",
+                "Twins Compared",
+            ],
+            rows,
+        )
+    )
+    lines.append("")
+    if reading["sentences"]:
+        lines.append(f"For {SONNET_MODEL}:")
+        lines.extend(reading["sentences"])
+        lines.append("")
+    return lines
 
 
 def load_tasks(tasks_dir):
@@ -1049,14 +1464,24 @@ def _build_parser():
         help="Path to records.jsonl.",
     )
     parser.add_argument(
+        "--task-set",
+        type=int,
+        choices=(1, 2),
+        default=DEFAULT_TASK_SET,
+        help="Which task set the records belong to: 1 or 2 (default: 1).",
+    )
+    parser.add_argument(
         "--manifest",
         default=None,
         help="Path to manifest.json (default: manifest.json next to --records, if present).",
     )
     parser.add_argument(
         "--tasks-dir",
-        default=str(DEFAULT_TASKS_DIR),
-        help="Directory holding task JSON files (default: evals/tasks).",
+        default=None,
+        help=(
+            "Directory holding task JSON files "
+            "(default: evals/tasks or evals/set2/tasks for the chosen task set)."
+        ),
     )
     parser.add_argument(
         "--out",
@@ -1066,17 +1491,50 @@ def _build_parser():
     return parser
 
 
-def main(argv=None):
+def _repo_root(root):
+    if root is None:
+        return Path(__file__).resolve().parents[1]
+    return Path(root).resolve()
+
+
+def _default_tasks_dir(task_set, repo_root):
+    if task_set == 1:
+        return repo_root / "evals" / "tasks"
+    if task_set == 2:
+        return repo_root / "evals" / "set2" / "tasks"
+    raise ValueError(f"unknown task set {task_set!r}; expected 1 or 2")
+
+
+def _hash_for_task_set(task_set, repo_root):
+    if task_set == 1:
+        import generate  # noqa: PLC0415
+
+        return generate.task_set_hash(repo_root)
+    if task_set == 2:
+        import generate2  # noqa: PLC0415
+
+        return generate2.task_set_hash(repo_root)
+    raise ValueError(f"unknown task set {task_set!r}; expected 1 or 2")
+
+
+def main(argv=None, root=None):
     parser = _build_parser()
     args = parser.parse_args(argv)
 
+    repo_root = _repo_root(root)
     records_path = Path(args.records)
     records = load_records(records_path)
-    tasks = load_tasks(args.tasks_dir)
-    if Path(args.tasks_dir).resolve() == DEFAULT_TASKS_DIR:
-        import generate  # noqa: PLC0415
-
-        check_task_set(records, generate.task_set_hash(DEFAULT_TASKS_DIR.parents[1]))
+    default_dir = _default_tasks_dir(args.task_set, repo_root)
+    if args.tasks_dir is None:
+        tasks_dir = default_dir
+        check_hash = True
+    else:
+        tasks_dir = Path(args.tasks_dir)
+        check_hash = tasks_dir.resolve() == default_dir.resolve()
+    tasks = load_tasks(tasks_dir)
+    check_records_task_set(records, args.task_set)
+    if check_hash:
+        check_task_set(records, _hash_for_task_set(args.task_set, repo_root))
     else:
         print("note: task-set hash not checked for a custom --tasks-dir", file=sys.stderr)
 

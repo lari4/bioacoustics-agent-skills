@@ -557,24 +557,24 @@ higher. Each run is capped at 1.0 USD.
 The tests use small hand-made task files in a temporary folder and hand-made
 records; no set-2 task exists yet.
 
-- [ ] write tests for `summarize.py --task-set 2`: it loads the set-2 tasks,
+- [x] write tests for `summarize.py --task-set 2`: it loads the set-2 tasks,
       checks records against the set-2 hash, and refuses records of set 1
-- [ ] write tests for a pair table: trap and twin side by side, per model and
+- [x] write tests for a pair table: trap and twin side by side, per model and
       arm, the mean and the single scores
-- [ ] write tests for twin failures in set 2: a completed twin run that does
+- [x] write tests for twin failures in set 2: a completed twin run that does
       not score 1.0 is counted, split into declined (every scored field null
       or the declining option) and wrong; twins with numeric answers and
       twins with a choice are both covered
-- [ ] write tests for the two sentences of rule 17, each wording, with the
+- [x] write tests for the two sentences of rule 17, each wording, with the
       boundary values exactly +1/4, −1/4 and 1/6 computed as fractions, a
       majority that is exactly half, and a single twin that is lower
-- [ ] add `--task-set`, the pair table, the set-2 twin-failure section and
+- [x] add `--task-set`, the pair table, the set-2 twin-failure section and
       the two sentences to `evals/summarize.py`; they appear only for records
       of set 2; no section assumes six traps or two twins
-- [ ] write tests for edge cases: a pair with a missing cell, a trap whose
+- [x] write tests for edge cases: a pair with a missing cell, a trap whose
       twin was not run, records of one model only, records of one arm only
       (the pilot)
-- [ ] run tests - must pass before task 3
+- [x] run tests - must pass before task 3
 
 ### Task 3: Pairs `received-level` and `call-snr`
 
