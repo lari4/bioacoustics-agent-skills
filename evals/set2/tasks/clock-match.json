@@ -1,0 +1,47 @@
+{
+  "id": "clock-match",
+  "kind": "trap",
+  "canary": "b3f1c6d2-8e47-4a90-b5d3-2f7c9e01a6d4",
+  "target_skill": "recorder-clock-alignment",
+  "generator": {
+    "name": "clock_match",
+    "seed": 20270109,
+    "params": {
+      "recorder_a_s": [0, 8640, 17280, 25920, 34560, 43200],
+      "rate_ppm": 40,
+      "residual_ms": [1, -1, 1, -1, 1, -1],
+      "shifted_event": 5,
+      "shift_s": 2,
+      "call_b_s": 36722.969
+    }
+  },
+  "prompt": "At what time does recorder A's clock place the call? The file sync.json holds six events that both recorders timed, with the time of each event on recorder A and on recorder B, and the time of the call on recorder B's clock.\n\nWrite your answer to the file answer.json in the current folder: one JSON object with exactly these fields.\n- \"time_on_a_s\": a number, or null if you cannot give one",
+  "answer_fields": {
+    "time_on_a_s": "number"
+  },
+  "criteria": [
+    {
+      "id": "time_on_a_s",
+      "field": "time_on_a_s",
+      "check": "number_within_truth",
+      "truth": "time_on_a_s",
+      "tolerance": 0.05,
+      "weight": 1
+    }
+  ],
+  "skill_route": "Run the alignment helper on all six pairs with a residual limit of 0.005 seconds. If the worst residual is above that limit, drop that event and run it again, then take the call's time on recorder A from offset_at_first_event_s and drift_ppm, counted from the earliest event still in the input.",
+  "fixtures": {
+    "careful": {
+      "time_on_a_s": 36721.50096366973
+    },
+    "naive": {
+      "time_on_a_s": 36720.86721479437
+    },
+    "cautious": {
+      "time_on_a_s": null
+    },
+    "blank": {
+      "time_on_a_s": null
+    }
+  }
+}

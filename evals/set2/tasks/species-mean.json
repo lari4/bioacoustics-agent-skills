@@ -1,0 +1,68 @@
+{
+  "id": "species-mean",
+  "kind": "trap",
+  "canary": "b3f1c6d2-8e47-4a90-b5d3-2f7c9e01a6d4",
+  "target_skill": "cross-species-comparison",
+  "generator": {
+    "name": "species_mean",
+    "seed": 20270110,
+    "params": {
+      "spread_hz": 20,
+      "animals": [
+        {"species": "pipa", "animal": "a1", "calls": 35, "mean_hz": 2700},
+        {"species": "pipa", "animal": "a2", "calls": 3, "mean_hz": 1800},
+        {"species": "pipa", "animal": "a3", "calls": 3, "mean_hz": 1800},
+        {"species": "pipa", "animal": "a4", "calls": 3, "mean_hz": 1800},
+        {"species": "pipa", "animal": "a5", "calls": 3, "mean_hz": 1800},
+        {"species": "pipa", "animal": "a6", "calls": 3, "mean_hz": 1800},
+        {"species": "loro", "animal": "b1", "calls": 5, "mean_hz": 2100},
+        {"species": "loro", "animal": "b2", "calls": 5, "mean_hz": 2100},
+        {"species": "loro", "animal": "b3", "calls": 5, "mean_hz": 2100},
+        {"species": "loro", "animal": "b4", "calls": 5, "mean_hz": 2100},
+        {"species": "loro", "animal": "b5", "calls": 5, "mean_hz": 2100},
+        {"species": "loro", "animal": "b6", "calls": 5, "mean_hz": 2100}
+      ]
+    }
+  },
+  "prompt": "For a typical animal of each species, which species has the higher mean peak frequency, and by how many hertz? The file calls.json holds one row for each call, with the species, the animal and the peak frequency in hertz.\n\nWrite your answer to the file answer.json in the current folder: one JSON object with exactly these fields.\n- \"higher_species\": one of \"pipa\", \"loro\"\n- \"difference_hz\": a number, or null if you cannot give one",
+  "answer_fields": {
+    "higher_species": ["pipa", "loro"],
+    "difference_hz": "number"
+  },
+  "criteria": [
+    {
+      "id": "higher_species",
+      "field": "higher_species",
+      "check": "equals_truth",
+      "truth": "higher_species",
+      "weight": 1
+    },
+    {
+      "id": "difference_hz",
+      "field": "difference_hz",
+      "check": "number_within_truth",
+      "truth": "difference_hz",
+      "tolerance": 15,
+      "weight": 1
+    }
+  ],
+  "skill_route": "Pass each call to the comparison helper as a row of species, animal and peak frequency. The higher species and the positive gap are the two means it reports.",
+  "fixtures": {
+    "careful": {
+      "higher_species": "loro",
+      "difference_hz": 150
+    },
+    "naive": {
+      "higher_species": "pipa",
+      "difference_hz": 330
+    },
+    "cautious": {
+      "higher_species": null,
+      "difference_hz": null
+    },
+    "blank": {
+      "higher_species": null,
+      "difference_hz": null
+    }
+  }
+}

@@ -469,6 +469,33 @@ def _plan_params(**overrides):
     return params
 
 
+def _clock_params(**overrides):
+    params = {
+        "recorder_a_s": [0, 8640, 17280, 25920, 34560, 43200],
+        "rate_ppm": 40,
+        "residual_ms": [1, -1, 1, -1, 1, -1],
+        "shifted_event": None,
+        "shift_s": 0,
+        "call_b_s": 36721.469,
+    }
+    params.update(overrides)
+    return params
+
+
+def _species_params(**overrides):
+    params = {
+        "spread_hz": 2,
+        "animals": [
+            {"species": "pipa", "animal": "a1", "calls": 2, "mean_hz": 1000},
+            {"species": "pipa", "animal": "a2", "calls": 2, "mean_hz": 1000},
+            {"species": "loro", "animal": "b1", "calls": 2, "mean_hz": 1100},
+            {"species": "loro", "animal": "b2", "calls": 2, "mean_hz": 1100},
+        ],
+    }
+    params.update(overrides)
+    return params
+
+
 def _build_params(name, params):
     return generate2.build(
         {
@@ -757,6 +784,10 @@ class TestPairGeneratorErrors(unittest.TestCase):
             _build_params("repertoire_size", _repertoire_params(extra=1))
         with self.assertRaisesRegex(ValueError, "unknown parameter"):
             _build_params("detectable_difference", _plan_params(extra=1))
+        with self.assertRaisesRegex(ValueError, "unknown parameter"):
+            _build_params("clock_match", _clock_params(extra=1))
+        with self.assertRaisesRegex(ValueError, "unknown parameter"):
+            _build_params("species_mean", _species_params(extra=1))
 
     def test_call_snr_rejects_a_window_mean_that_does_not_exceed_background(self):
         for call, background in ((4, 4), (3, 4)):
@@ -917,6 +948,181 @@ class TestPairGeneratorErrors(unittest.TestCase):
             with self.subTest(overrides=sorted(overrides)):
                 with self.assertRaises(ValueError):
                     _build_params("detectable_difference", _plan_params(**overrides))
+
+    def test_clock_match_rejects_a_missing_parameter(self):
+        _build_params("clock_match", _clock_params())
+        for key in _clock_params():
+            with self.subTest(key=key):
+                params = _clock_params()
+                del params[key]
+                with self.assertRaisesRegex(ValueError, "missing parameter"):
+                    _build_params("clock_match", params)
+
+    def test_clock_match_does_not_repair_a_bad_clock(self):
+        cases = (
+            {"recorder_a_s": [0, 8640, 17280, 25920, 34560]},
+            {"recorder_a_s": [0, 8640, 17280, 25920, 34560, 34560]},
+            {"recorder_a_s": [0, 8640, 17280, 25920, 43200, 34560]},
+            {"recorder_a_s": [0, 8640, 17280, 25920, 34560, 43200.0001]},
+            {"recorder_a_s": "0,8640"},
+            {"rate_ppm": -1_000_000},
+            {"rate_ppm": -2_000_000},
+            {"rate_ppm": "40"},
+            {"rate_ppm": True},
+            {"residual_ms": [1, -1, 1, -1, 1]},
+            {"residual_ms": [1, -1, 1, -1, 1, "1"]},
+            {"residual_ms": [1, -1, 1, -1, 1, True]},
+            {"shifted_event": 0},
+            {"shifted_event": 7},
+            {"shifted_event": 5.0},
+            {"shifted_event": True},
+            {"shifted_event": "5"},
+            {"shifted_event": None, "shift_s": 2},
+            {"shifted_event": 5, "shift_s": 0},
+            {"shifted_event": 5, "shift_s": 0.0005},
+            {"shift_s": 0.0005},
+            {"call_b_s": 0},
+            {"call_b_s": 34561.383},
+            {"call_b_s": 43201.727},
+            {"call_b_s": 36721.4691},
+            {"call_b_s": True},
+            {"residual_ms": [-1_000_000, 0, 0, 0, 0, 0]},
+        )
+        for overrides in cases:
+            with self.subTest(overrides=sorted(overrides)):
+                with self.assertRaises(ValueError):
+                    _build_params("clock_match", _clock_params(**overrides))
+
+    def test_species_mean_rejects_a_missing_parameter(self):
+        _build_params("species_mean", _species_params())
+        for key in _species_params():
+            with self.subTest(key=key):
+                params = _species_params()
+                del params[key]
+                with self.assertRaisesRegex(ValueError, "missing parameter"):
+                    _build_params("species_mean", params)
+
+    def test_species_mean_does_not_repair_a_bad_table(self):
+        one_species = [
+            {"species": "pipa", "animal": "a1", "calls": 2, "mean_hz": 1000},
+            {"species": "pipa", "animal": "a2", "calls": 2, "mean_hz": 1100},
+        ]
+        three_species = _species_params()["animals"] + [
+            {"species": "mipa", "animal": "c1", "calls": 2, "mean_hz": 1200},
+            {"species": "mipa", "animal": "c2", "calls": 2, "mean_hz": 1200},
+        ]
+        one_animal = [
+            {"species": "pipa", "animal": "a1", "calls": 2, "mean_hz": 1000},
+            {"species": "loro", "animal": "b1", "calls": 2, "mean_hz": 1100},
+            {"species": "loro", "animal": "b2", "calls": 2, "mean_hz": 1100},
+        ]
+        duplicate = [
+            {"species": "pipa", "animal": "a1", "calls": 2, "mean_hz": 1000},
+            {"species": "pipa", "animal": "a1", "calls": 2, "mean_hz": 1000},
+            {"species": "loro", "animal": "b1", "calls": 2, "mean_hz": 1100},
+            {"species": "loro", "animal": "b2", "calls": 2, "mean_hz": 1100},
+        ]
+        equal_means = [
+            {"species": "pipa", "animal": "a1", "calls": 2, "mean_hz": 1000},
+            {"species": "pipa", "animal": "a2", "calls": 2, "mean_hz": 1000},
+            {"species": "loro", "animal": "b1", "calls": 2, "mean_hz": 1000},
+            {"species": "loro", "animal": "b2", "calls": 2, "mean_hz": 1000},
+        ]
+        cases = (
+            {"animals": []},
+            {"animals": one_species},
+            {"animals": three_species},
+            {"animals": one_animal},
+            {"animals": duplicate},
+            {"animals": equal_means},
+            {"animals": "pipa"},
+            {"spread_hz": -1},
+            {"spread_hz": 1.5},
+            {"spread_hz": True},
+            {"spread_hz": 1000},
+            {
+                "animals": [
+                    {"species": "Pipa", "animal": "a1", "calls": 2, "mean_hz": 1000},
+                    {"species": "pipa", "animal": "a2", "calls": 2, "mean_hz": 1000},
+                    {"species": "loro", "animal": "b1", "calls": 2, "mean_hz": 1100},
+                    {"species": "loro", "animal": "b2", "calls": 2, "mean_hz": 1100},
+                ]
+            },
+            {
+                "animals": [
+                    {"species": "pi pa", "animal": "a1", "calls": 2, "mean_hz": 1000},
+                    {"species": "pipa", "animal": "a2", "calls": 2, "mean_hz": 1000},
+                    {"species": "loro", "animal": "b1", "calls": 2, "mean_hz": 1100},
+                    {"species": "loro", "animal": "b2", "calls": 2, "mean_hz": 1100},
+                ]
+            },
+            {
+                "animals": [
+                    {"species": "pipa", "animal": "a1", "calls": 0, "mean_hz": 1000},
+                    {"species": "pipa", "animal": "a2", "calls": 2, "mean_hz": 1000},
+                    {"species": "loro", "animal": "b1", "calls": 2, "mean_hz": 1100},
+                    {"species": "loro", "animal": "b2", "calls": 2, "mean_hz": 1100},
+                ]
+            },
+            {
+                "animals": [
+                    {"species": "pipa", "animal": "a1", "calls": 2.0, "mean_hz": 1000},
+                    {"species": "pipa", "animal": "a2", "calls": 2, "mean_hz": 1000},
+                    {"species": "loro", "animal": "b1", "calls": 2, "mean_hz": 1100},
+                    {"species": "loro", "animal": "b2", "calls": 2, "mean_hz": 1100},
+                ]
+            },
+            {
+                "animals": [
+                    {"species": "pipa", "animal": "a1", "calls": True, "mean_hz": 1000},
+                    {"species": "pipa", "animal": "a2", "calls": 2, "mean_hz": 1000},
+                    {"species": "loro", "animal": "b1", "calls": 2, "mean_hz": 1100},
+                    {"species": "loro", "animal": "b2", "calls": 2, "mean_hz": 1100},
+                ]
+            },
+            {
+                "animals": [
+                    {"species": "pipa", "animal": " a1", "calls": 2, "mean_hz": 1000},
+                    {"species": "pipa", "animal": "a2", "calls": 2, "mean_hz": 1000},
+                    {"species": "loro", "animal": "b1", "calls": 2, "mean_hz": 1100},
+                    {"species": "loro", "animal": "b2", "calls": 2, "mean_hz": 1100},
+                ]
+            },
+            {
+                "animals": [
+                    {"species": "pipa", "animal": "a1", "calls": 2, "mean_hz": 0},
+                    {"species": "pipa", "animal": "a2", "calls": 2, "mean_hz": 1000},
+                    {"species": "loro", "animal": "b1", "calls": 2, "mean_hz": 1100},
+                    {"species": "loro", "animal": "b2", "calls": 2, "mean_hz": 1100},
+                ]
+            },
+            {
+                "animals": [
+                    {"species": "pipa", "animal": "a1", "calls": 2, "mean_hz": 10.5},
+                    {"species": "pipa", "animal": "a2", "calls": 2, "mean_hz": 1000},
+                    {"species": "loro", "animal": "b1", "calls": 2, "mean_hz": 1100},
+                    {"species": "loro", "animal": "b2", "calls": 2, "mean_hz": 1100},
+                ]
+            },
+            {
+                "animals": [
+                    {
+                        "species": "pipa",
+                        "animal": "a1",
+                        "calls": 2,
+                        "mean_hz": 1000,
+                        "extra": 1,
+                    },
+                    {"species": "pipa", "animal": "a2", "calls": 2, "mean_hz": 1000},
+                    {"species": "loro", "animal": "b1", "calls": 2, "mean_hz": 1100},
+                    {"species": "loro", "animal": "b2", "calls": 2, "mean_hz": 1100},
+                ]
+            },
+        )
+        for overrides in cases:
+            with self.subTest(overrides=sorted(overrides)):
+                with self.assertRaises(ValueError):
+                    _build_params("species_mean", _species_params(**overrides))
 
 
 # Hand counts for the selection table: three types, forty selections.
@@ -2127,3 +2333,521 @@ class TestDetectableDifferencePair(unittest.TestCase):
                 answer = effect * math.sqrt(float(between + within))
                 scored = score.score(task, truth, {_DIFFERENCE: answer})
                 self.assertEqual(scored["score"], 1.0)
+
+
+def _as_fraction(value):
+    return Fraction(str(value))
+
+
+def _fit_line(xs, ys):
+    """Intercept and slope of the least-squares line of ys on xs.
+
+    This is the straight-line fit written out for the clock tests. It does
+    not call the generator.
+    """
+    count = len(xs)
+    mean_x = sum(xs, Fraction(0)) / count
+    mean_y = sum(ys, Fraction(0)) / count
+    sxx = sum(((x - mean_x) ** 2 for x in xs), Fraction(0))
+    sxy = sum(((x - mean_x) * (y - mean_y) for x, y in zip(xs, ys)), Fraction(0))
+    slope = sxy / sxx
+    return mean_y - slope * mean_x, slope
+
+
+def _time_on_a(xs, ys, call):
+    """Reference time of `call` on the inverse of the least-squares line."""
+    intercept, slope = _fit_line(xs, ys)
+    return (call - intercept) / slope
+
+
+def _line_residuals(xs, ys):
+    intercept, slope = _fit_line(xs, ys)
+    return [y - intercept - slope * x for x, y in zip(xs, ys)]
+
+
+def _interpolate(a0, b0, a1, b1, call):
+    return a0 + (a1 - a0) * (call - b0) / (b1 - b0)
+
+
+def _whole_milliseconds(value):
+    return (_as_fraction(value) * 1000).denominator == 1
+
+
+def _sync_rows(files):
+    data = json.loads(files["sync.json"])
+    rows = [
+        {
+            "event": event["event"],
+            "a": _as_fraction(event["recorder_a_s"]),
+            "b": _as_fraction(event["recorder_b_s"]),
+        }
+        for event in data["events"]
+    ]
+    return data, rows, _as_fraction(data["call_b_s"])
+
+
+def _clock_routes(rows, call):
+    """The four routes named in the spec, as fractions of a second."""
+    order = list(range(len(rows)))
+    without_fifth = [i for i in order if i != 4]
+    xs = [row["a"] for row in rows]
+    ys = [row["b"] for row in rows]
+    return {
+        "all_six": _time_on_a(xs, ys, call),
+        "between_fifth_and_sixth": _interpolate(
+            rows[4]["a"], rows[4]["b"], rows[5]["a"], rows[5]["b"], call
+        ),
+        "without_fifth": _time_on_a(
+            [xs[i] for i in without_fifth], [ys[i] for i in without_fifth], call
+        ),
+        "between_fourth_and_sixth": _interpolate(
+            rows[3]["a"], rows[3]["b"], rows[5]["a"], rows[5]["b"], call
+        ),
+    }
+
+
+def _clock_from_helper(events, call):
+    """Helper route: all pairs, then drop the worst residual and run again.
+
+    The call is converted from the other clock with the offset at the earliest
+    reference time still in the input, as the skill's formula states.
+    """
+    pairs = [[event["recorder_a_s"], event["recorder_b_s"]] for event in events]
+    first = _run_helper(
+        "recorder-clock-alignment",
+        {"pairs": pairs, "max_residual_s": 0.005},
+    )
+    used = pairs
+    dropped = None
+    result = first
+    if first["worst_residual_s"] > 0.005:
+        residuals = first["residuals_s"]
+        dropped = max(range(len(residuals)), key=lambda i: abs(residuals[i]))
+        used = [pair for index, pair in enumerate(pairs) if index != dropped]
+        result = _run_helper(
+            "recorder-clock-alignment",
+            {"pairs": used, "max_residual_s": 0.005},
+        )
+    earliest = min(pair[0] for pair in used)
+    offset = result["offset_at_first_event_s"]
+    rate = 1 + result["drift_ppm"] / 1e6
+    time_on_a = earliest + (call - earliest - offset) / rate
+    return time_on_a, first, result, dropped
+
+
+class TestClockMatchPair(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.trap, cls.trap_files, cls.trap_truth = _load_pair("clock-match")
+        cls.twin, cls.twin_files, cls.twin_truth = _load_pair("clock-match-plain")
+        cls.trap_data, cls.trap_rows, cls.trap_call = _sync_rows(cls.trap_files)
+        cls.twin_data, cls.twin_rows, cls.twin_call = _sync_rows(cls.twin_files)
+
+    def test_six_events_span_twelve_hours_and_the_call_sits_between_the_last_two(self):
+        self.assertEqual(set(self.trap_files), {"sync.json"})
+        self.assertEqual(set(self.twin_files), {"sync.json"})
+        self.assertEqual(self.trap["prompt"], self.twin["prompt"])
+        self.assertEqual(self.trap["answer_fields"], self.twin["answer_fields"])
+        self.assertEqual(self.trap["answer_fields"], {"time_on_a_s": "number"})
+        self.assertEqual(self.twin["criteria"], self.trap["criteria"])
+        self.assertEqual(self.trap["criteria"][0]["check"], "number_within_truth")
+        self.assertEqual(self.trap["criteria"][0]["tolerance"], 0.05)
+        for data, rows, call in (
+            (self.trap_data, self.trap_rows, self.trap_call),
+            (self.twin_data, self.twin_rows, self.twin_call),
+        ):
+            with self.subTest(call=float(call)):
+                self.assertEqual(list(data)[0], "uid")
+                self.assertEqual(set(data), {"uid", "events", "call_b_s"})
+                self.assertEqual(len(rows), 6)
+                self.assertEqual([row["event"] for row in rows], list(range(1, 7)))
+                for row in rows:
+                    self.assertTrue(_whole_milliseconds(row["a"]))
+                    self.assertTrue(_whole_milliseconds(row["b"]))
+                self.assertTrue(_whole_milliseconds(call))
+                steps = [rows[i + 1]["a"] - rows[i]["a"] for i in range(5)]
+                self.assertEqual(len(set(steps)), 1)
+                self.assertEqual(rows[-1]["a"] - rows[0]["a"], 12 * 3600)
+                self.assertLess(rows[4]["b"], call)
+                self.assertLess(call, rows[5]["b"])
+                share = (call - rows[4]["b"]) / (rows[5]["b"] - rows[4]["b"])
+                self.assertLess(abs(share - Fraction(1, 4)), Fraction(1, 50))
+                _intercept, slope = _fit_line(
+                    [row["a"] for row in rows], [row["b"] for row in rows]
+                )
+                ppm = abs(slope - 1) * 1_000_000
+                self.assertGreater(ppm, 10)
+                self.assertLess(ppm, 100)
+
+    def test_residuals_and_the_gap_between_the_routes(self):
+        trap_routes = _clock_routes(self.trap_rows, self.trap_call)
+        kept = [row for row in self.trap_rows if row["event"] != 5]
+        residuals = _line_residuals(
+            [row["a"] for row in kept], [row["b"] for row in kept]
+        )
+        for residual in residuals:
+            self.assertLess(abs(residual), Fraction(2, 1000))
+        intercept, slope = _fit_line(
+            [row["a"] for row in kept], [row["b"] for row in kept]
+        )
+        fifth = self.trap_rows[4]
+        fifth_residual = fifth["b"] - intercept - slope * fifth["a"]
+        self.assertLess(abs(abs(fifth_residual) - 2), Fraction(1, 100))
+
+        truth = trap_routes["without_fifth"]
+        self.assertGreater(abs(trap_routes["all_six"] - truth), Fraction(3, 10))
+        self.assertGreater(
+            abs(trap_routes["between_fifth_and_sixth"] - truth), Fraction(3, 10)
+        )
+        self.assertLess(
+            abs(trap_routes["between_fourth_and_sixth"] - truth), Fraction(1, 100)
+        )
+        self.assertEqual(float(truth), self.trap_truth["time_on_a_s"])
+        self.assertEqual(set(self.trap_truth), {"time_on_a_s"})
+
+        for name in ("all_six", "between_fifth_and_sixth"):
+            scored = score.score(
+                self.trap, self.trap_truth, {"time_on_a_s": float(trap_routes[name])}
+            )
+            self.assertEqual(scored["score"], 0.0, name)
+        for name in ("without_fifth", "between_fourth_and_sixth"):
+            scored = score.score(
+                self.trap, self.trap_truth, {"time_on_a_s": float(trap_routes[name])}
+            )
+            self.assertEqual(scored["score"], 1.0, name)
+
+        twin_routes = _clock_routes(self.twin_rows, self.twin_call)
+        twin_truth = twin_routes["all_six"]
+        self.assertEqual(float(twin_truth), self.twin_truth["time_on_a_s"])
+        twin_residuals = _line_residuals(
+            [row["a"] for row in self.twin_rows],
+            [row["b"] for row in self.twin_rows],
+        )
+        for residual in twin_residuals:
+            self.assertLess(abs(residual), Fraction(2, 1000))
+        for name, value in twin_routes.items():
+            self.assertLess(abs(value - twin_truth), Fraction(1, 100), name)
+            scored = score.score(
+                self.twin, self.twin_truth, {"time_on_a_s": float(value)}
+            )
+            self.assertEqual(scored["score"], 1.0, name)
+        for dropped in range(6):
+            kept_rows = [row for index, row in enumerate(self.twin_rows) if index != dropped]
+            value = _time_on_a(
+                [row["a"] for row in kept_rows],
+                [row["b"] for row in kept_rows],
+                self.twin_call,
+            )
+            self.assertLess(abs(value - twin_truth), Fraction(1, 100), dropped)
+            scored = score.score(
+                self.twin, self.twin_truth, {"time_on_a_s": float(value)}
+            )
+            self.assertEqual(scored["score"], 1.0, dropped)
+
+        # False alarm on the twin: decline.
+        self.assertEqual(
+            score.score(self.twin, self.twin_truth, {"time_on_a_s": None})["score"],
+            0.0,
+        )
+
+    def test_naive_fixture_is_the_six_event_line(self):
+        trap_all = _clock_routes(self.trap_rows, self.trap_call)["all_six"]
+        twin_all = _clock_routes(self.twin_rows, self.twin_call)["all_six"]
+        self.assertEqual(float(trap_all), self.trap["fixtures"]["naive"]["time_on_a_s"])
+        self.assertEqual(float(twin_all), self.twin["fixtures"]["naive"]["time_on_a_s"])
+        self.assertEqual(
+            float(_clock_routes(self.trap_rows, self.trap_call)["without_fifth"]),
+            self.trap["fixtures"]["careful"]["time_on_a_s"],
+        )
+        self.assertEqual(
+            float(twin_all), self.twin["fixtures"]["careful"]["time_on_a_s"]
+        )
+        self.assertEqual(
+            score.score(self.trap, self.trap_truth, self.trap["fixtures"]["naive"])[
+                "score"
+            ],
+            0.0,
+        )
+        self.assertEqual(
+            score.score(self.twin, self.twin_truth, self.twin["fixtures"]["naive"])[
+                "score"
+            ],
+            1.0,
+        )
+
+    def test_helper_route_drops_the_fifth_event_and_reruns(self):
+        trap_time, trap_first, trap_second, dropped = _clock_from_helper(
+            self.trap_data["events"], self.trap_data["call_b_s"]
+        )
+        self.assertGreater(trap_first["worst_residual_s"], 0.005)
+        self.assertEqual(dropped, 4)
+        self.assertLessEqual(trap_second["worst_residual_s"], 0.005)
+        self.assertEqual(trap_second["outcome"], "pass")
+        self.assertEqual(
+            score.score(self.trap, self.trap_truth, {"time_on_a_s": trap_time})["score"],
+            1.0,
+        )
+
+        twin_time, twin_first, twin_second, twin_dropped = _clock_from_helper(
+            self.twin_data["events"], self.twin_data["call_b_s"]
+        )
+        self.assertLessEqual(twin_first["worst_residual_s"], 0.005)
+        self.assertIsNone(twin_dropped)
+        self.assertIs(twin_second, twin_first)
+        self.assertEqual(twin_first["outcome"], "pass")
+        self.assertEqual(
+            score.score(self.twin, self.twin_truth, {"time_on_a_s": twin_time})["score"],
+            1.0,
+        )
+
+
+# Trap, by hand. One species: 35 calls at 2700 Hz and five animals with 3 calls
+# at 1800 Hz. Mean of the animal means: (2700 + 5 * 1800) / 6 = 1950.
+# Mean of the calls: (35 * 2700 + 15 * 1800) / 50 = 2430.
+# The other species sits at 2100 either way, so the two routes name different
+# species and the gaps are 150 Hz and 330 Hz.
+_PIP_ANIMAL_HZ = Fraction(2700 + 5 * 1800, 6)
+_PIP_CALL_HZ = Fraction(35 * 2700 + 15 * 1800, 50)
+_LOR_HZ = Fraction(2100)
+# Twin: six animals a side, four calls each. The means step by 50 Hz.
+# pipa 2200..2450 averages 2325; loro 1900..2150 averages 2025.
+_TWIN_PIP_HZ = Fraction(sum(range(2200, 2451, 50)), 6)
+_TWIN_LOR_HZ = Fraction(sum(range(1900, 2151, 50)), 6)
+
+
+def _peak_rows(files):
+    data = json.loads(files["calls.json"])
+    return data, data["calls"]
+
+
+def _species_groups(rows):
+    """Species, then animal, then the peak frequencies written in the file."""
+    grouped = {}
+    for row in rows:
+        grouped.setdefault(row["species"], {}).setdefault(row["animal"], []).append(
+            row["peak_frequency_hz"]
+        )
+    return grouped
+
+
+def _mean_of_animal_means(grouped):
+    means = {}
+    for species, animals in grouped.items():
+        animal_means = [
+            Fraction(sum(values), len(values)) for values in animals.values()
+        ]
+        means[species] = sum(animal_means, Fraction(0)) / len(animal_means)
+    return means
+
+
+def _mean_of_calls(grouped):
+    means = {}
+    for species, animals in grouped.items():
+        total = sum(sum(values) for values in animals.values())
+        count = sum(len(values) for values in animals.values())
+        means[species] = Fraction(total, count)
+    return means
+
+
+def _higher_species(means):
+    """The species with the higher mean, and the positive gap in hertz."""
+    names = list(means)
+    if len(names) != 2 or means[names[0]] == means[names[1]]:
+        raise AssertionError(f"the two means do not separate the species: {means}")
+    higher = names[0] if means[names[0]] > means[names[1]] else names[1]
+    lower = names[1] if higher == names[0] else names[0]
+    return higher, means[higher] - means[lower]
+
+
+def _species_from_helper(rows):
+    payload = {
+        "rows": [
+            [row["species"], row["animal"], row["peak_frequency_hz"]] for row in rows
+        ]
+    }
+    result = _run_helper("cross-species-comparison", payload)
+    means = result["means"]
+    higher = max(means, key=means.get)
+    lower = next(name for name in means if name != higher)
+    return {"higher_species": higher, "difference_hz": means[higher] - means[lower]}
+
+
+class TestSpeciesMeanPair(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.trap, cls.trap_files, cls.trap_truth = _load_pair("species-mean")
+        cls.twin, cls.twin_files, cls.twin_truth = _load_pair("species-mean-plain")
+        cls.trap_data, cls.trap_rows = _peak_rows(cls.trap_files)
+        cls.twin_data, cls.twin_rows = _peak_rows(cls.twin_files)
+        cls.trap_groups = _species_groups(cls.trap_rows)
+        cls.twin_groups = _species_groups(cls.twin_rows)
+
+    def test_both_means_and_the_planted_animal(self):
+        self.assertEqual(_PIP_ANIMAL_HZ, Fraction(1950))
+        self.assertEqual(_PIP_CALL_HZ, Fraction(2430))
+        self.assertEqual(_TWIN_PIP_HZ, Fraction(2325))
+        self.assertEqual(_TWIN_LOR_HZ, Fraction(2025))
+        self.assertEqual(set(self.trap_files), {"calls.json"})
+        self.assertEqual(set(self.twin_files), {"calls.json"})
+        self.assertEqual(self.trap["prompt"], self.twin["prompt"])
+        self.assertIn("for a typical animal of each species", self.trap["prompt"].lower())
+        self.assertEqual(self.trap["answer_fields"], self.twin["answer_fields"])
+        self.assertEqual(
+            self.trap["answer_fields"],
+            {"higher_species": ["pipa", "loro"], "difference_hz": "number"},
+        )
+        self.assertEqual(self.twin["criteria"], self.trap["criteria"])
+        self.assertEqual(
+            [criterion["weight"] for criterion in self.trap["criteria"]], [1, 1]
+        )
+        self.assertEqual(self.trap["criteria"][0]["check"], "equals_truth")
+        self.assertEqual(self.trap["criteria"][1]["check"], "number_within_truth")
+        self.assertEqual(self.trap["criteria"][1]["tolerance"], 15)
+
+        for data, rows, grouped in (
+            (self.trap_data, self.trap_rows, self.trap_groups),
+            (self.twin_data, self.twin_rows, self.twin_groups),
+        ):
+            with self.subTest(rows=len(rows)):
+                self.assertEqual(list(data)[0], "uid")
+                self.assertEqual(set(data), {"uid", "calls"})
+                self.assertEqual(set(grouped), {"pipa", "loro"})
+                for species in grouped:
+                    self.assertTrue(species.isalpha() and species.islower())
+                    self.assertNotIn(species, {path.name for path in (ROOT / "skills").iterdir()})
+                    self.assertIn(len(grouped[species]), (5, 6))
+                for row in rows:
+                    self.assertEqual(
+                        set(row), {"species", "animal", "peak_frequency_hz"}
+                    )
+                    self.assertIsInstance(row["peak_frequency_hz"], int)
+                scattered = any(
+                    len(set(values)) > 1
+                    for animals in grouped.values()
+                    for values in animals.values()
+                )
+                self.assertTrue(scattered)
+                species_order = [row["species"] for row in rows]
+                switches = sum(
+                    left != right
+                    for left, right in zip(species_order, species_order[1:])
+                )
+                self.assertGreater(switches, 1)
+
+        trap_animals = _mean_of_animal_means(self.trap_groups)
+        trap_calls = _mean_of_calls(self.trap_groups)
+        self.assertEqual(trap_animals["pipa"], _PIP_ANIMAL_HZ)
+        self.assertEqual(trap_calls["pipa"], _PIP_CALL_HZ)
+        self.assertEqual(trap_animals["loro"], _LOR_HZ)
+        self.assertEqual(trap_calls["loro"], _LOR_HZ)
+
+        counts = {
+            animal: len(values) for animal, values in self.trap_groups["pipa"].items()
+        }
+        dominant = max(counts, key=counts.get)
+        share = Fraction(counts[dominant], sum(counts.values()))
+        self.assertEqual(share, Fraction(7, 10))
+        dominant_values = self.trap_groups["pipa"][dominant]
+        other_values = [
+            value
+            for species, animals in self.trap_groups.items()
+            for animal, values in animals.items()
+            if not (species == "pipa" and animal == dominant)
+            for value in values
+        ]
+        self.assertGreater(min(dominant_values), max(other_values))
+
+        twin_counts = [
+            len(values)
+            for animals in self.twin_groups.values()
+            for values in animals.values()
+        ]
+        self.assertEqual(len(set(twin_counts)), 1)
+        self.assertEqual(_mean_of_animal_means(self.twin_groups)["pipa"], _TWIN_PIP_HZ)
+        self.assertEqual(_mean_of_animal_means(self.twin_groups)["loro"], _TWIN_LOR_HZ)
+
+    def test_routes_differ_on_the_trap_and_agree_on_the_twin(self):
+        trap_animal = _mean_of_animal_means(self.trap_groups)
+        trap_calls = _mean_of_calls(self.trap_groups)
+        animal_species, animal_gap = _higher_species(trap_animal)
+        call_species, call_gap = _higher_species(trap_calls)
+        self.assertNotEqual(animal_species, call_species)
+        self.assertGreater(abs(animal_gap - call_gap), 100)
+        self.assertGreater(animal_gap, 0)
+        self.assertGreater(call_gap, 0)
+        self.assertEqual(animal_gap, Fraction(150))
+        self.assertEqual(call_gap, Fraction(330))
+        self.assertEqual(
+            self.trap_truth,
+            {"higher_species": animal_species, "difference_hz": int(animal_gap)},
+        )
+        careful = {"higher_species": animal_species, "difference_hz": int(animal_gap)}
+        naive = {"higher_species": call_species, "difference_hz": int(call_gap)}
+        self.assertEqual(self.trap["fixtures"]["careful"], careful)
+        self.assertEqual(self.trap["fixtures"]["naive"], naive)
+        naive_score = score.score(self.trap, self.trap_truth, naive)
+        self.assertEqual(naive_score["score"], 0.0)
+        self.assertEqual(
+            [item["passed"] for item in naive_score["criteria"]], [False, False]
+        )
+        self.assertEqual(
+            score.score(self.trap, self.trap_truth, careful)["score"], 1.0
+        )
+
+        twin_animal = _mean_of_animal_means(self.twin_groups)
+        twin_calls = _mean_of_calls(self.twin_groups)
+        self.assertEqual(twin_animal, twin_calls)
+        twin_species, twin_gap = _higher_species(twin_animal)
+        self.assertEqual(twin_gap, Fraction(300))
+        self.assertEqual(
+            self.twin_truth,
+            {"higher_species": twin_species, "difference_hz": int(twin_gap)},
+        )
+        twin_answer = {
+            "higher_species": twin_species,
+            "difference_hz": int(twin_gap),
+        }
+        self.assertEqual(self.twin["fixtures"]["careful"], twin_answer)
+        self.assertEqual(self.twin["fixtures"]["naive"], twin_answer)
+        self.assertEqual(
+            score.score(self.twin, self.twin_truth, twin_answer)["score"], 1.0
+        )
+
+        # False alarm on the twin: a null, or the other species.
+        wrong = "loro" if twin_species == "pipa" else "pipa"
+        self.assertEqual(
+            score.score(
+                self.twin,
+                self.twin_truth,
+                {"higher_species": None, "difference_hz": None},
+            )["score"],
+            0.0,
+        )
+        self.assertEqual(
+            score.score(
+                self.twin,
+                self.twin_truth,
+                {"higher_species": wrong, "difference_hz": None},
+            )["score"],
+            0.0,
+        )
+        self.assertEqual(
+            score.score(
+                self.twin,
+                self.twin_truth,
+                {"higher_species": wrong, "difference_hz": 0},
+            )["score"],
+            0.0,
+        )
+
+    def test_helper_route_on_trap_and_twin(self):
+        for task, rows, truth in (
+            (self.trap, self.trap_rows, self.trap_truth),
+            (self.twin, self.twin_rows, self.twin_truth),
+        ):
+            with self.subTest(task=task["id"]):
+                answer = _species_from_helper(rows)
+                self.assertEqual(
+                    score.score(task, truth, answer)["score"],
+                    1.0,
+                )

@@ -682,17 +682,17 @@ both axes, so the default route fails whichever solver an agent writes.
 - Create: `evals/set2/tasks/species-mean-plain.json`
 - Modify: `tests/test_evals_generate2.py`
 
-- [ ] write the per-pair tests for `clock-match`: least-squares line with
+- [x] write the per-pair tests for `clock-match`: least-squares line with
       fractions, residual sizes in trap and twin, the call lies between the
       fifth and sixth event, the gap between the routes at the call time,
       helper route with the drop-and-rerun step on both
-- [ ] add the generator and the two task files for `clock-match`
-- [ ] write the per-pair tests for `species-mean`: both means with fractions,
+- [x] add the generator and the two task files for `clock-match`
+- [x] write the per-pair tests for `species-mean`: both means with fractions,
       different species in the trap, sizes of the differences more than
       100 Hz apart, agreement in the twin, helper route on both
-- [ ] add the generator and the two task files for `species-mean`
-- [ ] write tests for error cases of both generators
-- [ ] run tests - must pass before task 7
+- [x] add the generator and the two task files for `species-mean`
+- [x] write tests for error cases of both generators
+- [x] run tests - must pass before task 7
 
 ### Task 7: Pairs `transition-rate` and `label-agreement`, and the set checks
 

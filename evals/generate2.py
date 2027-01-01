@@ -675,6 +675,248 @@ def _generate_detectable_difference(_rng, params, _canary):
     )
 
 
+_CLOCK_KEYS = (
+    "recorder_a_s",
+    "rate_ppm",
+    "residual_ms",
+    "shifted_event",
+    "shift_s",
+    "call_b_s",
+)
+_CLOCK_EVENTS = 6
+
+
+def _whole_milliseconds(value, label):
+    if not _is_number(value):
+        raise ValueError(f"{label} must be a finite number, got {value!r}")
+    frac = _fraction(value)
+    if (frac * 1000).denominator != 1:
+        raise ValueError(f"{label} must be a whole number of milliseconds, got {value!r}")
+    return frac
+
+
+def _round_to_millisecond(value):
+    """Nearest millisecond. A tie goes to the even millisecond."""
+    return Fraction(round(value * 1000), 1000)
+
+
+def _fit_clock(xs, ys):
+    """Intercept and slope of the least-squares line of ys on xs.
+
+    The slope is recorder B's rate against recorder A. It has to advance,
+    because the call's time on A is the line solved for A.
+    """
+    count = len(xs)
+    mean_x = sum(xs, Fraction(0)) / count
+    mean_y = sum(ys, Fraction(0)) / count
+    sxx = sum(((x - mean_x) ** 2 for x in xs), Fraction(0))
+    if sxx == 0:
+        raise ValueError("recorder A times must span more than 0 s")
+    slope = (
+        sum(((x - mean_x) * (y - mean_y) for x, y in zip(xs, ys)), Fraction(0)) / sxx
+    )
+    if slope <= 0:
+        raise ValueError("the fitted rate must advance")
+    return mean_y - slope * mean_x, slope
+
+
+def _generate_clock_match(_rng, params, _canary):
+    """sync.json with six events and the time of one call on recorder B.
+
+    Both clocks are written to the millisecond. The truth is the least-squares
+    line through the events that were not shifted, solved for recorder A's
+    time at the call. The line is fitted to the written times.
+    """
+    _expect_keys(params, _CLOCK_KEYS)
+    raw_a = params["recorder_a_s"]
+    if not isinstance(raw_a, list) or len(raw_a) != _CLOCK_EVENTS:
+        raise ValueError("recorder_a_s must be a list of six times")
+    times_a = [_whole_milliseconds(value, "recorder A time") for value in raw_a]
+    if any(times_a[i] >= times_a[i + 1] for i in range(_CLOCK_EVENTS - 1)):
+        raise ValueError("recorder A times must be strictly increasing")
+
+    ppm = _fraction(_number(params, "rate_ppm"))
+    rate = 1 + ppm / 1_000_000
+    if rate <= 0:
+        raise ValueError(f"rate must be positive, got {params['rate_ppm']!r}")
+
+    raw_residuals = params["residual_ms"]
+    if not isinstance(raw_residuals, list) or len(raw_residuals) != _CLOCK_EVENTS:
+        raise ValueError("residual_ms must be a list of six numbers")
+    residuals = []
+    for item in raw_residuals:
+        if not _is_number(item):
+            raise ValueError(f"residual must be a finite number, got {item!r}")
+        residuals.append(_fraction(item) / 1000)
+
+    shift = _whole_milliseconds(params["shift_s"], "shift")
+    shifted = params["shifted_event"]
+    if shifted is None:
+        if shift != 0:
+            raise ValueError("shift_s must be 0 when no event is shifted")
+        shifted_index = None
+    else:
+        if not _is_integer(shifted) or not 1 <= shifted <= _CLOCK_EVENTS:
+            raise ValueError(
+                f"shifted_event must be an integer from 1 to 6, or null, got {shifted!r}"
+            )
+        if shift == 0:
+            raise ValueError("shift_s must not be 0 when an event is shifted")
+        shifted_index = shifted - 1
+
+    times_b = [
+        _round_to_millisecond(time_a * rate + residual)
+        for time_a, residual in zip(times_a, residuals)
+    ]
+    if shifted_index is not None:
+        times_b[shifted_index] += shift
+    for time_b in times_b:
+        if time_b < 0 or time_b > 10**10:
+            raise ValueError(f"recorder B time is outside 0 to 1e10 s, got {time_b}")
+
+    call = _whole_milliseconds(params["call_b_s"], "call time")
+    fifth, sixth = times_b[4], times_b[5]
+    if not fifth < call < sixth:
+        raise ValueError("call time must lie between the fifth and the sixth event")
+
+    kept = [index for index in range(_CLOCK_EVENTS) if index != shifted_index]
+    intercept, slope = _fit_clock(
+        [times_a[index] for index in kept], [times_b[index] for index in kept]
+    )
+    time_on_a = (call - intercept) / slope
+    events = [
+        {
+            "event": number,
+            "recorder_a_s": _json_number(time_a),
+            "recorder_b_s": _json_number(time_b),
+        }
+        for number, (time_a, time_b) in enumerate(zip(times_a, times_b), start=1)
+    ]
+    body = {"events": events, "call_b_s": _json_number(call)}
+    return {"sync.json": format_data_file(body)}, {"time_on_a_s": float(time_on_a)}
+
+
+_SPECIES_KEYS = ("spread_hz", "animals")
+_ANIMAL_KEYS = ("species", "animal", "calls", "mean_hz")
+
+
+def _species_word(value):
+    if (
+        not isinstance(value, str)
+        or not value.isascii()
+        or not value.isalpha()
+        or not value.islower()
+    ):
+        raise ValueError(f"species must be one lower-case word, got {value!r}")
+    return value
+
+
+def _scatter_hz(rng, count, spread):
+    """Whole-hertz offsets that sum to zero, so the animal mean stays put."""
+    offsets = []
+    for _ in range(count // 2):
+        step = rng.randint(0, spread)
+        offsets.append(step)
+        offsets.append(-step)
+    if count % 2:
+        offsets.append(0)
+    rng.shuffle(offsets)
+    return offsets
+
+
+def _animal_mean_by_species(rows):
+    """Mean of each animal's calls, then the mean of those means."""
+    grouped = {}
+    for row in rows:
+        grouped.setdefault(row["species"], {}).setdefault(row["animal"], []).append(
+            row["peak_frequency_hz"]
+        )
+    means = {}
+    for species, animals in grouped.items():
+        animal_means = [
+            Fraction(sum(values), len(values)) for values in animals.values()
+        ]
+        means[species] = sum(animal_means, Fraction(0)) / len(animal_means)
+    return means
+
+
+def _positive_gap(means):
+    names = list(means)
+    if len(names) != 2:
+        raise ValueError("there must be two species")
+    left, right = names
+    if means[left] == means[right]:
+        raise ValueError("the two species have the same mean")
+    if means[left] > means[right]:
+        higher, gap = left, means[left] - means[right]
+    else:
+        higher, gap = right, means[right] - means[left]
+    if gap.denominator == 1:
+        return higher, int(gap)
+    return higher, _json_number(gap)
+
+
+def _generate_species_mean(rng, params, _canary):
+    """calls.json with one row per call. The row order is a seeded shuffle.
+
+    The truth is the mean of the animal means, from the frequencies as they
+    are written. The calls of one animal sum to its mean times their count.
+    """
+    _expect_keys(params, _SPECIES_KEYS)
+    spread = params["spread_hz"]
+    if not _is_integer(spread) or spread < 0:
+        raise ValueError(f"spread_hz must be a non-negative integer, got {spread!r}")
+    animals = params["animals"]
+    if not isinstance(animals, list) or not animals:
+        raise ValueError("animals must be a non-empty list")
+
+    specs = []
+    seen = set()
+    for item in animals:
+        if not isinstance(item, dict):
+            raise ValueError("each animal must be an object")
+        _expect_keys(item, _ANIMAL_KEYS)
+        species = _species_word(item["species"])
+        animal = _text_token(item["animal"], "animal")
+        calls = _positive_int(item["calls"], "calls")
+        mean = item["mean_hz"]
+        if not _is_integer(mean) or mean <= 0:
+            raise ValueError(f"mean_hz must be a positive integer, got {mean!r}")
+        if spread >= mean:
+            raise ValueError("spread_hz must be smaller than every mean_hz")
+        key = (species, animal)
+        if key in seen:
+            raise ValueError(f"duplicate animal {animal!r} for {species!r}")
+        seen.add(key)
+        specs.append((species, animal, calls, mean))
+
+    by_species = {}
+    for species, _animal, _calls, _mean in specs:
+        by_species[species] = by_species.get(species, 0) + 1
+    if len(by_species) != 2:
+        raise ValueError("there must be two species")
+    for species, count in by_species.items():
+        if count < 2:
+            raise ValueError(f"{species} must have at least two animals")
+
+    rows = []
+    for species, animal, calls, mean in specs:
+        for offset in _scatter_hz(rng, calls, spread):
+            rows.append(
+                {
+                    "species": species,
+                    "animal": animal,
+                    "peak_frequency_hz": mean + offset,
+                }
+            )
+    rng.shuffle(rows)
+    higher, gap = _positive_gap(_animal_mean_by_species(rows))
+    return (
+        {"calls.json": format_data_file({"calls": rows})},
+        {"higher_species": higher, "difference_hz": gap},
+    )
+
+
 # name -> callable(rng, params, canary) -> (files, truth)
 # files maps a relative path to text. Text that is not JSON is kept as written.
 GENERATORS = {
@@ -684,6 +926,8 @@ GENERATORS = {
     "source_position": _generate_source_position,
     "repertoire_size": _generate_repertoire_size,
     "detectable_difference": _generate_detectable_difference,
+    "clock_match": _generate_clock_match,
+    "species_mean": _generate_species_mean,
 }
 
 
