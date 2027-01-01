@@ -285,6 +285,46 @@ class TestSet2TaskFiles(unittest.TestCase):
                     )
                     self.assertNotIn(json.dumps(truth, sort_keys=True), content)
 
+    def test_the_set_has_twenty_paired_files(self):
+        self.assertEqual(len(self.paths), 20)
+        traps = {}
+        twins = {}
+        for task_id, (_path, task) in self.by_id.items():
+            if task["kind"] == "trap":
+                traps[task_id] = task
+            else:
+                self.assertEqual(task["kind"], "clean")
+                twins[task_id] = task
+
+        pointed = {}
+        for twin_id, twin in twins.items():
+            self.assertIn("twin_of", twin)
+            trap_id = twin["twin_of"]
+            self.assertIn(trap_id, traps, twin_id)
+            self.assertNotIn(trap_id, pointed, trap_id)
+            pointed[trap_id] = twin_id
+            self.assertEqual(twin_id, trap_id + "-plain")
+            self.assertEqual(twin["target_skill"], traps[trap_id]["target_skill"])
+            _files, twin_truth = self.built[twin_id]
+            cautious = score.score(twin, twin_truth, twin["fixtures"]["cautious"])
+            self.assertEqual(cautious["score"], 0.0, twin_id)
+        self.assertEqual(set(pointed), set(traps))
+
+        skills = [task["target_skill"] for task in traps.values()]
+        self.assertEqual(len(skills), len(set(skills)))
+        set1 = set()
+        for path in sorted((ROOT / "evals" / "tasks").glob("*.json")):
+            set1.add(score.load_task(path)["target_skill"])
+        self.assertTrue(set(skills).isdisjoint(set1))
+
+        partial = []
+        for trap_id, trap in traps.items():
+            _files, truth = self.built[trap_id]
+            cautious = score.score(trap, truth, trap["fixtures"]["cautious"])["score"]
+            if cautious > 0:
+                partial.append(trap_id)
+        self.assertLessEqual(len(partial), 1)
+
     def _assert_free(self, task_name, location, text, banned):
         lowered = text.lower()
         for term in banned:

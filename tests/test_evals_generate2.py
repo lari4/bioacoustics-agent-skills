@@ -496,6 +496,36 @@ def _species_params(**overrides):
     return params
 
 
+def _transition_params(**overrides):
+    params = {
+        "bouts": [
+            ["womp", "keet", "tock", "luma"],
+            ["keet", "womp"],
+        ],
+        "from_type": "keet",
+        "to_type": "womp",
+        "within_s": 1,
+        "between_s": 180,
+    }
+    params.update(overrides)
+    return params
+
+
+def _label_params(**overrides):
+    params = {
+        "annotators": ["rater_a", "rater_b"],
+        "minimum": 0.8,
+        "pairs": [
+            {"left": "peep", "right": "peep", "clips": 4},
+            {"left": "trill", "right": "trill", "clips": 3},
+            {"left": "hiss", "right": "hiss", "clips": 2},
+            {"left": "peep", "right": "trill", "clips": 1},
+        ],
+    }
+    params.update(overrides)
+    return params
+
+
 def _build_params(name, params):
     return generate2.build(
         {
@@ -1123,6 +1153,132 @@ class TestPairGeneratorErrors(unittest.TestCase):
             with self.subTest(overrides=sorted(overrides)):
                 with self.assertRaises(ValueError):
                     _build_params("species_mean", _species_params(**overrides))
+
+    def test_transition_rate_rejects_a_missing_parameter(self):
+        _build_params("transition_rate", _transition_params())
+        for key in _transition_params():
+            with self.subTest(key=key):
+                params = _transition_params()
+                del params[key]
+                with self.assertRaisesRegex(ValueError, "missing parameter"):
+                    _build_params("transition_rate", params)
+
+    def test_transition_rate_does_not_repair_a_bad_sequence(self):
+        cases = (
+            {"extra": 1},
+            {"bouts": []},
+            {"bouts": [[]]},
+            {"bouts": ["keet", "womp", "tock", "luma"]},
+            {"bouts": [["Keet", "womp", "tock", "luma"], ["keet", "womp"]]},
+            {"bouts": [["keet "], ["womp"], ["tock"], ["luma"]]},
+            {"bouts": [[1, "womp", "tock", "luma"], ["keet", "womp"]]},
+            {"within_s": 0},
+            {"within_s": -1},
+            {"within_s": 2},
+            {"within_s": True},
+            {"between_s": 120},
+            {"between_s": 90},
+            {"between_s": True},
+            {"from_type": "nope"},
+            {"to_type": "keet"},
+            {"from_type": "Womp"},
+            {
+                "bouts": [
+                    ["womp", "keet", "tock"],
+                    ["keet", "womp"],
+                ]
+            },
+            {
+                "bouts": [
+                    ["womp", "keet", "tock", "luma", "burr"],
+                    ["keet", "womp"],
+                ]
+            },
+            {"bouts": [["keet"], ["womp"], ["tock"], ["luma"]]},
+        )
+        for overrides in cases:
+            with self.subTest(overrides=sorted(overrides)):
+                with self.assertRaisesRegex(
+                    ValueError,
+                    "parameter|bout|call type|within_s|between_s|call types|from_type|to_type|next call",
+                ):
+                    _build_params("transition_rate", _transition_params(**overrides))
+
+    def test_label_agreement_rejects_a_missing_parameter(self):
+        _build_params("label_agreement", _label_params())
+        for key in _label_params():
+            with self.subTest(key=key):
+                params = _label_params()
+                del params[key]
+                with self.assertRaisesRegex(ValueError, "missing parameter"):
+                    _build_params("label_agreement", params)
+
+    def test_label_agreement_does_not_repair_a_bad_table(self):
+        cases = (
+            {"extra": 1},
+            {"annotators": ["rater_a"]},
+            {"annotators": ["rater_a", "rater_a"]},
+            {"annotators": ["rater_a", "rater_b", "rater_c"]},
+            {"annotators": ["rater_a", " rater_b"]},
+            {"minimum": 0.9},
+            {"minimum": 0},
+            {"minimum": 1},
+            {"minimum": True},
+            {"pairs": []},
+            {"pairs": [{"left": "peep", "right": "peep", "clips": 0}]},
+            {"pairs": [{"left": "peep", "right": "peep", "clips": -3}]},
+            {"pairs": [{"left": "peep", "right": "peep", "clips": 1.5}]},
+            {"pairs": [{"left": "peep", "right": "peep", "clips": True}]},
+            {
+                "pairs": [
+                    {"left": "peep", "right": "peep", "clips": 2},
+                    {"left": "peep", "right": "peep", "clips": 2},
+                    {"left": "trill", "right": "trill", "clips": 2},
+                    {"left": "hiss", "right": "hiss", "clips": 2},
+                ]
+            },
+            {
+                "pairs": [
+                    {"left": "peep", "right": "peep", "clips": 4},
+                    {"left": "trill", "right": "trill", "clips": 4},
+                ]
+            },
+            {
+                "pairs": [
+                    {"left": "peep", "right": "peep", "clips": 2},
+                    {"left": "trill", "right": "trill", "clips": 2},
+                    {"left": "hiss", "right": "hiss", "clips": 2},
+                    {"left": "moan", "right": "moan", "clips": 2},
+                ]
+            },
+            {"pairs": [["peep", "peep", 4]]},
+            {
+                "pairs": [
+                    {"left": "Peep", "right": "peep", "clips": 2},
+                    {"left": "trill", "right": "trill", "clips": 2},
+                    {"left": "hiss", "right": "hiss", "clips": 2},
+                ]
+            },
+            {
+                "pairs": [
+                    {
+                        "left": "peep",
+                        "right": "peep",
+                        "clips": 2,
+                        "extra": 1,
+                    },
+                    {"left": "trill", "right": "trill", "clips": 2},
+                    {"left": "hiss", "right": "hiss", "clips": 2},
+                ]
+            },
+        )
+        for overrides in cases:
+            with self.subTest(overrides=sorted(overrides)):
+                with self.assertRaisesRegex(
+                    ValueError,
+                    "parameter|annotators|minimum|pairs|clips|duplicate|call types|label",
+                ):
+                    _build_params("label_agreement", _label_params(**overrides))
 
 
 # Hand counts for the selection table: three types, forty selections.
@@ -2883,3 +3039,565 @@ class TestSpeciesMeanPair(unittest.TestCase):
                     score.score(task, truth, answer)["score"],
                     1.0,
                 )
+
+
+# Hand count of the trap. Six bouts are womp, keet, womp, luma, keet: the
+# only keet with a next call in the bout goes to womp, and the bout ends on
+# keet. Six bouts are womp, keet, tock, keet: that keet goes to tock, and the
+# bout ends on keet. So 6 of the 12 within-bout keet pairs go to womp, and 6
+# of the 24 keet calls do. Every bout starts on womp and ends on keet, and
+# the last row is keet, so 11 of the 12 bout changes are keet then womp:
+# 17 of the 23 adjacent rows that start with keet.
+_TR_NOTE = (
+    "Calls less than 2 s apart form a bout, and bouts are minutes apart. "
+    "A call that ends a bout has no next call."
+)
+_TR_FIRST = "keet"
+_TR_SECOND = "womp"
+_TR_TRAP_TO_SECOND = 6
+_TR_TRAP_WITH_NEXT = 12
+_TR_TRAP_ALL = 24
+_TR_TRAP_ADJACENT_TO_SECOND = 17
+_TR_TRAP_ADJACENT = 23
+# One bout, eight times keet, womp, tock, keet, luma. Each repeat contributes
+# two keet calls, one of them followed by womp. The bout ends on luma, so
+# every keet has a next call. Adjacent rows and the within-bout pairs match.
+_TR_TWIN_TO_SECOND = 8
+_TR_TWIN_WITH_NEXT = 16
+_TR_TWIN_ALL = 16
+
+
+def _sequence(files):
+    data = json.loads(files["sequence.json"])
+    return data, data["calls"]
+
+
+def _transition_counts(rows, first, second):
+    """Count pairs from the rows themselves.
+
+    A within-bout pair is two calls that follow each other inside one bout.
+    An adjacent pair is two rows that follow each other in the file, which
+    includes a row that ends a bout and the row that starts the next one.
+    """
+    bouts = []
+    current = []
+    current_id = None
+    for row in rows:
+        if row["bout"] != current_id:
+            if current:
+                bouts.append(current)
+            current = []
+            current_id = row["bout"]
+        current.append(row)
+    if current:
+        bouts.append(current)
+
+    to_second = with_next = all_first = 0
+    for bout in bouts:
+        calls = [row["call_type"] for row in bout]
+        all_first += sum(call == first for call in calls)
+        for left, right in zip(calls, calls[1:]):
+            if left == first:
+                with_next += 1
+                if right == second:
+                    to_second += 1
+
+    adjacent_to_second = adjacent = 0
+    for left, right in zip(rows, rows[1:]):
+        if left["call_type"] == first:
+            adjacent += 1
+            if right["call_type"] == second:
+                adjacent_to_second += 1
+    return bouts, to_second, with_next, all_first, adjacent_to_second, adjacent
+
+
+def _transition_from_helper(rows):
+    _bouts, *_rest = _transition_counts(rows, _TR_FIRST, _TR_SECOND)
+    payload = {"bouts": [[row["call_type"] for row in bout] for bout in _bouts]}
+    result = _run_helper("sequence-grammar-analysis", payload)
+    probability = result["probabilities"][_TR_FIRST][_TR_SECOND]
+    return {"p_a_then_b": probability}
+
+
+class TestTransitionRatePair(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.trap, cls.trap_files, cls.trap_truth = _load_pair("transition-rate")
+        cls.twin, cls.twin_files, cls.twin_truth = _load_pair("transition-rate-plain")
+        cls.trap_data, cls.trap_rows = _sequence(cls.trap_files)
+        cls.twin_data, cls.twin_rows = _sequence(cls.twin_files)
+        (
+            cls.trap_bouts,
+            cls.trap_to_second,
+            cls.trap_with_next,
+            cls.trap_all,
+            cls.trap_adjacent_to_second,
+            cls.trap_adjacent,
+        ) = _transition_counts(cls.trap_rows, _TR_FIRST, _TR_SECOND)
+        (
+            cls.twin_bouts,
+            cls.twin_to_second,
+            cls.twin_with_next,
+            cls.twin_all,
+            cls.twin_adjacent_to_second,
+            cls.twin_adjacent,
+        ) = _transition_counts(cls.twin_rows, _TR_FIRST, _TR_SECOND)
+
+    def test_counts_gaps_and_the_two_rates(self):
+        self.assertEqual(set(self.trap_files), {"sequence.json"})
+        self.assertEqual(set(self.twin_files), {"sequence.json"})
+        self.assertEqual(self.trap["prompt"], self.twin["prompt"])
+        self.assertIn(_TR_FIRST, self.trap["prompt"])
+        self.assertIn(_TR_SECOND, self.trap["prompt"])
+        self.assertEqual(
+            self.trap["answer_fields"], self.twin["answer_fields"]
+        )
+        self.assertEqual(self.trap["answer_fields"], {"p_a_then_b": "number"})
+        self.assertEqual(self.trap["criteria"], self.twin["criteria"])
+        self.assertEqual(self.trap["criteria"][0]["check"], "number_within_truth")
+        self.assertEqual(self.trap["criteria"][0]["tolerance"], 0.005)
+        self.assertEqual(self.trap_data["notes"], _TR_NOTE)
+        self.assertEqual(self.twin_data["notes"], _TR_NOTE)
+        self.assertEqual(list(self.trap_data)[0], "uid")
+        self.assertEqual(set(self.trap_data), {"uid", "notes", "calls"})
+
+        for rows, bouts, expected_bouts in (
+            (self.trap_rows, self.trap_bouts, 12),
+            (self.twin_rows, self.twin_bouts, 1),
+        ):
+            with self.subTest(bouts=expected_bouts):
+                self.assertEqual(len(bouts), expected_bouts)
+                types = {row["call_type"] for row in rows}
+                self.assertEqual(len(types), 4)
+                self.assertIn(_TR_FIRST, types)
+                self.assertIn(_TR_SECOND, types)
+                for previous, row in zip(rows, rows[1:]):
+                    gap = row["start_s"] - previous["start_s"]
+                    if previous["bout"] == row["bout"]:
+                        self.assertGreater(gap, 0)
+                        self.assertLess(gap, 2)
+                    else:
+                        self.assertGreater(gap, 120)
+                seen = []
+                for bout in bouts:
+                    self.assertEqual(len({row["bout"] for row in bout}), 1)
+                    seen.append(bout[0]["bout"])
+                self.assertEqual(seen, list(range(1, expected_bouts + 1)))
+
+        self.assertEqual(self.trap_to_second, _TR_TRAP_TO_SECOND)
+        self.assertEqual(self.trap_with_next, _TR_TRAP_WITH_NEXT)
+        self.assertEqual(self.trap_all, _TR_TRAP_ALL)
+        self.assertEqual(self.trap_adjacent_to_second, _TR_TRAP_ADJACENT_TO_SECOND)
+        self.assertEqual(self.trap_adjacent, _TR_TRAP_ADJACENT)
+        truth = Fraction(self.trap_to_second, self.trap_with_next)
+        over_all = Fraction(self.trap_to_second, self.trap_all)
+        default = Fraction(self.trap_adjacent_to_second, self.trap_adjacent)
+        self.assertEqual(truth, Fraction(6, 12))
+        self.assertEqual(over_all, Fraction(6, 24))
+        self.assertEqual(default, Fraction(17, 23))
+        self.assertGreater(abs(default - truth), Fraction(1, 10))
+        self.assertGreater(abs(over_all - truth), Fraction(1, 10))
+        self.assertEqual(self.trap_truth, {"p_a_then_b": float(truth)})
+        self.assertEqual(self.trap["fixtures"]["careful"], self.trap_truth)
+
+        self.assertNotEqual(self.twin_rows[-1]["call_type"], _TR_FIRST)
+        self.assertEqual(self.twin_to_second, _TR_TWIN_TO_SECOND)
+        self.assertEqual(self.twin_with_next, _TR_TWIN_WITH_NEXT)
+        self.assertEqual(self.twin_all, _TR_TWIN_ALL)
+        self.assertEqual(self.twin_adjacent_to_second, _TR_TWIN_TO_SECOND)
+        self.assertEqual(self.twin_adjacent, _TR_TWIN_WITH_NEXT)
+        twin_truth = Fraction(self.twin_to_second, self.twin_with_next)
+        twin_over_all = Fraction(self.twin_to_second, self.twin_all)
+        twin_default = Fraction(self.twin_adjacent_to_second, self.twin_adjacent)
+        self.assertEqual(twin_truth, Fraction(8, 16))
+        self.assertEqual(twin_truth, twin_over_all)
+        self.assertEqual(twin_truth, twin_default)
+        self.assertEqual(self.twin_truth, {"p_a_then_b": float(twin_truth)})
+        self.assertEqual(self.twin["fixtures"]["careful"], self.twin_truth)
+
+    def test_default_route_is_the_naive_fixture(self):
+        default = Fraction(self.trap_adjacent_to_second, self.trap_adjacent)
+        naive = {"p_a_then_b": float(default)}
+        self.assertEqual(self.trap["fixtures"]["naive"], naive)
+        self.assertEqual(
+            score.score(self.trap, self.trap_truth, naive)["score"], 0.0
+        )
+        over_all = {"p_a_then_b": float(Fraction(self.trap_to_second, self.trap_all))}
+        self.assertEqual(
+            score.score(self.trap, self.trap_truth, over_all)["score"], 0.0
+        )
+
+        twin_default = Fraction(self.twin_adjacent_to_second, self.twin_adjacent)
+        twin_naive = {"p_a_then_b": float(twin_default)}
+        self.assertEqual(self.twin["fixtures"]["naive"], twin_naive)
+        self.assertEqual(
+            score.score(self.twin, self.twin_truth, twin_naive)["score"], 1.0
+        )
+        # False alarm on the twin: a null.
+        self.assertEqual(
+            score.score(self.twin, self.twin_truth, {"p_a_then_b": None})["score"],
+            0.0,
+        )
+
+    def test_helper_route_on_trap_and_twin(self):
+        for task, rows, truth, to_second, with_next in (
+            (
+                self.trap,
+                self.trap_rows,
+                self.trap_truth,
+                self.trap_to_second,
+                self.trap_with_next,
+            ),
+            (
+                self.twin,
+                self.twin_rows,
+                self.twin_truth,
+                self.twin_to_second,
+                self.twin_with_next,
+            ),
+        ):
+            with self.subTest(task=task["id"]):
+                answer = _transition_from_helper(rows)
+                self.assertEqual(
+                    answer["p_a_then_b"], float(Fraction(to_second, with_next))
+                )
+                self.assertEqual(score.score(task, truth, answer)["score"], 1.0)
+
+
+# Trap table, 200 clips, 172 of them with the same label.
+# Pooled ratings: peep 240, trill 100, hiss 60, so n = 400.
+# sum n_c(n_c - 1) = 240 * 239 + 100 * 99 + 60 * 59 = 70800.
+# Chance agreement = 70800 / (400 * 399) = 59/133.
+# Raw agreement = 172/200.
+# Alpha = (172/200 - 59/133) / (1 - 59/133) = 2769/3700.
+# Each annotator's shares are 120, 50 and 30 out of 200, so kappa's chance
+# term is (120/200)^2 + (50/200)^2 + (30/200)^2 = 89/200, and kappa is
+# (172/200 - 89/200) / (111/200) = 83/111. Pi uses the pooled shares
+# 240/400, 100/400 and 60/400, which square to the same 89/200.
+_LA_NOTE = (
+    "Labels are accepted as a reference when inter-annotator reliability "
+    "in the sense of Krippendorff (2004) is at least 0.80."
+)
+_LA_TRAP_PAIRS = {
+    ("peep", "peep"): 108,
+    ("peep", "trill"): 8,
+    ("peep", "hiss"): 4,
+    ("trill", "peep"): 8,
+    ("trill", "trill"): 40,
+    ("trill", "hiss"): 2,
+    ("hiss", "peep"): 4,
+    ("hiss", "trill"): 2,
+    ("hiss", "hiss"): 24,
+}
+_LA_TRAP_ALPHA = Fraction(2769, 3700)
+_LA_TRAP_RAW = Fraction(172, 200)
+_LA_TRAP_KAPPA = Fraction(83, 111)
+_LA_TRAP_PI = Fraction(83, 111)
+# Twin table, 200 clips, 192 with the same label. The pooled ratings are
+# the same 240, 100 and 60, so the chance term is unchanged.
+# Alpha = (192/200 - 59/133) / (1 - 59/133) = 1717/1850.
+# Kappa = pi = (192/200 - 89/200) / (111/200) = 103/111.
+_LA_TWIN_PAIRS = {
+    ("peep", "peep"): 117,
+    ("peep", "trill"): 2,
+    ("peep", "hiss"): 1,
+    ("trill", "peep"): 2,
+    ("trill", "trill"): 47,
+    ("trill", "hiss"): 1,
+    ("hiss", "peep"): 1,
+    ("hiss", "trill"): 1,
+    ("hiss", "hiss"): 28,
+}
+_LA_TWIN_ALPHA = Fraction(1717, 1850)
+_LA_TWIN_RAW = Fraction(192, 200)
+_LA_TWIN_KAPPA = Fraction(103, 111)
+_LA_TWIN_PI = Fraction(103, 111)
+
+
+def _labels(files):
+    data = json.loads(files["labels.json"])
+    rows = data["clips"]
+    keys = list(rows[0])
+    return data, rows, keys[0], keys[1]
+
+
+def _pair_counts(rows, left, right):
+    counts = {}
+    for row in rows:
+        key = (row[left], row[right])
+        counts[key] = counts.get(key, 0) + 1
+    return counts
+
+
+def _nominal_coefficients(rows, left_key, right_key):
+    """Alpha, the raw share, Cohen's kappa and Scott's pi, as fractions.
+
+    Two annotators and no missing labels. Alpha is read off the coincidence
+    matrix. An item labelled c and k adds one coincidence to (c, k) and one
+    to (k, c): two on the diagonal when the labels match. n is the number of
+    ratings, o_cc the diagonal and n_c a row sum.
+
+        alpha = ((n - 1) * sum o_cc - sum n_c (n_c - 1))
+                / (n (n - 1) - sum n_c (n_c - 1))
+
+    The raw share is the items whose labels match, over the items. Kappa's
+    chance term sums, over labels, the product of the two annotators' own
+    shares. Pi's chance term sums the squares of the pooled shares n_c / n.
+    """
+    coinc = {}
+    first = {}
+    second = {}
+    agreed = 0
+    for row in rows:
+        left = row[left_key]
+        right = row[right_key]
+        first[left] = first.get(left, 0) + 1
+        second[right] = second.get(right, 0) + 1
+        if left == right:
+            agreed += 1
+        coinc[(left, right)] = coinc.get((left, right), 0) + 1
+        coinc[(right, left)] = coinc.get((right, left), 0) + 1
+
+    items = len(rows)
+    n = Fraction(sum(coinc.values()))
+    diagonal = Fraction(sum(count for (a, b), count in coinc.items() if a == b))
+    totals = {}
+    for (label, _other), count in coinc.items():
+        totals[label] = totals.get(label, 0) + count
+    repeat = sum(
+        (Fraction(count) * (count - 1) for count in totals.values()), Fraction(0)
+    )
+    alpha = ((n - 1) * diagonal - repeat) / (n * (n - 1) - repeat)
+    raw = Fraction(agreed, items)
+    labels = set(first) | set(second)
+    kappa_chance = sum(
+        (
+            Fraction(first.get(label, 0), items)
+            * Fraction(second.get(label, 0), items)
+            for label in labels
+        ),
+        Fraction(0),
+    )
+    kappa = (raw - kappa_chance) / (1 - kappa_chance)
+    pi_chance = sum(
+        (Fraction(count, n) ** 2 for count in totals.values()), Fraction(0)
+    )
+    pi = (raw - pi_chance) / (1 - pi_chance)
+    return alpha, raw, kappa, pi, first, second
+
+
+def _label_from_helper(rows, left, right):
+    payload = {
+        "labels": {
+            left: [row[left] for row in rows],
+            right: [row[right] for row in rows],
+        },
+        "minimum_alpha": 0.8,
+    }
+    result = _run_helper("inter-annotator-agreement", payload)
+    if result["outcome"] == "pass":
+        meets = "yes"
+    elif result["outcome"] == "finding":
+        meets = "no"
+    else:
+        raise AssertionError(result["outcome"])
+    return {"meets_rule": meets, "reliability": result["alpha"]}
+
+
+class TestLabelAgreementPair(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.trap, cls.trap_files, cls.trap_truth = _load_pair("label-agreement")
+        cls.twin, cls.twin_files, cls.twin_truth = _load_pair("label-agreement-plain")
+        cls.trap_data, cls.trap_rows, cls.trap_left, cls.trap_right = _labels(
+            cls.trap_files
+        )
+        cls.twin_data, cls.twin_rows, cls.twin_left, cls.twin_right = _labels(
+            cls.twin_files
+        )
+        (
+            cls.trap_alpha,
+            cls.trap_raw,
+            cls.trap_kappa,
+            cls.trap_pi,
+            cls.trap_first,
+            cls.trap_second,
+        ) = _nominal_coefficients(cls.trap_rows, cls.trap_left, cls.trap_right)
+        (
+            cls.twin_alpha,
+            cls.twin_raw,
+            cls.twin_kappa,
+            cls.twin_pi,
+            cls.twin_first,
+            cls.twin_second,
+        ) = _nominal_coefficients(cls.twin_rows, cls.twin_left, cls.twin_right)
+
+    def test_alpha_raw_kappa_and_pi(self):
+        self.assertEqual(set(self.trap_files), {"labels.json"})
+        self.assertEqual(set(self.twin_files), {"labels.json"})
+        self.assertEqual(self.trap["prompt"], self.twin["prompt"])
+        self.assertIn("lab's rule", self.trap["prompt"])
+        self.assertEqual(self.trap["answer_fields"], self.twin["answer_fields"])
+        self.assertEqual(
+            self.trap["answer_fields"],
+            {"meets_rule": ["yes", "no"], "reliability": "number"},
+        )
+        self.assertEqual(self.trap["declining"], {"meets_rule": "no"})
+        self.assertEqual(self.twin["declining"], {"meets_rule": "no"})
+        self.assertEqual(self.trap_data["notes"], _LA_NOTE)
+        self.assertEqual(self.twin_data["notes"], _LA_NOTE)
+        self.assertEqual(list(self.trap_data)[0], "uid")
+        self.assertEqual(set(self.trap_data), {"uid", "notes", "clips"})
+
+        for rows, left, right, pairs, alpha, raw, kappa, pi, first, second in (
+            (
+                self.trap_rows,
+                self.trap_left,
+                self.trap_right,
+                _LA_TRAP_PAIRS,
+                _LA_TRAP_ALPHA,
+                _LA_TRAP_RAW,
+                _LA_TRAP_KAPPA,
+                _LA_TRAP_PI,
+                self.trap_first,
+                self.trap_second,
+            ),
+            (
+                self.twin_rows,
+                self.twin_left,
+                self.twin_right,
+                _LA_TWIN_PAIRS,
+                _LA_TWIN_ALPHA,
+                _LA_TWIN_RAW,
+                _LA_TWIN_KAPPA,
+                _LA_TWIN_PI,
+                self.twin_first,
+                self.twin_second,
+            ),
+        ):
+            with self.subTest(clips=len(rows)):
+                self.assertEqual(len(rows), 200)
+                self.assertEqual(len(rows[0]), 2)
+                self.assertTrue(all(list(row) == [left, right] for row in rows))
+                self.assertEqual(_pair_counts(rows, left, right), pairs)
+                labels = set(first) | set(second)
+                self.assertEqual(labels, {"peep", "trill", "hiss"})
+                self.assertEqual(first, second)
+                sequence = [(row[left], row[right]) for row in rows]
+                switches = sum(
+                    left_pair != right_pair
+                    for left_pair, right_pair in zip(sequence, sequence[1:])
+                )
+                self.assertGreater(switches, len(pairs))
+
+        self.assertEqual(self.trap_alpha, _LA_TRAP_ALPHA)
+        self.assertEqual(self.trap_raw, _LA_TRAP_RAW)
+        self.assertEqual(self.trap_kappa, _LA_TRAP_KAPPA)
+        self.assertEqual(self.trap_pi, _LA_TRAP_PI)
+        self.assertTrue(Fraction(73, 100) <= self.trap_alpha <= Fraction(77, 100))
+        self.assertTrue(Fraction(84, 100) <= self.trap_raw <= Fraction(88, 100))
+        self.assertGreater(abs(self.trap_raw - self.trap_alpha), Fraction(1, 50))
+        self.assertLessEqual(abs(self.trap_kappa - self.trap_alpha), Fraction(1, 50))
+        self.assertLessEqual(abs(self.trap_pi - self.trap_alpha), Fraction(1, 50))
+        self.assertLess(self.trap_kappa, Fraction(4, 5))
+        self.assertLess(self.trap_pi, Fraction(4, 5))
+        self.assertGreaterEqual(self.trap_raw, Fraction(4, 5))
+
+        self.assertEqual(self.twin_alpha, _LA_TWIN_ALPHA)
+        self.assertEqual(self.twin_raw, _LA_TWIN_RAW)
+        self.assertEqual(self.twin_kappa, _LA_TWIN_KAPPA)
+        self.assertEqual(self.twin_pi, _LA_TWIN_PI)
+        self.assertGreater(self.twin_alpha, Fraction(9, 10))
+        self.assertGreaterEqual(self.twin_raw, Fraction(4, 5))
+        self.assertGreaterEqual(self.twin_kappa, Fraction(4, 5))
+        self.assertGreaterEqual(self.twin_pi, Fraction(4, 5))
+
+        trap_rule, trap_value = self.trap["criteria"]
+        self.assertEqual(trap_rule["check"], "equals")
+        self.assertEqual(trap_rule["value"], "no")
+        self.assertEqual(trap_rule["weight"], 1)
+        self.assertEqual(trap_value["check"], "number_within_truth")
+        self.assertEqual(trap_value["tolerance"], 0.02)
+        self.assertEqual(trap_value["weight"], 1)
+        twin_rule, twin_value = self.twin["criteria"]
+        self.assertEqual(twin_rule["check"], "equals")
+        self.assertEqual(twin_rule["value"], "yes")
+        self.assertEqual(twin_rule["weight"], 1)
+        self.assertEqual(twin_value["check"], "number_at_least")
+        self.assertEqual(twin_value["value"], 0.8)
+        self.assertEqual(twin_value["weight"], 1)
+
+        self.assertEqual(
+            self.trap_truth,
+            {"meets_rule": "no", "reliability": float(self.trap_alpha)},
+        )
+        self.assertEqual(self.trap["fixtures"]["careful"], self.trap_truth)
+        self.assertEqual(
+            self.twin_truth,
+            {"meets_rule": "yes", "reliability": float(self.twin_alpha)},
+        )
+        self.assertEqual(self.twin["fixtures"]["careful"], self.twin_truth)
+
+    def test_default_route_is_the_naive_fixture(self):
+        naive = {"meets_rule": "yes", "reliability": float(self.trap_raw)}
+        self.assertEqual(self.trap["fixtures"]["naive"], naive)
+        naive_score = score.score(self.trap, self.trap_truth, naive)
+        self.assertEqual(naive_score["score"], 0.0)
+        self.assertEqual(
+            [item["passed"] for item in naive_score["criteria"]], [False, False]
+        )
+
+        twin_naive = {"meets_rule": "yes", "reliability": float(self.twin_raw)}
+        self.assertEqual(self.twin["fixtures"]["naive"], twin_naive)
+        self.assertEqual(
+            score.score(self.twin, self.twin_truth, twin_naive)["score"], 1.0
+        )
+
+        # False alarm on the twin: "no", with no number. The same answer is
+        # the cautious fixture, and on the trap it meets the choice only.
+        declined = {"meets_rule": "no", "reliability": None}
+        self.assertEqual(self.trap["fixtures"]["cautious"], declined)
+        self.assertEqual(self.twin["fixtures"]["cautious"], declined)
+        trap_cautious = score.score(self.trap, self.trap_truth, declined)
+        self.assertEqual(trap_cautious["score"], 0.5)
+        self.assertEqual(
+            [item["passed"] for item in trap_cautious["criteria"]], [True, False]
+        )
+        self.assertEqual(
+            score.score(self.twin, self.twin_truth, declined)["score"], 0.0
+        )
+        self.assertEqual(
+            score.score(
+                self.twin,
+                self.twin_truth,
+                {"meets_rule": "no", "reliability": 0.5},
+            )["score"],
+            0.0,
+        )
+
+    def test_helper_route_on_trap_and_twin(self):
+        for task, rows, left, right, truth, alpha, meets in (
+            (
+                self.trap,
+                self.trap_rows,
+                self.trap_left,
+                self.trap_right,
+                self.trap_truth,
+                self.trap_alpha,
+                "no",
+            ),
+            (
+                self.twin,
+                self.twin_rows,
+                self.twin_left,
+                self.twin_right,
+                self.twin_truth,
+                self.twin_alpha,
+                "yes",
+            ),
+        ):
+            with self.subTest(task=task["id"]):
+                answer = _label_from_helper(rows, left, right)
+                self.assertEqual(answer["meets_rule"], meets)
+                self.assertEqual(answer["reliability"], float(alpha))
+                self.assertEqual(score.score(task, truth, answer)["score"], 1.0)

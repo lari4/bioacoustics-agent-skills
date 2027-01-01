@@ -712,21 +712,21 @@ and 298 Hz by call). A test scores the median reading 1.0 on both tasks.
 - Modify: `tests/test_evals_generate2.py`
 - Modify: `tests/test_evals_set2.py`
 
-- [ ] write the per-pair tests for `transition-rate`: the three counts by
+- [x] write the per-pair tests for `transition-rate`: the three counts by
       hand for the planted sequence, the 0.1 gaps, bout gaps that match the
       notes, helper route on both
-- [ ] add the generator and the two task files for `transition-rate`
-- [ ] write the per-pair tests for `label-agreement`: alpha computed in the
+- [x] add the generator and the two task files for `transition-rate`
+- [x] write the per-pair tests for `label-agreement`: alpha computed in the
       test with fractions, about 0.75 in the trap and above 0.90 in the twin,
       raw agreement above 0.80 in both and outside the 0.02 band in the trap,
       helper route on both
-- [ ] add the generator and the two task files for `label-agreement`
-- [ ] write the set-level tests, counted over `tasks/` and `dropped/`
+- [x] add the generator and the two task files for `label-agreement`
+- [x] write the set-level tests, counted over `tasks/` and `dropped/`
       together: every twin names its trap and every trap has one twin, one
       target skill per pair, none used in set 1, at most one trap gives
       `cautious` a partial score, hash equal on both Python versions
-- [ ] write tests for error cases of both generators
-- [ ] run tests on Python 3.11 and 3.13 - must pass before task 8
+- [x] write tests for error cases of both generators
+- [x] run tests on Python 3.11 and 3.13 - must pass before task 8
 
 ### Task 8: Independent reading, data hashes, pilot commit
 

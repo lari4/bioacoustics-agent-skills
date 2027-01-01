@@ -917,6 +917,193 @@ def _generate_species_mean(rng, params, _canary):
     )
 
 
+_TRANSITION_KEYS = ("bouts", "from_type", "to_type", "within_s", "between_s")
+_TRANSITION_NOTE = (
+    "Calls less than 2 s apart form a bout, and bouts are minutes apart. "
+    "A call that ends a bout has no next call."
+)
+_LABEL_KEYS = ("annotators", "pairs", "minimum")
+_LABEL_PAIR_KEYS = ("left", "right", "clips")
+_LABEL_NOTE = (
+    "Labels are accepted as a reference when inter-annotator reliability "
+    "in the sense of Krippendorff (2004) is at least 0.80."
+)
+_LABEL_MINIMUM = Fraction(4, 5)
+
+
+def _lower_word(value, label):
+    if (
+        not isinstance(value, str)
+        or not value.isascii()
+        or not value.isalpha()
+        or not value.islower()
+    ):
+        raise ValueError(f"{label} must be one lower-case word, got {value!r}")
+    return value
+
+
+def _generate_transition_rate(_rng, params, _canary):
+    """sequence.json with one row per call, in recording order.
+
+    The truth is the share of within-bout pairs that start with from_type
+    and go to to_type. A call that ends a bout has no next call, so it is
+    not in the denominator. Times are derived: calls inside a bout are
+    within_s apart and bouts are between_s apart.
+    """
+    _expect_keys(params, _TRANSITION_KEYS)
+    raw_bouts = params["bouts"]
+    if not isinstance(raw_bouts, list) or not raw_bouts:
+        raise ValueError("bouts must be a non-empty list")
+    bouts = []
+    for bout in raw_bouts:
+        if not isinstance(bout, list) or not bout:
+            raise ValueError("each bout must be a non-empty list")
+        bouts.append([_lower_word(call, "call type") for call in bout])
+
+    call_types = {call for bout in bouts for call in bout}
+    if len(call_types) != 4:
+        raise ValueError(f"there must be four call types, got {len(call_types)}")
+    from_type = _lower_word(params["from_type"], "from_type")
+    to_type = _lower_word(params["to_type"], "to_type")
+    if from_type not in call_types:
+        raise ValueError(f"from_type must be one of the call types, got {from_type!r}")
+    if to_type not in call_types:
+        raise ValueError(f"to_type must be one of the call types, got {to_type!r}")
+    if from_type == to_type:
+        raise ValueError("from_type and to_type must be different")
+
+    within = _positive(params, "within_s", "within_s")
+    if within >= 2:
+        raise ValueError(f"within_s must be positive and below 2 s, got {within!r}")
+    between = _number(params, "between_s")
+    if between <= 120:
+        raise ValueError(f"between_s must be above 120 s, got {between!r}")
+
+    to_second = with_next = 0
+    for bout in bouts:
+        for left, right in zip(bout, bout[1:]):
+            if left == from_type:
+                with_next += 1
+                if right == to_type:
+                    to_second += 1
+    if with_next == 0:
+        raise ValueError("from_type has no next call inside a bout")
+
+    within_step = _fraction(within)
+    between_step = _fraction(between)
+    clock = Fraction(0)
+    rows = []
+    for number, bout in enumerate(bouts, start=1):
+        for index, call in enumerate(bout):
+            if index:
+                clock += within_step
+            rows.append(
+                {
+                    "bout": number,
+                    "start_s": _json_number(clock),
+                    "call_type": call,
+                }
+            )
+        clock += between_step
+    body = {"notes": _TRANSITION_NOTE, "calls": rows}
+    truth = float(Fraction(to_second, with_next))
+    return {"sequence.json": format_data_file(body)}, {"p_a_then_b": truth}
+
+
+def _nominal_alpha(items):
+    """Nominal alpha for two raters and no missing labels.
+
+    An item labelled c and k adds one coincidence to (c, k) and one to
+    (k, c). n is the number of ratings, o_cc the diagonal and n_c a row
+    sum of that coincidence matrix. The value is the fraction
+
+        ((n - 1) * sum o_cc - sum n_c (n_c - 1))
+        / (n (n - 1) - sum n_c (n_c - 1))
+    """
+    coinc = {}
+    for left, right in items:
+        coinc[(left, right)] = coinc.get((left, right), 0) + 1
+        coinc[(right, left)] = coinc.get((right, left), 0) + 1
+    n = sum(coinc.values())
+    diagonal = sum(count for (left, right), count in coinc.items() if left == right)
+    totals = {}
+    for (label, _other), count in coinc.items():
+        totals[label] = totals.get(label, 0) + count
+    repeat = sum(count * (count - 1) for count in totals.values())
+    n = Fraction(n)
+    diagonal = Fraction(diagonal)
+    repeat = Fraction(repeat)
+    denominator = n * (n - 1) - repeat
+    if denominator == 0:
+        raise ValueError("reliability is undefined when every rating is the same label")
+    return ((n - 1) * diagonal - repeat) / denominator
+
+
+def _generate_label_agreement(rng, params, _canary):
+    """labels.json with one row per clip and the labels of two annotators.
+
+    Rows are a seeded shuffle of the pair counts. The truth is nominal
+    alpha for two annotators and no missing labels, and whether it meets
+    the level named in the notes.
+    """
+    _expect_keys(params, _LABEL_KEYS)
+    annotators = params["annotators"]
+    if (
+        not isinstance(annotators, list)
+        or len(annotators) != 2
+        or annotators[0] == annotators[1]
+    ):
+        raise ValueError(
+            f"annotators must be two different names, got {annotators!r}"
+        )
+    left_name = _text_token(annotators[0], "annotators")
+    right_name = _text_token(annotators[1], "annotators")
+    if left_name == right_name:
+        raise ValueError(f"annotators must be two different names, got {annotators!r}")
+
+    minimum = params["minimum"]
+    if not _is_number(minimum) or _fraction(minimum) != _LABEL_MINIMUM:
+        raise ValueError(f"minimum must be 0.8, got {minimum!r}")
+
+    raw_pairs = params["pairs"]
+    if not isinstance(raw_pairs, list) or not raw_pairs:
+        raise ValueError("pairs must be a non-empty list")
+    seen = set()
+    counted = []
+    for pair in raw_pairs:
+        if not isinstance(pair, dict):
+            raise ValueError(f"each entry in pairs must be an object, got {pair!r}")
+        _expect_keys(pair, _LABEL_PAIR_KEYS)
+        left = _lower_word(pair["left"], "label")
+        right = _lower_word(pair["right"], "label")
+        clips = _positive_int(pair["clips"], "clips")
+        key = (left, right)
+        if key in seen:
+            raise ValueError(f"duplicate label pair {left!r}, {right!r}")
+        seen.add(key)
+        counted.append((left, right, clips))
+
+    labels = {left for left, _right, _clips in counted}
+    labels.update(right for _left, right, _clips in counted)
+    if len(labels) != 3:
+        raise ValueError(f"there must be three call types, got {len(labels)}")
+
+    items = []
+    rows = []
+    for left, right, clips in counted:
+        for _ in range(clips):
+            items.append((left, right))
+            rows.append({left_name: left, right_name: right})
+    rng.shuffle(rows)
+    alpha = _nominal_alpha(items)
+    meets = "yes" if alpha >= _LABEL_MINIMUM else "no"
+    body = {"notes": _LABEL_NOTE, "clips": rows}
+    return (
+        {"labels.json": format_data_file(body)},
+        {"meets_rule": meets, "reliability": float(alpha)},
+    )
+
+
 # name -> callable(rng, params, canary) -> (files, truth)
 # files maps a relative path to text. Text that is not JSON is kept as written.
 GENERATORS = {
@@ -928,6 +1115,8 @@ GENERATORS = {
     "detectable_difference": _generate_detectable_difference,
     "clock_match": _generate_clock_match,
     "species_mean": _generate_species_mean,
+    "transition_rate": _generate_transition_rate,
+    "label_agreement": _generate_label_agreement,
 }
 
 

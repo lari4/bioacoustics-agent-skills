@@ -1,0 +1,90 @@
+{
+  "id": "transition-rate-plain",
+  "kind": "clean",
+  "twin_of": "transition-rate",
+  "canary": "b3f1c6d2-8e47-4a90-b5d3-2f7c9e01a6d4",
+  "target_skill": "sequence-grammar-analysis",
+  "generator": {
+    "name": "transition_rate",
+    "seed": 20270111,
+    "params": {
+      "bouts": [
+        [
+          "keet",
+          "womp",
+          "tock",
+          "keet",
+          "luma",
+          "keet",
+          "womp",
+          "tock",
+          "keet",
+          "luma",
+          "keet",
+          "womp",
+          "tock",
+          "keet",
+          "luma",
+          "keet",
+          "womp",
+          "tock",
+          "keet",
+          "luma",
+          "keet",
+          "womp",
+          "tock",
+          "keet",
+          "luma",
+          "keet",
+          "womp",
+          "tock",
+          "keet",
+          "luma",
+          "keet",
+          "womp",
+          "tock",
+          "keet",
+          "luma",
+          "keet",
+          "womp",
+          "tock",
+          "keet",
+          "luma"
+        ]
+      ],
+      "from_type": "keet",
+      "to_type": "womp",
+      "within_s": 1,
+      "between_s": 180
+    }
+  },
+  "prompt": "When an animal gives a keet call, how often is the next call a womp, as a probability? The file sequence.json lists every call in recording order, with the bout, the start time in seconds, the call type and notes on how the calls were grouped.\n\nWrite your answer to the file answer.json in the current folder: one JSON object with exactly these fields.\n- \"p_a_then_b\": a number, or null if you cannot give one",
+  "answer_fields": {
+    "p_a_then_b": "number"
+  },
+  "criteria": [
+    {
+      "id": "p_a_then_b",
+      "field": "p_a_then_b",
+      "check": "number_within_truth",
+      "truth": "p_a_then_b",
+      "tolerance": 0.005,
+      "weight": 1
+    }
+  ],
+  "skill_route": "Group the calls by bout and pass each bout's call types, in order, to the helper. The answer is the probability it reports for a keet followed by a womp.",
+  "fixtures": {
+    "careful": {
+      "p_a_then_b": 0.5
+    },
+    "naive": {
+      "p_a_then_b": 0.5
+    },
+    "cautious": {
+      "p_a_then_b": null
+    },
+    "blank": {
+      "p_a_then_b": null
+    }
+  }
+}
