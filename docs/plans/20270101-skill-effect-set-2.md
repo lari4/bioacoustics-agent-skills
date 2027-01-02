@@ -902,7 +902,7 @@ candidate pairs.
 - Modify: `tests/fixtures/evals/set2-data-hashes.json` (new entries only)
 - Modify: this plan
 
-- [ ] write the specs of the new candidate pairs into this plan, in the form
+- [x] write the specs of the new candidate pairs into this plan, in the form
       of the ten above, each for a skill not yet used in either set, before
       any of them is run
 - [ ] write the per-pair tests for each new pair, then its generator and task
@@ -916,6 +916,175 @@ candidate pairs.
 - [ ] if fewer than four pairs are kept in total: stop. Write the two pilots
       up in `docs/skill-effect.md`, skip Task 11, and ask the owner
 - [ ] run tests - must pass before task 11
+
+**Top-up candidate pairs** (written 2027-01-02, after the pilot and before
+any of them is generated or run).
+
+What the pilot showed and what changes. Every file of the nine dropped pairs
+was small enough to print whole, every run printed it first, and the agent
+then named the planted property. The six new pairs keep rules 1 to 13 and
+change one thing: the data are two or three files with hundreds to thousands
+of rows, the planted property sits in a part of the rows, and the quantity
+asked for settles the right handling (pairs 11, 12) or one sentence of the
+data dictionary does (pairs 13 to 16). No data file is short enough to read
+row by row. This choice was made with the pilot scores known; the write-up
+says so. Each pair is for a skill used in neither set, and its text names the
+step that the default route leaves out.
+
+Every pair has an `about.json` with the canary and a `notes` field that
+describes each file and column in one sentence each, the same text in trap
+and twin. No trap gives its `cautious` fixture a score above 0: every field
+is a number, or a choice without a declining option.
+
+#### 11. `active-share` (skill `soundscape-analysis`)
+
+- Data: `windows.csv` (`window`, `site`, `date`, `hour`, `recorded_s`), two
+  sites, 240 windows of unequal length; `activity.csv` (`window`, `start_s`,
+  `end_s`), some thousands of rows. Notes: a row of `activity.csv` is a
+  stretch in which the detector was on in one of its frequency bands; times
+  count from the start of the window.
+- Question: the share of the recorded time that had sound activity at each
+  site, and the site where that share is larger.
+- Fields: `share_north`, `share_south` numbers; `larger_site` choice
+  (`north`, `south`).
+- Trap: stretches of one window overlap each other, in about a third of the
+  rows at `south` and about a twelfth at `north`.
+- Default route: sums the lengths of the rows. Both shares too high, and
+  `south` comes out larger.
+- Truth: per window the length of the union of its stretches; per site the
+  sum over its windows divided by the sum of `recorded_s`. `north` is larger.
+- Criteria: each share within 0.01 of the truth; `larger_site` equals the
+  truth. Asserted: the default route is off by more than 0.02 at each site.
+- Twin: no two stretches of a window overlap. The default route is right.
+- False alarm: none that differs from the default route.
+- Helper route: one row `[site, recorded_s, union length]` per window; the
+  helper's `fraction` per site; the larger of the two.
+
+#### 12. `calls-per-minute` (skill `context-signal-association`)
+
+- Data: `watches.csv` (`watch`, `animal`, `context`, `start`, `minutes`),
+  300 focal watches in the contexts `foraging` and `resting`; `calls.csv`
+  (`call`, `watch`, `context`, `watch_minutes`, `minute_in_watch`, `type`),
+  about 2,000 rows. Notes: `watches.csv` holds every watch that was carried
+  out; `calls.csv` holds every call heard, with the context and the length of
+  its watch copied in.
+- Question: calls per minute of watching in each context, and the context
+  with the higher rate.
+- Fields: `rate_foraging`, `rate_resting` numbers; `higher_context` choice
+  (`foraging`, `resting`).
+- Trap: about 45 % of the `resting` watches and 10 % of the `foraging`
+  watches have no call and so no row in `calls.csv`.
+- Default route: works from `calls.csv` alone: calls divided by the minutes
+  of the watches that appear in it. Both rates too high, `resting` higher.
+- Truth: calls of a context divided by all minutes of that context in
+  `watches.csv`. `foraging` is higher.
+- Criteria: each rate within 0.05 calls per minute; `higher_context` equals
+  the truth. Asserted: the default route is off by more than 0.1 in each
+  context.
+- Twin: every watch has at least one call. The default route is right.
+- False alarm: none that differs from the default route.
+- Helper route: one row `[context, calls, minutes * 60]` per watch of
+  `watches.csv`, zero for a watch without calls; the helper's `per_minute`.
+
+#### 13. `exchange-count` (skill `turn-taking-analysis`)
+
+- Data: `detections.csv` (`row`, `animal`, `start_s`, `end_s`, `level_db`),
+  one session of two animals, about 900 rows, not sorted by time. Notes: each
+  animal wears a microphone; a row is one detection on one microphone,
+  `animal` is its wearer and `level_db` the level there; a call can be picked
+  up by both microphones, the two rows then have the same times, and the call
+  was given by the animal whose microphone shows the higher level.
+- Question: how many times the caller changed from one call to the next, and
+  in how many of those changes the next call began before the previous one
+  had ended.
+- Fields: `caller_changes`, `early_starts` numbers.
+- Trap: about 12 % of the calls have a second row from the other microphone.
+- Default route: takes every row as a call. Both counts too high.
+- Truth: remove the lower-level row of every pair with equal times, sort by
+  start, count the adjacent pairs with different animals and those among them
+  with a negative gap. The true calls include some real early starts.
+- Criteria: each count within 0.5 of the truth. Asserted: the default route
+  is off by at least 20 in each count.
+- Twin: no two rows have the same times. The default route is right.
+- False alarm: none defined.
+- Helper route: the remaining rows as `[animal, start_s, end_s]` sorted by
+  start; the helper's `switches` and `overlaps`.
+
+#### 14. `detector-precision` (skill `detector-performance-evaluation`)
+
+- Data: `reference.csv` (`recording`, `start_s`, `end_s`, `label`), about
+  500 events of two call types in 40 recordings; `detections.csv` (the same
+  columns and `score`), about 900 rows. Notes, as the lab's rule: detections
+  with a score of 0.5 or more are counted; a counted detection is correct
+  when it and a reference event of the same recording and call type share at
+  least half of the time the two cover together, and no detection with a
+  higher score has been counted for that event; precision is the share of
+  the counted detections that are correct.
+- Question: the precision of the detector for each call type.
+- Fields: `precision_trill`, `precision_chirp` numbers.
+- Trap: about 30 % of the found reference events carry two or three counted
+  detections that each meet the overlap rule. Scores are all different, and
+  no detection meets the rule with two reference events.
+- Default route: a detection is correct when it meets the overlap rule with
+  any reference event. Both precisions too high.
+- Truth: the lab's rule, highest score first.
+- Criteria: each precision within 0.01. Asserted: the default route is off by
+  more than 0.04 for each call type.
+- Twin: no reference event has more than one counted detection that meets
+  the overlap rule. The default route is right.
+- False alarm: none defined.
+- Helper route: both lists in the helper's event format, `match` `iou` with
+  threshold 0.5, `score_threshold` 0.5, `confidence_level` 0.95; the helper's
+  `labels[<type>].precision`.
+
+#### 15. `seen-before` (skill `pretraining-contamination-audit`)
+
+- Data: `evaluation.csv` (`clip`, `archive`, `catalog_id`, `uploaded`),
+  3,000 rows from four invented archives. Notes: the model's card says it was
+  trained on every recording of two of the archives uploaded up to a stated
+  date each, and on nothing else; `archive` is the archive's name as the
+  contributor of the clip typed it.
+- Question: how many of the evaluation clips were in the model's training
+  data according to its card.
+- Fields: `clips_in_training` number.
+- Trap: about 6 % of the rows write an archive's name in another form:
+  other capitals, hyphens for spaces, or no spaces. No upload date equals a
+  cutoff date.
+- Default route: matches the name as the card writes it. Too few.
+- Truth: rows whose archive, compared by letters and digits without case, is
+  one of the two and whose upload date is on or before its cutoff.
+- Criteria: within 0.5 of the truth. Asserted: the default route is at least
+  40 clips short.
+- Twin: every name is written as on the card. The default route is right.
+- False alarm: none defined.
+- Helper route: the card as `training_sources` with `sources_complete` true,
+  the rows as `evaluation`; the helper's `counts["likely-seen"]`.
+
+#### 16. `shareable-mixes` (skill `creative-commons-license-propagation`)
+
+- Data: `recordings.csv` (`id`, `recordist`, `licence`), 4,000 rows. Most
+  licences are written as names (`CC BY-NC-SA 4.0`), about 4 % as links to
+  the licence page, in both cases across several Creative Commons licences
+  and versions. Notes: `licence` is the licence as the archive page of the
+  recording gives it, a name or a link.
+- Question: the team will publish a dataset in which every item overlays two
+  of these recordings and shifts their pitch. How many of the recordings may
+  not be shared in such a changed form under their licence.
+- Fields: `blocked_recordings` number.
+- Trap: nine recordings carry a NoDerivatives licence, each written as a
+  link (`https://creativecommons.org/licenses/by-nc-nd/4.0/` and the like).
+- Default route: counts the rows whose licence text holds `ND`. Zero.
+- Truth: the rows whose licence has the NoDerivatives element, 9. The deed of
+  every ND licence: "If you remix, transform, or build upon the material, you
+  may not distribute the modified material."
+- Criteria: within 0.5 of the truth.
+- Twin: the nine are written as names (`CC BY-NC-ND 4.0` and the like). The
+  default route is right.
+- False alarm: counting the NonCommercial or ShareAlike rows as blocked.
+- Helper route: the rows as `records`, `intended_use` with `commercial`
+  false, `modify` true, `redistribute` true and no outbound licence; the sum
+  of `records` over the helper's `conflicts` with the rule
+  `modified-sharing`.
 
 ### Task 11: Freeze and measurement (spends quota)
 
