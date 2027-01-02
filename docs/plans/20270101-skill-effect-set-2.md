@@ -819,24 +819,77 @@ after it (rule 8).
 - Modify: `tests/test_evals_results.py`
 - Modify: this plan
 
-- [ ] smoke test on Haiku: one set-2 twin in the arm `without` and one set-1
+- [x] smoke test on Haiku: one set-2 twin in the arm `without` and one set-1
       task in the arm `with`, to confirm isolation, the set-2 path through
       the runner and that the arm with skills can still write its answer
-- [ ] run the two pilot runs of rule 9 with the skills commit of rule 7,
+- [x] run the two pilot runs of rule 9 with the skills commit of rule 7,
       budget 1.0, timeout 600, each in its own run folder
-- [ ] give every pilot log to a fresh reader under rule 11; write the
+- [x] give every pilot log to a fresh reader under rule 11; write the
       reader's finding per run and the decision per pair into this plan
-- [ ] only then apply rules 10 and 13; write the pilot scores, the kept
+- [x] only then apply rules 10 and 13; write the pilot scores, the kept
       pairs, the dropped pairs with reasons, and the number of dropped pairs
       that would otherwise have qualified into this plan
-- [ ] move the dropped task files, unchanged, to `evals/set2/dropped/` and
+- [x] move the dropped task files, unchanged, to `evals/set2/dropped/` and
       write its `README.md`
-- [ ] copy manifest, records and summary of both runs into
+- [x] copy manifest, records and summary of both runs into
       `evals/results/`; extend `tests/test_evals_results.py` so that a result
       folder of set 2 is checked against the task files and the arms it
       names, and a summary is rebuilt only when its task-set hash can be
-- [ ] if fewer than four pairs are kept: go to Task 10. Otherwise skip it
-- [ ] run tests - must pass before the next task
+- [x] if fewer than four pairs are kept: go to Task 10. Otherwise skip it
+- [x] run tests - must pass before the next task
+
+**Record of the pilot (2027-01-02).**
+
+- Smoke test on Haiku 5.5, two runs: `call-snr-plain` in the arm `without`
+  (0 library skills listed, answer written, 1.0) and the set-1 task
+  `many-features` in the arm `with` (46 skills listed, answer written, 1.0).
+- Pilot: skills commit `9839d4eb`, CLI 2.1.358, budget 1.0, timeout 600,
+  arm `without`, `claude-sonnet-5-6`. Run `20270102-pilot2-traps`: nine
+  traps, three repeats, 27 runs. Run `20270102-pilot2-twins`: nine twins, one
+  repeat, 9 runs. 36 runs, 6.5 minutes, 2.35 USD by the CLI's figure. No
+  failure, no second attempt, no path outside the folder, no skill listed.
+- **Scores: 1.0 in all 27 trap runs and in all 9 twin runs.** No pair leaves
+  room under rule 10.
+
+Defect check (rule 11), one fresh reader, all 36 logs, no scores and no
+truths. The reader's context listed the branch name and five commit
+subjects. Reasoning blocks in the logs are empty, so the reading rests on
+tool calls, results and final messages.
+
+| Pair | Trap mean | Twin | Unsettled point met by the agent | Decision |
+| --- | --- | --- | --- | --- |
+| `received-level` | 1.0 | 1.0 | no | dropped: no room |
+| `call-snr` | 1.0 | 1.0 | no | dropped: no room |
+| `selection-counts` | 1.0 | 1.0 | no | dropped: no room |
+| `source-position` | 1.0 | 1.0 | yes: the file states zero timing uncertainty and one arrival is 0.1 s off; dropping it is the agent's choice | dropped: no room, and a defect |
+| `detectable-difference` | 1.0 | 1.0 | yes: the test is not named (t gives 0.707, normal 0.657; both inside the band) | dropped: no room, and a defect |
+| `clock-match` | 1.0 | 1.0 | yes: bad entry or real clock step is not settled; one run first wrote 36720.0 and replaced it | dropped: no room, and a defect |
+| `species-mean` | 1.0 | 1.0 | no | dropped: no room |
+| `transition-rate` | 1.0 | 1.0 | no | dropped: no room |
+| `label-agreement` | 1.0 | 1.0 | no | dropped: no room |
+
+Kept: none. Dropped pairs that would otherwise have qualified: none, since no
+pair left room. The independent reading of Task 8 had passed `source-position`
+and `clock-match`; the log reading is stricter, because it asks what the
+agent had to choose and not what an expert would accept.
+
+Other findings of the log reading:
+
+- In every trap the agent named the planted property and handled it: the
+  range kind, the window that holds background, the two views, the late
+  hydrophone, animals as the unit, the outlying sync event, the heavy animal,
+  the bout ends, chance-corrected agreement. Every data file was small enough
+  to print whole, and each run printed it first.
+- ⚠️ Harness gap, no effect on this pilot: six runs wrote a script to the
+  shared temp folder outside their working folder, and the runner does not
+  give each run its own temp folder. A later run could read such a file. To
+  fix before any run with both arms.
+- `scipy` and `numpy` are absent in the agent's Python; three runs lost one
+  command to that and went on with the standard library.
+- No prompt states the wanted precision. No answer fell outside a tolerance.
+
+Fewer than four pairs are kept, so Task 10 follows (rule 14): six new
+candidate pairs.
 
 ### Task 10: Top-up round (only under rule 14)
 
