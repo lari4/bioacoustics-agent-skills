@@ -6322,8 +6322,9 @@ def set2_data_hashes():
     """SHA-256 of every generated data file and of every truth, per task.
 
     Covers `evals/set2/tasks/` and `evals/set2/dropped/`, so a task keeps its
-    entry when it is dropped. To write the fixture again (only before the
-    pilot commit named in the plan):
+    entry when it is dropped. Write the fixture again only to add a new pair,
+    before its pilot. `git diff` must then show added entries only: a changed
+    entry means that a task already piloted no longer gives the same data.
 
         python -c "import json, sys; sys.path.insert(0, 'tests'); \\
             import test_evals_generate2 as t; \\

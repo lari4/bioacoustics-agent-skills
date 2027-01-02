@@ -1075,6 +1075,8 @@ WORDINGS = (
     "no difference shown",
     "over-caution seen",
     "no over-caution seen",
+    "no trap was compared",
+    "no twin was compared",
 )
 
 
@@ -1350,12 +1352,12 @@ class TestSet2Reading(unittest.TestCase):
         self.assertEqual(fig["traps_compared"], 4)
         self.assertEqual(
             summary["reading"]["sentences"],
-            ["the skills helped on this set", "no over-caution seen"],
+            ["the skills helped on this set", "no twin was compared"],
         )
         text = summarize.render(summary)
         self.assertEqual(
             _sentence_lines(text),
-            ["the skills helped on this set", "no over-caution seen"],
+            ["the skills helped on this set", "no twin was compared"],
         )
         self.assertIn("For claude-sonnet-5-6:", text)
         self.assertIn(f"| {SONNET} | {_three_places(average)} | 3 | 1 | 4 |", text)
@@ -1372,7 +1374,7 @@ class TestSet2Reading(unittest.TestCase):
         self.assertEqual(fig["traps_negative"], 3)
         self.assertEqual(
             summary["reading"]["sentences"],
-            ["the skills hurt on this set", "no over-caution seen"],
+            ["the skills hurt on this set", "no twin was compared"],
         )
 
     def test_exactly_half_the_traps_is_not_a_majority(self):
@@ -1417,12 +1419,12 @@ class TestSet2Reading(unittest.TestCase):
         self.assertEqual(fig["twins_compared"], 2)
         self.assertEqual(
             summary["reading"]["sentences"],
-            ["no difference shown", "over-caution seen"],
+            ["no trap was compared", "over-caution seen"],
         )
         text = summarize.render(summary)
         self.assertEqual(
             _sentence_lines(text),
-            ["no difference shown", "over-caution seen"],
+            ["no trap was compared", "over-caution seen"],
         )
 
     def test_one_twin_lower_is_not_overcaution(self):
@@ -1480,6 +1482,21 @@ class TestSet2Reading(unittest.TestCase):
         self.assertEqual(fig["twin_lower_by"], task_gap)
         self.assertEqual(fig["twins_lower"], 2)
         self.assertEqual(summary["reading"]["sentences"][1], "no over-caution seen")
+
+    def test_arms_that_share_no_task_give_no_result_sentence(self):
+        # Sonnet has both arms, but the trap ran only with the skills and the
+        # twin only without them.
+        trap = _num_task("alpha", "trap")
+        twin = _num_task("alpha-plain", "clean", twin_of="alpha")
+        records = _flag_runs(trap, "with", SONNET, ("pass",))
+        records.extend(_flag_runs(twin, "without", SONNET, ("pass",)))
+        summary = summarize.summarize(records, _tasks(trap, twin))
+        fig = summary["reading"]["by_model"][SONNET]
+        self.assertEqual((fig["traps_compared"], fig["twins_compared"]), (0, 0))
+        self.assertEqual(
+            _sentence_lines(summarize.render(summary)),
+            ["no trap was compared", "no twin was compared"],
+        )
 
     def test_haiku_gets_the_figures_and_no_sentence(self):
         trap_tasks, trap_records = _trap_records(HELPED_PATTERNS, HAIKU)
@@ -1746,6 +1763,18 @@ class TestTwinFailures(unittest.TestCase):
 
 
 class TestSet2Edges(unittest.TestCase):
+    def test_the_yes_no_choice_warning_is_for_set_1_only(self):
+        # "north" is the right answer of this twin. It is neither yes nor no.
+        twin = _choice_task("bare-plain", "bare")
+        for task_set, warned in ((1, True), (2, False)):
+            with self.subTest(task_set=task_set):
+                record = _run(
+                    twin, "without", SONNET, 1, [True],
+                    answer={"choice": "north"}, task_set=task_set,
+                )
+                text = summarize.render(summarize.summarize([record], _tasks(twin)))
+                self.assertEqual("without a yes/no choice" in text, warned)
+
     def test_missing_cell_and_a_twin_that_was_not_run(self):
         trap = _num_task("alpha", "trap")
         twin = _num_task("alpha-plain", "clean", twin_of="alpha")
@@ -1991,10 +2020,6 @@ class TestSet2TaskSetSwitch(unittest.TestCase):
         self.assertEqual(raised.exception.code, 2)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestSet2WorkedExample(unittest.TestCase):
     """Four pairs, three repeats, with every figure worked out by hand."""
 
@@ -2095,3 +2120,7 @@ class TestSet2WorkedExample(unittest.TestCase):
         text = summarize.render(summarize.summarize(records, tasks))
         self.assertIn("| Model | Arm | False Alarms |", text)
         self.assertNotIn("Not used for task set 2", text)
+
+
+if __name__ == "__main__":
+    unittest.main()

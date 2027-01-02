@@ -32,7 +32,11 @@ A task for set 2 goes to `evals/set2/tasks/` as a pair, a trap and its clean
 twin, with its generator in `evals/generate2.py`. It has to pass the rules of
 set 2 in `evals/README.md` before it is run with the skills installed: the
 independent reading, the pilot without skills and the reading of the pilot
-logs. Do not change a file in `evals/set2/dropped/`; a test pins each one.
+logs. Before the pilot, add the pair's entries to
+`tests/fixtures/evals/set2-data-hashes.json` with the command in the
+docstring of `set2_data_hashes` in `tests/test_evals_generate2.py`; the
+entries of other tasks must not change. Do not change a file in
+`evals/set2/dropped/`; a test pins each one.
 
 Distinguish software tests from field validation. Report known biases and
 counterexamples. Contributions are submitted under the project MIT license.

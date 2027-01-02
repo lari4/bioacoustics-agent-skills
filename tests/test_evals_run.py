@@ -2043,6 +2043,29 @@ class TestTaskSetSwitch(unittest.TestCase):
             1,
         )
 
+    def test_a_run_folder_from_before_set_2_continues_as_set_1_only(self):
+        repo = self._make_repo()
+        run_dir = self.tmp_path / "run-before-set2"
+        argv = self._argv(run_dir, 1, "many-features")
+        self.assertEqual(self._run(repo, argv), 0)
+        manifest_path = run_dir / "manifest.json"
+        records_path = run_dir / "records.jsonl"
+        old_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        del old_manifest["task_set"]
+        manifest_path.write_text(json.dumps(old_manifest), encoding="utf-8")
+
+        with self.assertRaisesRegex(ValueError, "'task_set'"):
+            self._run(repo, self._argv(run_dir, 2, "plain-note"))
+
+        # Nothing was finished yet: the repeated command runs the cell.
+        records_path.write_text("", encoding="utf-8")
+        self.assertEqual(self._run(repo, argv), 0)
+        lines = records_path.read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(lines), 1)
+        self.assertEqual(json.loads(lines[0])["task_set"], 1)
+        manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        self.assertEqual(manifest["task_set"], 1)
+
     def test_prepare_workdir_rejects_an_unknown_task_set(self):
         with self.assertRaisesRegex(ValueError, "task set"):
             run.prepare_workdir(

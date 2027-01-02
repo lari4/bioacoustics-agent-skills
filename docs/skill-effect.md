@@ -188,8 +188,10 @@ the fully correct answer to every trap.**
 
 Both pilots ran Claude Sonnet 5.6 in the arm without skills, with the
 settings of the first run: three runs for every trap and one for every twin,
-60 runs in all, 4.53 USD by the CLI's own figure. No run failed, none was
-repeated, and none read a file outside its folder.
+60 runs in all, 4.53 USD by the CLI's own figure. No run failed and none was
+repeated. The runner flagged no read outside a run's folder. It does not count
+the sandbox's temporary folder, which 18 runs used for their own scripts (see
+the limits below).
 
 ### What the candidates were
 
@@ -232,9 +234,13 @@ unchanged, with the reason for each.
   overlapping stretches or grouping rows with equal times. No run found the
   right answer only after a first result had looked wrong.
 - **The one twin below 1.0** is a fault of the generated data, not an error
-  of the agent. In `calls-per-minute-plain` every watch had the same number
-  of calls whatever its length. The agent judged the file implausible and
-  declined to give a rate.
+  of the agent. In `calls-per-minute-plain` every watch of one context had
+  the same number of calls whatever its length: 9 when foraging, 6 when
+  resting. The agent judged the file implausible and declined to give either
+  rate. It still named the context with the higher rate, correctly. The
+  [summary](../evals/results/20270102-pilot2b-twins/summary.md) therefore
+  lists the run as wrong and not as declined: by the rule written before the
+  pilots, a run counts as declined only if it declines every field.
 
 ### Why no pair left room
 
@@ -258,8 +264,10 @@ set even with a low score.
   made on these tasks.
 - It does say that, for this model, a small question with one hidden property
   and a settled answer is not where a difference between the arms can be
-  seen. That holds for the six traps of the first run and the 15 of this
-  attempt, with one exception in the first run on the smaller model.
+  seen. That holds for the 15 traps of this attempt and for the six of the
+  first run, where one run of this model without the skills left out a
+  p-value (`types-then-test`). On the smaller model the first run had one
+  trap with a difference, `many-features`.
 - It says nothing about the smaller model on the new tasks. The pilots used
   the larger model only, because it was the one that opened the skills in the
   first run.
@@ -273,9 +281,11 @@ set even with a low score.
   pilot were known.
 - The agents' reasoning is not in the logs. What a run noticed, and when, was
   read from its commands, their output and its final message.
-- Twelve runs of the top-up wrote their own scripts to a temporary folder
-  that all runs share. No run read another run's file. A folder of its own
-  for every run is needed before any run that compares the two arms.
+- Six runs of the first pilot and twelve of the top-up wrote their own
+  scripts to a temporary folder that all runs share, often under the same
+  file name. Each wrote its script before running it, so no run used another
+  run's file. A folder of its own for every run is needed before any run that
+  compares the two arms.
 
 ## What would make the next measurement informative
 

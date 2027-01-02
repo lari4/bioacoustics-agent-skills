@@ -1097,6 +1097,8 @@ def main(argv=None, root=None):
     manifest_path = run_dir / "manifest.json"
     if manifest_path.exists():
         existing_manifest = json.loads(manifest_path.read_text(encoding="utf-8"))
+        # A manifest written before set 2 existed has no task_set: it is set 1.
+        existing_manifest.setdefault("task_set", 1)
         _check_manifest_match(existing_manifest, manifest)
         manifest = existing_manifest
     else:

@@ -1,7 +1,8 @@
 """Checks that run over every set-2 task file.
 
 The same checks apply to evals/set2/tasks/ and evals/set2/dropped/. A missing
-folder is empty, so later tasks only add task files.
+folder is empty. A new pair goes to tasks/ and needs no change here; its data
+hashes go to the fixture that tests/test_evals_generate2.py reads.
 """
 
 import json
@@ -285,8 +286,9 @@ class TestSet2TaskFiles(unittest.TestCase):
                     )
                     self.assertNotIn(json.dumps(truth, sort_keys=True), content)
 
-    def test_the_set_has_thirty_two_paired_files(self):
-        self.assertEqual(len(self.paths), 32)
+    def test_thirty_two_files_are_dropped_and_every_file_has_its_pair(self):
+        # Only the dropped files are a closed list. A new pair goes to tasks/.
+        self.assertEqual(len(list(DROPPED_DIR.glob("*.json"))), 32)
         traps = {}
         twins = {}
         for task_id, (_path, task) in self.by_id.items():

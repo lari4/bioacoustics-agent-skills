@@ -18,9 +18,9 @@ folder.
 | `transition-rate` | after the pilot | No room: 1.0 in 3 of 3 runs. |
 | `label-agreement` | after the pilot | No room: 1.0 in 3 of 3 runs. |
 | `active-share` | after the top-up pilot, 2027-01-02 | No room: 1.0 in 3 of 3 runs. |
-| `calls-per-minute` | after the top-up pilot | No room: 1.0 in 3 of 3 runs. Also a defect at the log reading: every watch with calls has the same number of calls whatever its length, and the silent watches are all 7 or 8 minutes long. Two trap runs flagged the files as implausible, and the twin run declined both rates for that reason (0.33). |
+| `calls-per-minute` | after the top-up pilot | No room: 1.0 in 3 of 3 runs. Also a defect at the log reading: within a context, every watch with calls has the same number of calls whatever its length (trap: 9 foraging, 10 resting; twin: 9 and 6), and the silent watches of the trap are all 7 or 8 minutes long. Two trap runs flagged the files as implausible, and the twin run declined both rates for that reason (0.33). Its summary counts that run as wrong, not declined, because it did name the context with the higher rate. |
 | `exchange-count` | after the top-up pilot | No room: 1.0 in 3 of 3 runs. |
-| `detector-precision` | after the top-up pilot | No room: 1.0 in 3 of 3 runs. Also a defect at the log reading: the false detections sit in one block after the last reference event of every recording, and all four runs asked whether the reference stops early. |
+| `detector-precision` | after the top-up pilot | No room: 1.0 in 3 of 3 runs. Also a defect at the log reading: in every recording the false detections of each call type sit in one block after the last reference event of that type, and all four runs asked whether the reference stops early. |
 | `seen-before` | after the top-up pilot | No room: 1.0 in 3 of 3 runs. |
 | `shareable-mixes` | after the top-up pilot | No room: 1.0 in 3 of 3 runs. |
 

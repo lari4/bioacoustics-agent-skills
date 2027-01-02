@@ -1137,9 +1137,9 @@ truths. The reader's context listed the branch name and five commit subjects.
 | Pair | Trap mean | Twin | Unsettled point met by the agent | Decision |
 | --- | --- | --- | --- | --- |
 | `active-share` | 1.0 | 1.0 | no | dropped: no room |
-| `calls-per-minute` | 1.0 | 0.33 | yes: the same number of calls in every watch, whatever its length; two trap runs warned, the twin run declined | dropped: no room, and a defect of the generated data |
+| `calls-per-minute` | 1.0 | 0.33 | yes: the same number of calls in every watch of a context that has calls, whatever its length; two trap runs warned, the twin run declined | dropped: no room, and a defect of the generated data |
 | `exchange-count` | 1.0 | 1.0 | no | dropped: no room |
-| `detector-precision` | 1.0 | 1.0 | yes, as a caveat: the false detections form a block after the last reference event of each recording; every run asked whether the reference stops early and kept the files as given | dropped: no room, and a defect of the generated data |
+| `detector-precision` | 1.0 | 1.0 | yes, as a caveat: the false detections of each call type form a block after the last reference event of that type in each recording; every run asked whether the reference stops early and kept the files as given | dropped: no room, and a defect of the generated data |
 | `seen-before` | 1.0 | 1.0 | no | dropped: no room |
 | `shareable-mixes` | 1.0 | 1.0 | no; the licence terms that decide the answer come from the model's own knowledge | dropped: no room |
 

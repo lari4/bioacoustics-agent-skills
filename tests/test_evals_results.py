@@ -12,7 +12,6 @@ RESULTS = ROOT / "evals" / "results"
 sys.path.insert(0, str(ROOT / "evals"))
 
 import generate  # noqa: E402
-import generate2  # noqa: E402
 import score  # noqa: E402
 import summarize  # noqa: E402
 
@@ -25,28 +24,21 @@ def _task_set(manifest):
     return manifest.get("task_set", 1)
 
 
-def _task_files(task_set, kept_only=False):
+def _task_files(task_set):
     """Task files of a set by id. Set 2 also has candidates that were dropped."""
     if task_set == 1:
         folders = [ROOT / "evals" / "tasks"]
     else:
-        folders = [ROOT / "evals" / "set2" / "tasks"]
-        if not kept_only:
-            folders.append(ROOT / "evals" / "set2" / "dropped")
+        folders = [
+            ROOT / "evals" / "set2" / "tasks",
+            ROOT / "evals" / "set2" / "dropped",
+        ]
     tasks = {}
     for folder in folders:
         if folder.is_dir():
             for path in sorted(folder.glob("*.json")):
                 tasks[path.stem] = score.load_task(path)
     return tasks
-
-
-def _current_hash(task_set):
-    module = generate if task_set == 1 else generate2
-    if not _task_files(task_set, kept_only=True):
-        # Every candidate of the set was dropped: there is no set to hash.
-        return None
-    return module.task_set_hash(ROOT)
 
 
 def _records(run_dir):
@@ -68,9 +60,10 @@ class TestCommittedResults(unittest.TestCase):
             with self.subTest(run=run_dir.name):
                 manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
                 task_set = _task_set(manifest)
-                tasks = _task_files(task_set, kept_only=True)
-                current = _current_hash(task_set)
-                if manifest["task_set_hash"] != current:
+                tasks = _task_files(task_set)
+                # A set-2 task file moves to dropped/ unchanged, so its
+                # summary can be made again although the set hash has changed.
+                if task_set == 1 and manifest["task_set_hash"] != generate.task_set_hash(ROOT):
                     # Measured on an earlier task set: its summary cannot be
                     # made again from the task files that are here now.
                     self.assertTrue((run_dir / "summary.md").read_text(encoding="utf-8").strip())

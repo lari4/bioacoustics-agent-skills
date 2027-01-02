@@ -78,7 +78,8 @@ into `results/<run-id>/`. `summarize.py` refuses records that were made with
 another task set. To summarize those again, check out a repository commit where
 `python3 evals/generate.py --hash` prints the records' `task_set_hash`, such as
 the commit that added `results/<run-id>/`. This is not `skills_commit`, which
-only says which skills the agent got.
+only says which skills the agent got. The pilots of set 2 need another
+command, given under [Task set 2](#task-set-2).
 
 `summary.md` warns about runs with a `skill-unknown` or `helper-unknown` mark:
 a command touched the skills in a way `shell_log.py` does not understand. Look
@@ -145,6 +146,21 @@ have separate hashes (`generate.py --hash`, `generate2.py --hash`; the second
 needs at least one task in `set2/tasks/`).
 `tests/fixtures/evals/set2-data-hashes.json` pins the data, the intended
 answer and the prompt of every set-2 task, kept or dropped.
+
+The task files of the four pilots (`results/20270102-pilot2*`) are now in
+`set2/dropped/`, unchanged. To summarize a pilot again, name that folder:
+
+```bash
+python3 evals/summarize.py --task-set 2 --tasks-dir evals/set2/dropped \
+    --records evals/results/20270102-pilot2-traps/records.jsonl \
+    --out /tmp/pilot2-traps.md
+```
+
+The result is the committed `summary.md`, and a test checks this for all
+four. With `--tasks-dir` the script does not compare the task-set hash and
+says so. The hash in the records is the one `generate2.py --hash` printed at
+the commit that was piloted: `b506bbc` for the first pilot, `c896cc6` for the
+top-up.
 
 ## Rules that protect the measurement
 
