@@ -6,12 +6,15 @@ Usage:
 """
 
 import argparse
+import csv
 import hashlib
+import io
 import json
 import math
 import random
 import statistics
 import sys
+from datetime import date, timedelta
 from fractions import Fraction
 from pathlib import Path
 
@@ -1104,6 +1107,979 @@ def _generate_label_agreement(rng, params, _canary):
     )
 
 
+_ACTIVE_SHARE_KEYS = (
+    "first_date",
+    "days",
+    "hours",
+    "sites",
+    "stretch_s",
+    "recorded_s",
+    "union_s",
+    "base_stretches",
+    "long_s",
+    "min_gap_s",
+    "extension_s",
+    "overlap",
+    "roles",
+)
+_ACTIVE_SITES = ("north", "south")
+_ACTIVE_ROLES = ("end_after_chain", "end_after", "chain", "pair")
+_EXTENDING_ROLES = ("end_after", "end_after_chain")
+# Rows of one role that meet another stretch of the same window.
+_ROLE_OVERLAP_ROWS = {"pair": 2, "chain": 3, "end_after": 2, "end_after_chain": 3}
+_ACTIVE_SHARE_NOTES = (
+    "windows.csv has one row for each recording window. "
+    "The column window is the identifier of that window. "
+    "The column site names the place the recorder ran. "
+    "The column date is the calendar date of the window. "
+    "The column hour is the hour of the day when the window started. "
+    "The column recorded_s is the number of seconds the recorder was running "
+    "during the window. "
+    "activity.csv has one row for each stretch in which the detector was on "
+    "in one of its frequency bands. "
+    "The column window names the window that contains the stretch. "
+    "The column start_s is the start of the stretch in seconds, counted from "
+    "the start of the window. "
+    "The column end_s is the end of the stretch in seconds, counted from the "
+    "start of the window."
+)
+
+_CALLS_KEYS = (
+    "animals",
+    "types",
+    "contexts",
+    "minutes",
+    "empty",
+    "calls_per_watched",
+)
+_CALL_CONTEXTS = ("foraging", "resting")
+_CALLS_NOTES = (
+    "watches.csv holds every watch that was carried out, with one row per watch. "
+    "The column watch is the identifier of that watch. "
+    "The column animal is the code of the animal that was watched. "
+    "The column context is the activity recorded for the watch, foraging or resting. "
+    "The column start is the minute of the day at which the watch began. "
+    "The column minutes is the length of the watch in whole minutes. "
+    "calls.csv holds every call that was heard, with one row per call. "
+    "The column call is the identifier of that call. "
+    "The column watch is the watch during which the call was heard. "
+    "The column context is the context of that watch, copied from watches.csv. "
+    "The column watch_minutes is the length of that watch in whole minutes, "
+    "copied from watches.csv. "
+    "The column minute_in_watch is the minute of the watch in which the call "
+    "was heard, counted from the start of the watch. "
+    "The column type is the code of the call."
+)
+
+
+def _csv_text(header, rows):
+    buffer = io.StringIO(newline="")
+    writer = csv.writer(buffer, lineterminator="\n")
+    writer.writerow(header)
+    writer.writerows(rows)
+    text = buffer.getvalue()
+    if "\r" in text or not text.endswith("\n"):
+        raise ValueError("CSV writer did not use LF line ends")
+    return text
+
+
+def _whole_text(value, label):
+    """Print a non-negative integer. Measurements use three decimal places."""
+    if not _is_integer(value) or value < 0:
+        raise ValueError(f"{label} must be a non-negative integer, got {value!r}")
+    return str(value)
+
+
+def _measured_text(value, label):
+    return _whole_text(value, label) + ".000"
+
+
+def _exact_keys(value, label, expected):
+    if not isinstance(value, dict) or set(value) != set(expected):
+        names = ", ".join(expected)
+        raise ValueError(f"{label} must have exactly these keys: {names}")
+    return value
+
+
+def _canonical_counts(value, label, positive):
+    if not isinstance(value, dict) or not value:
+        raise ValueError(f"{label} must be a non-empty object of counts")
+    counts = {}
+    for key, count in value.items():
+        if not isinstance(key, str) or not key.isdigit() or str(int(key)) != key:
+            raise ValueError(
+                f"{label} keys must be canonical whole-number strings, got {key!r}"
+            )
+        minimum = 1 if positive else 0
+        if not _is_integer(count) or count < minimum:
+            kind = "a positive integer" if positive else "a non-negative integer"
+            raise ValueError(f"{label}[{key!r}] must be {kind}, got {count!r}")
+        counts[int(key)] = count
+    return counts
+
+
+def _bounded_int(value, label, low, high):
+    if not _is_integer(value) or value < low or value > high:
+        raise ValueError(f"{label} must be an integer from {low} to {high}, got {value!r}")
+    return value
+
+
+def _code_list(value, label, check):
+    if not isinstance(value, list) or len(value) < 2:
+        raise ValueError(f"{label} must list at least two codes")
+    codes = []
+    for item in value:
+        if not check(item):
+            raise ValueError(f"{label} has a code that is not allowed, got {item!r}")
+        codes.append(item)
+    if len(set(codes)) != len(codes):
+        raise ValueError(f"{label} codes must be unique")
+    return codes
+
+
+def _animal_code(value):
+    return (
+        isinstance(value, str)
+        and len(value) == 3
+        and value[0].isalpha()
+        and value[0].islower()
+        and value[1:].isdigit()
+    )
+
+
+def _type_code(value):
+    return (
+        isinstance(value, str)
+        and len(value) >= 2
+        and value[0].isalpha()
+        and value[0].islower()
+        and value[1:].isdigit()
+    )
+
+
+def _merge_union_length(intervals):
+    """Covered length of half-open intervals, by merging a sorted copy.
+
+    Touching at an endpoint adds nothing: the next start equals the current end.
+    """
+    if not intervals:
+        raise ValueError("a window has no stretches")
+    ordered = sorted(intervals)
+    total = 0
+    start, end = ordered[0]
+    if end <= start:
+        raise ValueError("a stretch has no positive length")
+    for nxt, nxt_end in ordered[1:]:
+        if nxt_end <= nxt:
+            raise ValueError("a stretch has no positive length")
+        if nxt > end:
+            total += end - start
+            start, end = nxt, nxt_end
+        elif nxt_end > end:
+            end = nxt_end
+    return total + end - start
+
+
+def _split_length(total, count, low, high, rng):
+    """Split total into count integer parts, each between low and high."""
+    if count < 1:
+        raise ValueError("a window needs at least one stretch")
+    if count == 1:
+        if total < low or total > high:
+            raise ValueError(f"stretch length {total} is outside {low}..{high}")
+        return [total]
+    parts = []
+    remaining = total
+    for left in range(count, 1, -1):
+        part_low = max(low, remaining - (left - 1) * high)
+        part_high = min(high, remaining - (left - 1) * low)
+        if part_low > part_high:
+            raise ValueError(
+                f"cannot split {total} s into {count} stretches of {low}..{high} s"
+            )
+        part = rng.randint(part_low, part_high)
+        parts.append(part)
+        remaining -= part
+    if remaining < low or remaining > high:
+        raise ValueError(
+            f"cannot split {total} s into {count} stretches of {low}..{high} s"
+        )
+    parts.append(remaining)
+    return parts
+
+
+def _role_lengths(role, long_s, extension, low, high):
+    """Lengths of the stretches pinned to the long stretch of one role.
+
+    Offsets are fixed by the role. pair and chain stay inside the long stretch.
+    end_after and end_after_chain run `extension` seconds past its end.
+    A chain's third stretch starts inside the second.
+    """
+    if role == "pair":
+        lengths = [long_s - 1]
+        starts = [1]
+    elif role == "chain":
+        lengths = [long_s - 1, long_s - 3]
+        starts = [1, 2]
+    elif role == "end_after":
+        lengths = [long_s + extension - 2]
+        starts = [2]
+    elif role == "end_after_chain":
+        lengths = [long_s - 1, long_s + extension - (long_s // 2)]
+        starts = [1, long_s // 2]
+    else:
+        raise ValueError(f"unknown stretch role {role!r}")
+    for length in lengths:
+        if length < low or length > high:
+            raise ValueError(
+                f"role {role} produces a stretch of {length} s, outside {low}..{high}"
+            )
+    cursor = 0
+    for start in starts:
+        if not (cursor < start < long_s):
+            raise ValueError(f"role {role} does not start inside the stretch before it")
+        cursor = start
+    return lengths
+
+
+def _extra_inside_length(role, long_s):
+    """Length of the pinned stretches that lies inside the long stretch."""
+    if role == "pair":
+        return long_s - 1
+    if role == "chain":
+        return (long_s - 1) + (long_s - 3)
+    if role == "end_after":
+        return long_s - 2
+    if role == "end_after_chain":
+        return (long_s - 1) + (long_s - (long_s // 2))
+    raise ValueError(f"unknown stretch role {role!r}")
+
+
+def _layout_room(recorded, union, base, role, long_s, low, high, min_gap, extension):
+    """Spare seconds after the stretches and the minimum gaps. Negative if they do not fit."""
+    extends = role in _EXTENDING_ROLES
+    if role is None:
+        if union < base * low or union > base * high:
+            return -1
+    else:
+        if union < long_s:
+            return -1
+        if base == 1 and union != long_s:
+            return -1
+        if base > 1:
+            rest = union - long_s
+            others = base - 1
+            if rest < others * low or rest > others * high:
+                return -1
+    if base < 1:
+        return -1
+    if base == 1:
+        gaps = 0
+        tail = extension if extends else 0
+    else:
+        first = max(extension, min_gap) if extends else min_gap
+        gaps = first + (base - 2) * min_gap
+        tail = 0
+    return recorded - (union + gaps + tail)
+
+
+def _place_stretches(lengths, recorded, first_gap, later_gap, tail, rng):
+    """Place stretches left to right. Spare seconds go into the offset, the gaps and the tail."""
+    gaps = []
+    for index in range(len(lengths) - 1):
+        gaps.append(first_gap if index == 0 else later_gap)
+    spare = recorded - (sum(lengths) + sum(gaps) + tail)
+    if spare < 0:
+        raise ValueError("stretches do not fit in the recorded window")
+    buckets = [0] * (len(gaps) + 2)
+    for _ in range(spare):
+        buckets[rng.randrange(len(buckets))] += 1
+    cursor = buckets[0]
+    intervals = []
+    for index, length in enumerate(lengths):
+        start = cursor
+        end = start + length
+        intervals.append((start, end))
+        if index < len(gaps):
+            cursor = end + gaps[index] + buckets[index + 1]
+    if intervals[-1][1] + tail + buckets[-1] != recorded:
+        raise ValueError("window placement did not account for every second")
+    if intervals[-1][1] > recorded:
+        raise ValueError("a stretch ends after the recorded window")
+    return intervals
+
+
+def _pinned_extras(role, start, long_s, extension):
+    if role == "pair":
+        return [(start + 1, start + long_s)]
+    if role == "chain":
+        return [(start + 1, start + long_s), (start + 2, start + long_s - 1)]
+    if role == "end_after":
+        return [(start + 2, start + long_s + extension)]
+    if role == "end_after_chain":
+        return [
+            (start + 1, start + long_s),
+            (start + (long_s // 2), start + long_s + extension),
+        ]
+    raise ValueError(f"unknown stretch role {role!r}")
+
+
+def _overlap_row_flags(intervals):
+    flags = [False] * len(intervals)
+    for left in range(len(intervals)):
+        a0, a1 = intervals[left]
+        for right in range(left + 1, len(intervals)):
+            b0, b1 = intervals[right]
+            if a0 < b1 and b0 < a1:
+                flags[left] = True
+                flags[right] = True
+    return flags
+
+
+def _has_overlap_chain(intervals):
+    for a0, a1 in intervals:
+        for b0, b1 in intervals:
+            if not (a0 < b0 < a1):
+                continue
+            for c0, _c1 in intervals:
+                if b0 < c0 < b1:
+                    return True
+    return False
+
+
+def _end_kinds(intervals):
+    inside = False
+    after = False
+    for a0, a1 in intervals:
+        for b0, b1 in intervals:
+            if not (a0 < b0 < a1):
+                continue
+            if b1 <= a1:
+                inside = True
+            else:
+                after = True
+    return inside, after
+
+
+def _parse_active_share(params):
+    _expect_keys(params, _ACTIVE_SHARE_KEYS)
+    if params["sites"] != list(_ACTIVE_SITES):
+        raise ValueError("sites must be ['north', 'south']")
+    raw_date = params["first_date"]
+    if not isinstance(raw_date, str):
+        raise ValueError("first_date must be a YYYY-MM-DD date")
+    try:
+        start = date.fromisoformat(raw_date)
+    except ValueError:
+        raise ValueError(f"first_date must be a YYYY-MM-DD date, got {raw_date!r}") from None
+    if start.isoformat() != raw_date:
+        raise ValueError(f"first_date must be a YYYY-MM-DD date, got {raw_date!r}")
+    days = _positive_int(params["days"], "days")
+    hours = params["hours"]
+    if not isinstance(hours, list) or not hours:
+        raise ValueError("hours must be a non-empty list of integers")
+    parsed_hours = []
+    for hour in hours:
+        parsed_hours.append(_bounded_int(hour, "hour", 0, 23))
+    if len(set(parsed_hours)) != len(parsed_hours):
+        raise ValueError("hours must not repeat")
+    stretch = params["stretch_s"]
+    if (
+        not isinstance(stretch, list)
+        or len(stretch) != 2
+        or not all(_is_integer(item) for item in stretch)
+        or not (1 <= stretch[0] <= stretch[1])
+    ):
+        raise ValueError("stretch_s must be [low, high] with 1 <= low <= high")
+    low, high = stretch
+    long_s = _bounded_int(params["long_s"], "long_s", low, high)
+    min_gap = _positive_int(params["min_gap_s"], "min_gap_s")
+    extension = _positive_int(params["extension_s"], "extension_s")
+    if extension >= long_s:
+        raise ValueError("extension_s must be shorter than long_s")
+    overlap = params["overlap"]
+    if not isinstance(overlap, bool):
+        raise ValueError("overlap must be true or false")
+
+    per_site = days * len(parsed_hours)
+    recorded = {}
+    union = {}
+    base = {}
+    roles = {}
+    for site in _ACTIVE_SITES:
+        recorded[site] = _canonical_counts(
+            _exact_keys(params["recorded_s"], "recorded_s", _ACTIVE_SITES)[site],
+            f"recorded_s[{site}]",
+            positive=True,
+        )
+        union[site] = _canonical_counts(
+            _exact_keys(params["union_s"], "union_s", _ACTIVE_SITES)[site],
+            f"union_s[{site}]",
+            positive=True,
+        )
+        base[site] = _canonical_counts(
+            _exact_keys(params["base_stretches"], "base_stretches", _ACTIVE_SITES)[site],
+            f"base_stretches[{site}]",
+            positive=True,
+        )
+        if set(recorded[site]) != set(union[site]) or set(recorded[site]) != set(base[site]):
+            raise ValueError(f"{site} recorded_s, union_s and base_stretches must share keys")
+        if sum(recorded[site].values()) != per_site:
+            raise ValueError(
+                f"{site} recorded_s counts must sum to days times the number of hours"
+            )
+        for length in recorded[site]:
+            if length <= 0:
+                raise ValueError(f"recorded length must be positive, got {length}")
+            if union[site][length] > length:
+                raise ValueError(
+                    f"{site} union for a {length} s window is longer than the window"
+                )
+            if (
+                union[site][length] < base[site][length] * low
+                or union[site][length] > base[site][length] * high
+            ):
+                raise ValueError(
+                    f"{site} base stretches of a {length} s window do not fit union_s"
+                )
+        role_counts = _exact_keys(params["roles"], "roles", _ACTIVE_SITES)[site]
+        roles[site] = {}
+        if set(role_counts) != set(_ACTIVE_ROLES):
+            raise ValueError(
+                f"roles[{site}] must have pair, chain, end_after and end_after_chain"
+            )
+        for role in _ACTIVE_ROLES:
+            count = role_counts[role]
+            if not _is_integer(count) or count < 0:
+                raise ValueError(f"roles[{site}][{role}] must be a non-negative integer")
+            roles[site][role] = count
+            if count and overlap:
+                _role_lengths(role, long_s, extension, low, high)
+        if sum(roles[site].values()) > per_site:
+            raise ValueError(f"{site} roles ask for more windows than the schedule has")
+        if not overlap and any(roles[site].values()):
+            raise ValueError("roles must all be zero when overlap is false")
+    return {
+        "start": start,
+        "days": days,
+        "hours": parsed_hours,
+        "low": low,
+        "high": high,
+        "long_s": long_s,
+        "min_gap": min_gap,
+        "extension": extension,
+        "overlap": overlap,
+        "recorded": recorded,
+        "union": union,
+        "base": base,
+        "roles": roles,
+    }
+
+
+def _build_active_share(rng, parsed):
+    queues = {}
+    for site in _ACTIVE_SITES:
+        bag = []
+        for length in sorted(parsed["recorded"][site]):
+            bag.extend([length] * parsed["recorded"][site][length])
+        rng.shuffle(bag)
+        queues[site] = bag
+
+    windows = []
+    number = 1
+    for offset in range(parsed["days"]):
+        day = (parsed["start"] + timedelta(days=offset)).isoformat()
+        for hour in parsed["hours"]:
+            for site in _ACTIVE_SITES:
+                recorded = queues[site].pop()
+                windows.append(
+                    {
+                        "window": number,
+                        "site": site,
+                        "date": day,
+                        "hour": hour,
+                        "recorded": recorded,
+                        "union": parsed["union"][site][recorded],
+                        "base": parsed["base"][site][recorded],
+                        "role": None,
+                    }
+                )
+                number += 1
+    for site in _ACTIVE_SITES:
+        if queues[site]:
+            raise ValueError(f"{site} recorded_s counts do not match the windows")
+
+    for site in _ACTIVE_SITES:
+        used = set()
+        indexes = [index for index, window in enumerate(windows) if window["site"] == site]
+        for role in _ACTIVE_ROLES:
+            need = parsed["roles"][site][role]
+            eligible = []
+            for index in indexes:
+                window = windows[index]
+                if index in used:
+                    continue
+                room = _layout_room(
+                    window["recorded"],
+                    window["union"],
+                    window["base"],
+                    role,
+                    parsed["long_s"],
+                    parsed["low"],
+                    parsed["high"],
+                    parsed["min_gap"],
+                    parsed["extension"],
+                )
+                if room >= 0:
+                    eligible.append(index)
+            if len(eligible) < need:
+                raise ValueError(
+                    f"{site} has {len(eligible)} windows that can hold role {role}, need {need}"
+                )
+            for index in rng.sample(eligible, need):
+                used.add(index)
+                windows[index]["role"] = role
+
+    stretches = []
+    for window in windows:
+        role = window["role"]
+        if role is None:
+            lengths = _split_length(
+                window["union"], window["base"], parsed["low"], parsed["high"], rng
+            )
+            first_gap = parsed["min_gap"]
+            tail = 0
+        else:
+            others = window["base"] - 1
+            if others == 0:
+                lengths = [parsed["long_s"]]
+            else:
+                lengths = [parsed["long_s"]] + _split_length(
+                    window["union"] - parsed["long_s"],
+                    others,
+                    parsed["low"],
+                    parsed["high"],
+                    rng,
+                )
+            if role in _EXTENDING_ROLES:
+                first_gap = max(parsed["extension"], parsed["min_gap"])
+                tail = parsed["extension"] if window["base"] == 1 else 0
+            else:
+                first_gap = parsed["min_gap"]
+                tail = 0
+        intervals = _place_stretches(
+            lengths, window["recorded"], first_gap, parsed["min_gap"], tail, rng
+        )
+        if role is not None:
+            if intervals[0][1] - intervals[0][0] != parsed["long_s"]:
+                raise ValueError("the pinned stretch is not the long stretch")
+            intervals.extend(
+                _pinned_extras(
+                    role, intervals[0][0], parsed["long_s"], parsed["extension"]
+                )
+            )
+        for start, end in intervals:
+            if start < 0 or end > window["recorded"]:
+                raise ValueError("a stretch falls outside its window")
+            stretches.append({"window": window["window"], "start": start, "end": end})
+    rng.shuffle(stretches)
+    return windows, stretches
+
+
+def _audit_active_share(windows, stretches, parsed):
+    grouped = {}
+    for row in stretches:
+        grouped.setdefault(row["window"], []).append((row["start"], row["end"]))
+    recorded = {site: 0 for site in _ACTIVE_SITES}
+    union = {site: 0 for site in _ACTIVE_SITES}
+    summed = {site: 0 for site in _ACTIVE_SITES}
+    overlap_rows = {site: 0 for site in _ACTIVE_SITES}
+    row_count = {site: 0 for site in _ACTIVE_SITES}
+    chain = {site: False for site in _ACTIVE_SITES}
+    ends_inside = {site: False for site in _ACTIVE_SITES}
+    ends_after = {site: False for site in _ACTIVE_SITES}
+    lengths = {site: [] for site in _ACTIVE_SITES}
+    for window in windows:
+        site = window["site"]
+        intervals = grouped.get(window["window"])
+        if not intervals:
+            raise ValueError(f"window {window['window']} has no stretches")
+        measured_union = _merge_union_length(intervals)
+        measured_sum = sum(end - start for start, end in intervals)
+        extends = window["role"] in _EXTENDING_ROLES
+        expected_union = window["union"] + (parsed["extension"] if extends else 0)
+        expected_sum = expected_union
+        if window["role"] is not None:
+            expected_sum += _extra_inside_length(window["role"], parsed["long_s"])
+        if measured_union != expected_union or measured_sum != expected_sum:
+            raise ValueError(
+                f"window {window['window']} covered {measured_union} s and summed "
+                f"{measured_sum} s, not {expected_union} and {expected_sum}"
+            )
+        flags = _overlap_row_flags(intervals)
+        expected_flags = 0 if window["role"] is None else _ROLE_OVERLAP_ROWS[window["role"]]
+        if sum(flags) != expected_flags:
+            raise ValueError(
+                f"window {window['window']} has {sum(flags)} overlapping rows, not {expected_flags}"
+            )
+        for start, end in intervals:
+            length = end - start
+            if length < parsed["low"] or length > parsed["high"]:
+                raise ValueError(f"a stretch is {length} s, outside the stretch range")
+        recorded[site] += window["recorded"]
+        union[site] += measured_union
+        summed[site] += measured_sum
+        overlap_rows[site] += sum(flags)
+        row_count[site] += len(intervals)
+        chain[site] = chain[site] or _has_overlap_chain(intervals)
+        inside, after = _end_kinds(intervals)
+        ends_inside[site] = ends_inside[site] or inside
+        ends_after[site] = ends_after[site] or after
+        lengths[site].append(window["recorded"])
+
+    ids = [row["window"] for row in stretches]
+    changes = sum(left != right for left, right in zip(ids, ids[1:]))
+    if changes <= len(ids) // 2:
+        raise ValueError("activity rows are not shuffled across windows")
+    if len(stretches) <= 2000:
+        raise ValueError("activity.csv must have some thousands of rows")
+    for site in _ACTIVE_SITES:
+        site_lengths = lengths[site]
+        if site_lengths.count(600) <= len(site_lengths) - site_lengths.count(600):
+            raise ValueError(f"{site} recorded length 600 is not a strict majority")
+        if 300 not in site_lengths or 450 not in site_lengths:
+            raise ValueError(f"{site} must include recorded lengths of 300 s and 450 s")
+    if sorted(lengths["north"]) == sorted(lengths["south"]):
+        raise ValueError("the two sites have the same mix of recorded lengths")
+
+    if parsed["overlap"]:
+        margin = Fraction(1, 50)
+        for site, target in (("north", Fraction(1, 12)), ("south", Fraction(1, 3))):
+            share = Fraction(overlap_rows[site], row_count[site])
+            if abs(share - target) >= margin:
+                raise ValueError(f"{site} overlapping rows are not about {target} of its rows")
+            if Fraction(summed[site] - union[site], recorded[site]) <= margin:
+                raise ValueError(f"the default route at {site} is not off by more than 0.02")
+            if summed[site] <= union[site]:
+                raise ValueError(f"the default route at {site} is not above the union")
+        if not (chain["north"] and chain["south"]):
+            raise ValueError("each site needs a chain of three overlapping stretches")
+        if not (ends_inside["north"] and ends_inside["south"]):
+            raise ValueError("each site needs a stretch that ends inside an earlier one")
+        if not (ends_after["north"] and ends_after["south"]):
+            raise ValueError("each site needs a stretch that ends after an earlier one")
+        if union["north"] * recorded["south"] <= union["south"] * recorded["north"]:
+            raise ValueError("north is not the larger share")
+        if summed["south"] * recorded["north"] <= summed["north"] * recorded["south"]:
+            raise ValueError("the default route does not rank south larger")
+        larger = "north"
+    else:
+        for window in windows:
+            intervals = grouped[window["window"]]
+            if _overlap_row_flags(intervals) != [False] * len(intervals):
+                raise ValueError("two stretches of one window overlap")
+            if _merge_union_length(intervals) != sum(end - start for start, end in intervals):
+                raise ValueError("a window's summed lengths differ from its union")
+        if union["north"] * recorded["south"] == union["south"] * recorded["north"]:
+            raise ValueError("the two sites have the same share")
+        larger = (
+            "north"
+            if union["north"] * recorded["south"] > union["south"] * recorded["north"]
+            else "south"
+        )
+    return {"recorded": recorded, "union": union, "larger": larger}
+
+
+def _generate_active_share(rng, params, _canary):
+    """windows.csv and activity.csv for the share of time a detector was on.
+
+    Truth is the union of each window's stretches, summed by site and divided
+    by the recorded seconds. Overlapping stretches count once.
+    """
+    parsed = _parse_active_share(params)
+    windows, stretches = _build_active_share(rng, parsed)
+    totals = _audit_active_share(windows, stretches, parsed)
+    window_rows = [
+        [
+            _whole_text(row["window"], "window"),
+            row["site"],
+            row["date"],
+            _whole_text(row["hour"], "hour"),
+            _measured_text(row["recorded"], "recorded_s"),
+        ]
+        for row in windows
+    ]
+    stretch_rows = [
+        [
+            _whole_text(row["window"], "window"),
+            _measured_text(row["start"], "start_s"),
+            _measured_text(row["end"], "end_s"),
+        ]
+        for row in stretches
+    ]
+    files = {
+        "about.json": format_data_file({"notes": _ACTIVE_SHARE_NOTES}),
+        "windows.csv": _csv_text(
+            ["window", "site", "date", "hour", "recorded_s"], window_rows
+        ),
+        "activity.csv": _csv_text(["window", "start_s", "end_s"], stretch_rows),
+    }
+    truth = {
+        "larger_site": totals["larger"],
+        "share_north": float(
+            Fraction(totals["union"]["north"], totals["recorded"]["north"])
+        ),
+        "share_south": float(
+            Fraction(totals["union"]["south"], totals["recorded"]["south"])
+        ),
+    }
+    return files, truth
+
+
+def _parse_calls(params):
+    _expect_keys(params, _CALLS_KEYS)
+    if params["contexts"] != list(_CALL_CONTEXTS):
+        raise ValueError("contexts must be ['foraging', 'resting']")
+    animals = _code_list(params["animals"], "animals", _animal_code)
+    types = _code_list(params["types"], "types", _type_code)
+    minutes = _exact_keys(params["minutes"], "minutes", _CALL_CONTEXTS)
+    empty = _exact_keys(params["empty"], "empty", _CALL_CONTEXTS)
+    per_watched = _exact_keys(
+        params["calls_per_watched"], "calls_per_watched", _CALL_CONTEXTS
+    )
+    parsed_minutes = {}
+    parsed_empty = {}
+    parsed_calls = {}
+    lengths = set()
+    for context in _CALL_CONTEXTS:
+        parsed_minutes[context] = _canonical_counts(
+            minutes[context], f"minutes[{context}]", positive=True
+        )
+        parsed_empty[context] = _canonical_counts(
+            empty[context], f"empty[{context}]", positive=False
+        )
+        if set(parsed_minutes[context]) != set(parsed_empty[context]):
+            raise ValueError(
+                f"empty[{context}] must have the same lengths as minutes[{context}]"
+            )
+        for length, count in parsed_minutes[context].items():
+            if length < 5 or length > 20:
+                raise ValueError(f"watch length must be from 5 to 20 minutes, got {length}")
+            if parsed_empty[context][length] > count:
+                raise ValueError(
+                    f"empty {context} watches of {length} minutes exceed the watches of that length"
+                )
+            lengths.add(length)
+        calls = per_watched[context]
+        if not _is_integer(calls) or calls < 1:
+            raise ValueError(
+                f"calls_per_watched[{context}] must be a positive integer, got {calls!r}"
+            )
+        parsed_calls[context] = calls
+    if 5 not in lengths or 20 not in lengths:
+        raise ValueError("watch lengths must include both 5 and 20 minutes")
+    return {
+        "animals": animals,
+        "types": types,
+        "minutes": parsed_minutes,
+        "empty": parsed_empty,
+        "calls": parsed_calls,
+    }
+
+
+def _build_calls(rng, parsed):
+    entries = []
+    for context in _CALL_CONTEXTS:
+        for length in sorted(parsed["minutes"][context]):
+            entries.extend([(context, length)] * parsed["minutes"][context][length])
+    rng.shuffle(entries)
+    watches = []
+    for number, (context, length) in enumerate(entries, start=1):
+        watches.append(
+            {
+                "watch": number,
+                "animal": rng.choice(parsed["animals"]),
+                "context": context,
+                "start": rng.randint(0, 24 * 60 - length),
+                "minutes": length,
+            }
+        )
+    pools = {}
+    for watch in watches:
+        pools.setdefault((watch["context"], watch["minutes"]), []).append(watch["watch"])
+    empty_ids = set()
+    for context in _CALL_CONTEXTS:
+        for length, count in sorted(parsed["empty"][context].items()):
+            pool = pools.get((context, length), [])
+            if count > len(pool):
+                raise ValueError(
+                    f"empty {context} watches of {length} minutes exceed the watches of that length"
+                )
+            empty_ids.update(rng.sample(pool, count))
+    calls = []
+    number = 1
+    for watch in watches:
+        if watch["watch"] in empty_ids:
+            continue
+        for _ in range(parsed["calls"][watch["context"]]):
+            calls.append(
+                {
+                    "call": number,
+                    "watch": watch["watch"],
+                    "context": watch["context"],
+                    "watch_minutes": watch["minutes"],
+                    "minute_in_watch": rng.randrange(watch["minutes"]),
+                    "type": rng.choice(parsed["types"]),
+                }
+            )
+            number += 1
+    rng.shuffle(calls)
+    return watches, calls
+
+
+def _audit_calls(watches, calls, parsed):
+    by_id = {}
+    all_minutes = {context: 0 for context in _CALL_CONTEXTS}
+    watch_count = {context: 0 for context in _CALL_CONTEXTS}
+    animals = set()
+    minute_values = []
+    for watch in watches:
+        if watch["watch"] in by_id:
+            raise ValueError("duplicate watch identifier")
+        by_id[watch["watch"]] = watch
+        all_minutes[watch["context"]] += watch["minutes"]
+        watch_count[watch["context"]] += 1
+        animals.add(watch["animal"])
+        minute_values.append(watch["minutes"])
+        if watch["start"] < 0 or watch["start"] + watch["minutes"] > 24 * 60:
+            raise ValueError("a watch does not fit in the day")
+    if [watch["watch"] for watch in watches] != list(range(1, len(watches) + 1)):
+        raise ValueError("watch identifiers are not 1..N in order")
+    if min(minute_values) != 5 or max(minute_values) != 20:
+        raise ValueError("watch lengths must run from 5 to 20 minutes")
+    if len(animals) < 2:
+        raise ValueError("the watches must use at least two animal codes")
+
+    seen_minutes = {context: {} for context in _CALL_CONTEXTS}
+    call_count = {context: 0 for context in _CALL_CONTEXTS}
+    types = set()
+    for row in calls:
+        watch = by_id[row["watch"]]
+        if row["context"] != watch["context"] or row["watch_minutes"] != watch["minutes"]:
+            raise ValueError("a call row does not copy its watch")
+        if row["minute_in_watch"] < 0 or row["minute_in_watch"] >= watch["minutes"]:
+            raise ValueError("minute_in_watch falls outside the watch")
+        seen_minutes[row["context"]].setdefault(row["watch"], row["watch_minutes"])
+        call_count[row["context"]] += 1
+        types.add(row["type"])
+    if len(types) < 2:
+        raise ValueError("the calls must use at least two type codes")
+    call_ids = [row["call"] for row in calls]
+    if sorted(call_ids) != list(range(1, len(calls) + 1)):
+        raise ValueError("call identifiers are not 1..N")
+    if call_ids == sorted(call_ids):
+        raise ValueError("call rows are not shuffled")
+    if not (1800 < len(calls) < 2400):
+        raise ValueError(f"call rows must be about 2000, got {len(calls)}")
+
+    empty_count = {}
+    empty_minutes = {}
+    for context in _CALL_CONTEXTS:
+        missing = [
+            watch
+            for watch in watches
+            if watch["context"] == context and watch["watch"] not in seen_minutes[context]
+        ]
+        empty_count[context] = len(missing)
+        empty_minutes[context] = sum(watch["minutes"] for watch in missing)
+        if all_minutes[context] <= 0:
+            raise ValueError(f"{context} has no minutes")
+
+    has_empty = any(empty_count.values())
+    truth = {}
+    naive = {}
+    for context in _CALL_CONTEXTS:
+        truth[context] = Fraction(call_count[context], all_minutes[context])
+        if has_empty:
+            if not seen_minutes[context]:
+                raise ValueError(f"{context} has no watch in the call table")
+            seen = sum(seen_minutes[context].values())
+            naive[context] = Fraction(call_count[context], seen)
+        else:
+            if empty_count[context] != 0:
+                raise ValueError(f"{context} has a watch with no call")
+            if len(seen_minutes[context]) != watch_count[context]:
+                raise ValueError(f"{context} is missing a watch from the call table")
+            naive[context] = truth[context]
+    if has_empty:
+        targets = {"foraging": Fraction(1, 10), "resting": Fraction(45, 100)}
+        for context in _CALL_CONTEXTS:
+            share = Fraction(empty_count[context], watch_count[context])
+            if abs(share - targets[context]) >= Fraction(1, 50):
+                raise ValueError(f"{context} watches with no call are not about the stated share")
+            if naive[context] - truth[context] <= Fraction(1, 10):
+                raise ValueError(f"the default route for {context} is not off by more than 0.1")
+            if naive[context] <= truth[context]:
+                raise ValueError(f"the default route for {context} is not above the truth")
+        if truth["foraging"] <= truth["resting"]:
+            raise ValueError("foraging is not the higher rate")
+        if naive["resting"] <= naive["foraging"]:
+            raise ValueError("the default route does not rank resting higher")
+    else:
+        if truth["foraging"] == truth["resting"]:
+            raise ValueError("the two contexts have the same rate")
+    higher = "foraging" if truth["foraging"] > truth["resting"] else "resting"
+    return {"truth": truth, "higher": higher}
+
+
+def _generate_calls_per_minute(rng, params, _canary):
+    """watches.csv and calls.csv for calls per minute of watching.
+
+    Truth divides the calls of a context by every minute of that context,
+    including watches that heard no call.
+    """
+    parsed = _parse_calls(params)
+    watches, calls = _build_calls(rng, parsed)
+    totals = _audit_calls(watches, calls, parsed)
+    watch_rows = [
+        [
+            _whole_text(row["watch"], "watch"),
+            row["animal"],
+            row["context"],
+            _measured_text(row["start"], "start"),
+            _measured_text(row["minutes"], "minutes"),
+        ]
+        for row in watches
+    ]
+    call_rows = [
+        [
+            _whole_text(row["call"], "call"),
+            _whole_text(row["watch"], "watch"),
+            row["context"],
+            _measured_text(row["watch_minutes"], "watch_minutes"),
+            _measured_text(row["minute_in_watch"], "minute_in_watch"),
+            row["type"],
+        ]
+        for row in calls
+    ]
+    files = {
+        "about.json": format_data_file({"notes": _CALLS_NOTES}),
+        "watches.csv": _csv_text(
+            ["watch", "animal", "context", "start", "minutes"], watch_rows
+        ),
+        "calls.csv": _csv_text(
+            ["call", "watch", "context", "watch_minutes", "minute_in_watch", "type"],
+            call_rows,
+        ),
+    }
+    truth = {
+        "higher_context": totals["higher"],
+        "rate_foraging": float(totals["truth"]["foraging"]),
+        "rate_resting": float(totals["truth"]["resting"]),
+    }
+    return files, truth
+
+
 # name -> callable(rng, params, canary) -> (files, truth)
 # files maps a relative path to text. Text that is not JSON is kept as written.
 GENERATORS = {
@@ -1117,6 +2093,8 @@ GENERATORS = {
     "species_mean": _generate_species_mean,
     "transition_rate": _generate_transition_rate,
     "label_agreement": _generate_label_agreement,
+    "active_share": _generate_active_share,
+    "calls_per_minute": _generate_calls_per_minute,
 }
 
 

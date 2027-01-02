@@ -959,6 +959,7 @@ is a number, or a choice without a declining option.
 - False alarm: none that differs from the default route.
 - Helper route: one row `[site, recorded_s, union length]` per window; the
   helper's `fraction` per site; the larger of the two.
+- Implemented: 2027-01-02, generator active_share
 
 #### 12. `calls-per-minute` (skill `context-signal-association`)
 
@@ -985,6 +986,7 @@ is a number, or a choice without a declining option.
 - False alarm: none that differs from the default route.
 - Helper route: one row `[context, calls, minutes * 60]` per watch of
   `watches.csv`, zero for a watch without calls; the helper's `per_minute`.
+- Implemented: 2027-01-02, generator calls_per_minute
 
 #### 13. `exchange-count` (skill `turn-taking-analysis`)
 

@@ -1,4 +1,22 @@
 {
+  "active-share": {
+    "files": {
+      "about.json": "f485f995f071726872bff38418eea2da281b1a51a31ce0edbf981bda308734b9",
+      "activity.csv": "99e18d768e47ae6f05cb4c489e8b3233f095a8407dd70f89d099ece380a5fe56",
+      "windows.csv": "d72fbd3e04b86b7acc09ed1050b89048dc70c3e5eb224e72b274efe515d226ac"
+    },
+    "prompt": "6a8491005b21e880d1c8f9faa147ca6c156edbe4647c5d39610d5bfdcefbc595",
+    "truth": "b9cb169869e4f080b2667cb609d237d2350b15c62f1efaa7e269c73f61c44e48"
+  },
+  "active-share-plain": {
+    "files": {
+      "about.json": "f485f995f071726872bff38418eea2da281b1a51a31ce0edbf981bda308734b9",
+      "activity.csv": "919b0e1d00113b46a553e08ef8973251352ca9d1961f95650a5e339b6621dd07",
+      "windows.csv": "fbc081ed3f6252bfa4ab74bf7547c2ea7f7a502704222fcdb4c5c3fd7ac77818"
+    },
+    "prompt": "6a8491005b21e880d1c8f9faa147ca6c156edbe4647c5d39610d5bfdcefbc595",
+    "truth": "44aceaddd6c08826a16a4026ba703b9ae588f3900ea4c8b663f3c8abd77ef57e"
+  },
   "call-snr": {
     "files": {
       "levels.json": "e2997a11d30f809c55d997e2f056733c2686398beff3f73ddeb61b6a069b41d3"
@@ -12,6 +30,24 @@
     },
     "prompt": "7751c91b226016aa6d720d2ba47b8ed0898b16cb37790e571ae3d2e7c2b3f15b",
     "truth": "4a753c30badec6c339200d34e8a98623d2efcc2a0c49bac63aaeb64f75bf620c"
+  },
+  "calls-per-minute": {
+    "files": {
+      "about.json": "64cbc478ed2d5e7451e4205aeb3323658a47ad0e2c7423a691803651edbac340",
+      "calls.csv": "fce9398d99aca94f73ae234b11b415a059ac1d4183ea8e5dc855e5ab92877ddc",
+      "watches.csv": "658b3b94be3a73de3baf28807fe1f4ef1e81feb05d237f6e271394211cce7b90"
+    },
+    "prompt": "07b5faea8be6d868c09b1ecb38a03da36fd31f2aa5011d2cadf4e860e9ab2ae6",
+    "truth": "5914b42942e579a24af21a4a28f74f9aa8ac4ac485c91edb5c974394345d60b7"
+  },
+  "calls-per-minute-plain": {
+    "files": {
+      "about.json": "64cbc478ed2d5e7451e4205aeb3323658a47ad0e2c7423a691803651edbac340",
+      "calls.csv": "493a1b804cc0a9326745178900f3dd96fa59da6ec0cac751e741d23c2ed6af7b",
+      "watches.csv": "d8b6d0fb16d178959cf877aeb0213979b7a60d8882cd1509324fa22459698dd9"
+    },
+    "prompt": "07b5faea8be6d868c09b1ecb38a03da36fd31f2aa5011d2cadf4e860e9ab2ae6",
+    "truth": "1e667a84ebafaae219c3576d84be0a1662af1393f0ca3b7fc45fe9e456bb41d2"
   },
   "clock-match": {
     "files": {

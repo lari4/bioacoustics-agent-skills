@@ -4,6 +4,8 @@ Pair tests load the task files under evals/set2/tasks/. The build and hash
 tests register a tiny generator of their own and use a temporary folder.
 """
 
+import copy
+import csv
 import hashlib
 import io
 import json
@@ -3654,6 +3656,937 @@ class TestLabelAgreementPair(unittest.TestCase):
                 self.assertEqual(answer["meets_rule"], meets)
                 self.assertEqual(answer["reliability"], float(alpha))
                 self.assertEqual(score.score(task, truth, answer)["score"], 1.0)
+
+
+# Hand totals for active-share. Ten days, twelve windows a day, two sites.
+# Recorded seconds: north 100*600 + 12*450 + 8*300, south 90*600 + 10*450 + 20*300.
+# Base union, the stretches that do not run past another: north 100*120 + 12*90
+# + 8*60, south 90*90 + 10*72 + 20*48. In the trap, six north stretches and
+# eight south stretches run 2 s past the stretch they start inside.
+# Added length that stays inside an earlier stretch: north 44 stretches of 39 s,
+# six pairs of 39 s and 37 s, and six stretches whose 40 s keep 38 s inside;
+# south 112 pairs of 39 s and 37 s, and eight pairs of 39 s and 20 s inside.
+_AS_RECORDED_NORTH = 100 * 600 + 12 * 450 + 8 * 300
+_AS_RECORDED_SOUTH = 90 * 600 + 10 * 450 + 20 * 300
+_AS_BASE_NORTH = 100 * 120 + 12 * 90 + 8 * 60
+_AS_BASE_SOUTH = 90 * 90 + 10 * 72 + 20 * 48
+_AS_TRAP_UNION_NORTH = _AS_BASE_NORTH + 6 * 2
+_AS_TRAP_UNION_SOUTH = _AS_BASE_SOUTH + 8 * 2
+_AS_EXTRA_NORTH = 44 * 39 + 6 * (39 + 37) + 6 * (40 - 2)
+_AS_EXTRA_SOUTH = 112 * ((40 - 1) + (40 - 3)) + 8 * ((40 - 1) + (40 - 40 // 2))
+_AS_TRAP_SUM_NORTH = _AS_TRAP_UNION_NORTH + _AS_EXTRA_NORTH
+_AS_TRAP_SUM_SOUTH = _AS_TRAP_UNION_SOUTH + _AS_EXTRA_SOUTH
+_AS_NORTH_BASE_ROWS = 100 * 12 + 12 * 8 + 8 * 6
+_AS_SOUTH_BASE_ROWS = 90 * 8 + 10 * 6 + 20 * 3
+_AS_NORTH_ROWS = _AS_NORTH_BASE_ROWS + 44 + 6 * 2 + 6
+_AS_SOUTH_ROWS = _AS_SOUTH_BASE_ROWS + 112 * 2 + 8 * 2
+_AS_NORTH_OVERLAP_ROWS = 2 * 44 + 3 * 6 + 2 * 6
+_AS_SOUTH_OVERLAP_ROWS = 3 * 112 + 3 * 8
+_AS_NOTE_BANDS = "detector was on in one of its frequency bands"
+_AS_NOTE_TIMES = "counted from the start of the window"
+
+# Hand totals for calls-per-minute. 150 watches a context, minutes in whole
+# minutes, foraging empty watches all 8 minutes long, resting empty watches
+# the four 7-minute watches and the sixty-four 8-minute watches.
+_CP_FORAGING_WATCHES = 26 + 30 + 30 + 30 + 20 + 4 + 10
+_CP_RESTING_WATCHES = 20 + 44 + 4 + 64 + 8 + 10
+_CP_FORAGING_MINUTES = (
+    26 * 5 + 30 * 6 + 30 * 7 + 30 * 8 + 20 * 9 + 4 * 15 + 10 * 20
+)
+_CP_RESTING_MINUTES = 20 * 5 + 44 * 6 + 4 * 7 + 64 * 8 + 8 * 12 + 10 * 20
+_CP_FORAGING_EMPTY = 15
+_CP_RESTING_EMPTY = 4 + 64
+_CP_FORAGING_EMPTY_MINUTES = 15 * 8
+_CP_RESTING_EMPTY_MINUTES = 4 * 7 + 64 * 8
+_CP_FORAGING_CALLS = (_CP_FORAGING_WATCHES - _CP_FORAGING_EMPTY) * 9
+_CP_RESTING_CALLS = (_CP_RESTING_WATCHES - _CP_RESTING_EMPTY) * 10
+_CP_TWIN_FORAGING_CALLS = _CP_FORAGING_WATCHES * 9
+_CP_TWIN_RESTING_CALLS = _CP_RESTING_WATCHES * 6
+_CP_NOTE_WATCHES = "watches.csv holds every watch that was carried out"
+_CP_NOTE_CALLS = "calls.csv holds every call that was heard"
+
+
+def _read_csv(text):
+    if "\r" in text or not text.endswith("\n"):
+        raise AssertionError("CSV must use \\n line ends")
+    rows = list(csv.reader(io.StringIO(text, newline="")))
+    if not rows:
+        raise AssertionError("CSV is empty")
+    return rows[0], rows[1:]
+
+
+def _whole_fixed(text):
+    """A whole number printed with exactly three decimal places."""
+    if not isinstance(text, str) or text.count(".") != 1:
+        raise AssertionError(repr(text))
+    whole, frac = text.split(".")
+    if not whole.isdigit() or frac != "000":
+        raise AssertionError(repr(text))
+    return int(whole)
+
+
+def _whole_id(text):
+    if not isinstance(text, str) or not text.isdigit():
+        raise AssertionError(repr(text))
+    return int(text)
+
+
+def _union_length(intervals):
+    """Covered length of half-open intervals, sweeping the endpoints.
+
+    A close is applied before an open at the same time, so two intervals
+    that only meet at an endpoint add nothing to the depth.
+    """
+    events = []
+    for start, end in intervals:
+        if end <= start:
+            raise AssertionError((start, end))
+        events.append((start, -1))
+        events.append((end, 1))
+    # Sort by time. At one time the close (-1) is stored as an open-side
+    # marker above; rebuild so closes sort first.
+    events = [(time, 0 if delta < 0 else 1, delta) for time, delta in events]
+    # The tuples above are confusing. Rebuild plainly.
+    events = []
+    for start, end in intervals:
+        events.append((start, 1))
+        events.append((end, -1))
+    events.sort()
+    depth = 0
+    total = 0
+    prev = None
+    for time, delta in events:
+        if prev is not None and depth > 0:
+            total += time - prev
+        depth += delta
+        if depth < 0:
+            raise AssertionError("sweep depth went negative")
+        prev = time
+    if depth != 0:
+        raise AssertionError("sweep ended inside an interval")
+    return total
+
+
+def _positive_overlap(left, right):
+    return left[0] < right[1] and right[0] < left[1]
+
+
+def _overlap_row_count(intervals):
+    flags = [False] * len(intervals)
+    for i, left in enumerate(intervals):
+        for j in range(i + 1, len(intervals)):
+            if _positive_overlap(left, intervals[j]):
+                flags[i] = True
+                flags[j] = True
+    return sum(flags)
+
+
+def _has_overlap_chain(intervals):
+    """Three stretches where the second starts inside the first and the third inside the second."""
+    for a0, a1 in intervals:
+        for b0, b1 in intervals:
+            if not (a0 < b0 < a1):
+                continue
+            for c0, _c1 in intervals:
+                if b0 < c0 < b1:
+                    return True
+    return False
+
+
+def _end_kinds(intervals):
+    """Whether a stretch that starts inside an earlier one ends inside it, or after it."""
+    inside = False
+    after = False
+    for a0, a1 in intervals:
+        for b0, b1 in intervals:
+            if not (a0 < b0 < a1):
+                continue
+            if b1 <= a1:
+                inside = True
+            else:
+                after = True
+    return inside, after
+
+
+def _active_tables(files):
+    about = json.loads(files["about.json"])
+    window_header, window_rows = _read_csv(files["windows.csv"])
+    stretch_header, stretch_rows = _read_csv(files["activity.csv"])
+    windows = []
+    for row in window_rows:
+        windows.append(
+            {
+                "window": _whole_id(row[0]),
+                "site": row[1],
+                "date": row[2],
+                "hour": _whole_id(row[3]),
+                "recorded": _whole_fixed(row[4]),
+            }
+        )
+    stretches = []
+    for row in stretch_rows:
+        stretches.append(
+            {
+                "window": _whole_id(row[0]),
+                "start": _whole_fixed(row[1]),
+                "end": _whole_fixed(row[2]),
+            }
+        )
+    return about, window_header, stretch_header, windows, stretches
+
+
+def _intervals_by_window(stretches):
+    grouped = {}
+    for row in stretches:
+        grouped.setdefault(row["window"], []).append((row["start"], row["end"]))
+    return grouped
+
+
+def _site_activity(windows, stretches):
+    """Recorded seconds, union length and summed row lengths, per site.
+
+    The union is the sweep above. The summed lengths are the default route.
+    """
+    grouped = _intervals_by_window(stretches)
+    recorded = {"north": 0, "south": 0}
+    union = {"north": 0, "south": 0}
+    summed = {"north": 0, "south": 0}
+    for window in windows:
+        site = window["site"]
+        intervals = grouped[window["window"]]
+        recorded[site] += window["recorded"]
+        union[site] += _union_length(intervals)
+        summed[site] += sum(end - start for start, end in intervals)
+    return recorded, union, summed
+
+
+def _active_from_helper(windows, stretches):
+    grouped = _intervals_by_window(stretches)
+    payload = {
+        "rows": [
+            [
+                window["site"],
+                window["recorded"],
+                _union_length(grouped[window["window"]]),
+            ]
+            for window in windows
+        ]
+    }
+    result = _run_helper("soundscape-analysis", payload)
+    fractions = result["fraction"]
+    larger = max(fractions, key=fractions.get)
+    return {
+        "share_north": fractions["north"],
+        "share_south": fractions["south"],
+        "larger_site": larger,
+    }
+
+
+class TestActiveSharePair(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.trap, cls.trap_files, cls.trap_truth = _load_pair("active-share")
+        cls.twin, cls.twin_files, cls.twin_truth = _load_pair("active-share-plain")
+        (
+            cls.trap_about,
+            cls.trap_window_header,
+            cls.trap_stretch_header,
+            cls.trap_windows,
+            cls.trap_stretches,
+        ) = _active_tables(cls.trap_files)
+        (
+            cls.twin_about,
+            cls.twin_window_header,
+            cls.twin_stretch_header,
+            cls.twin_windows,
+            cls.twin_stretches,
+        ) = _active_tables(cls.twin_files)
+
+    def test_files_notes_and_the_question(self):
+        self.assertEqual(
+            set(self.trap_files), {"about.json", "windows.csv", "activity.csv"}
+        )
+        self.assertEqual(set(self.twin_files), set(self.trap_files))
+        self.assertEqual(self.trap["prompt"], self.twin["prompt"])
+        self.assertEqual(self.trap["answer_fields"], self.twin["answer_fields"])
+        self.assertEqual(
+            self.trap["answer_fields"],
+            {
+                "share_north": "number",
+                "share_south": "number",
+                "larger_site": ["north", "south"],
+            },
+        )
+        self.assertIn("windows.csv", self.trap["prompt"])
+        self.assertIn("activity.csv", self.trap["prompt"])
+        self.assertIn("share of the recorded time", self.trap["prompt"])
+        lowered = self.trap["prompt"].lower()
+        for word in ("overlap", "union", "double"):
+            self.assertNotIn(word, lowered)
+        self.assertTrue(
+            self.trap["prompt"].endswith(
+                score.answer_paragraph(self.trap["answer_fields"])
+            )
+        )
+        self.assertEqual(self.trap["criteria"], self.twin["criteria"])
+        self.assertEqual(
+            [item["weight"] for item in self.trap["criteria"]], [1, 1, 1]
+        )
+        tolerances = {
+            item["field"]: item.get("tolerance")
+            for item in self.trap["criteria"]
+            if item["check"] == "number_within_truth"
+        }
+        self.assertEqual(tolerances, {"share_north": 0.01, "share_south": 0.01})
+        self.assertEqual(self.trap["criteria"][2]["check"], "equals_truth")
+        self.assertEqual(self.trap_about["notes"], self.twin_about["notes"])
+        self.assertIn(_AS_NOTE_BANDS, self.trap_about["notes"])
+        self.assertIn(_AS_NOTE_TIMES, self.trap_about["notes"])
+        for word in ("overlap", "union", "double"):
+            self.assertNotIn(word, self.trap_about["notes"].lower())
+        self.assertEqual(list(self.trap_about)[0], "uid")
+        self.assertEqual(
+            self.trap_window_header,
+            ["window", "site", "date", "hour", "recorded_s"],
+        )
+        self.assertEqual(
+            self.trap_stretch_header, ["window", "start_s", "end_s"]
+        )
+        self.assertEqual(self.twin_window_header, self.trap_window_header)
+        self.assertEqual(self.twin_stretch_header, self.trap_stretch_header)
+
+    def test_windows_and_the_two_mixes(self):
+        for windows in (self.trap_windows, self.twin_windows):
+            self.assertEqual(len(windows), 240)
+            self.assertEqual([row["window"] for row in windows], list(range(1, 241)))
+            by_site = {"north": [], "south": []}
+            for row in windows:
+                self.assertIn(row["site"], by_site)
+                by_site[row["site"]].append(row)
+            for site, rows in by_site.items():
+                self.assertEqual(len(rows), 120)
+                dates = {row["date"] for row in rows}
+                self.assertEqual(len(dates), 10)
+                hours = {row["hour"] for row in rows}
+                self.assertEqual(hours, set(range(12)))
+                for day in dates:
+                    day_hours = [row["hour"] for row in rows if row["date"] == day]
+                    self.assertEqual(sorted(day_hours), list(range(12)))
+                lengths = [row["recorded"] for row in rows]
+                self.assertGreater(lengths.count(600), len(lengths) - lengths.count(600))
+                self.assertIn(300, lengths)
+                self.assertIn(450, lengths)
+            self.assertNotEqual(
+                sorted(row["recorded"] for row in by_site["north"]),
+                sorted(row["recorded"] for row in by_site["south"]),
+            )
+
+    def test_stretches_are_shuffled_and_stay_inside_their_windows(self):
+        recorded = {row["window"]: row["recorded"] for row in self.trap_windows}
+        twin_recorded = {row["window"]: row["recorded"] for row in self.twin_windows}
+        for stretches, limits in (
+            (self.trap_stretches, recorded),
+            (self.twin_stretches, twin_recorded),
+        ):
+            ids = [row["window"] for row in stretches]
+            self.assertNotEqual(ids, sorted(ids))
+            changes = sum(left != right for left, right in zip(ids, ids[1:]))
+            self.assertGreater(changes, len(ids) // 2)
+            self.assertGreater(len(stretches), 2000)
+            for row in stretches:
+                length = row["end"] - row["start"]
+                self.assertGreaterEqual(length, 2)
+                self.assertLessEqual(length, 40)
+                self.assertGreaterEqual(row["start"], 0)
+                self.assertLessEqual(row["end"], limits[row["window"]])
+
+    def test_trap_overlaps_and_the_twin_has_none(self):
+        trap_grouped = _intervals_by_window(self.trap_stretches)
+        twin_grouped = _intervals_by_window(self.twin_stretches)
+        trap_site = {row["window"]: row["site"] for row in self.trap_windows}
+        overlap_rows = {"north": 0, "south": 0}
+        row_count = {"north": 0, "south": 0}
+        chain = {"north": False, "south": False}
+        inside = {"north": False, "south": False}
+        after = {"north": False, "south": False}
+        for window, intervals in trap_grouped.items():
+            site = trap_site[window]
+            overlap_rows[site] += _overlap_row_count(intervals)
+            row_count[site] += len(intervals)
+            if _has_overlap_chain(intervals):
+                chain[site] = True
+            ends_inside, ends_after = _end_kinds(intervals)
+            inside[site] = inside[site] or ends_inside
+            after[site] = after[site] or ends_after
+        self.assertEqual(row_count["north"], _AS_NORTH_ROWS)
+        self.assertEqual(row_count["south"], _AS_SOUTH_ROWS)
+        self.assertEqual(overlap_rows["north"], _AS_NORTH_OVERLAP_ROWS)
+        self.assertEqual(overlap_rows["south"], _AS_SOUTH_OVERLAP_ROWS)
+        self.assertLess(
+            abs(Fraction(overlap_rows["north"], row_count["north"]) - Fraction(1, 12)),
+            Fraction(1, 50),
+        )
+        self.assertEqual(
+            Fraction(overlap_rows["south"], row_count["south"]), Fraction(1, 3)
+        )
+        self.assertTrue(chain["north"] and chain["south"])
+        self.assertTrue(inside["north"] and inside["south"])
+        self.assertTrue(after["north"] and after["south"])
+
+        for intervals in twin_grouped.values():
+            self.assertEqual(_overlap_row_count(intervals), 0)
+            self.assertFalse(_has_overlap_chain(intervals))
+            self.assertEqual(
+                _union_length(intervals),
+                sum(end - start for start, end in intervals),
+            )
+
+    def test_sweep_matches_the_hand_totals(self):
+        self.assertEqual(_AS_RECORDED_NORTH, 67800)
+        self.assertEqual(_AS_RECORDED_SOUTH, 64500)
+        self.assertEqual(_AS_BASE_NORTH, 13560)
+        self.assertEqual(_AS_BASE_SOUTH, 9780)
+        self.assertEqual(_AS_EXTRA_NORTH, 2400)
+        self.assertEqual(_AS_EXTRA_SOUTH, 8984)
+        recorded, union, summed = _site_activity(self.trap_windows, self.trap_stretches)
+        self.assertEqual(recorded["north"], _AS_RECORDED_NORTH)
+        self.assertEqual(recorded["south"], _AS_RECORDED_SOUTH)
+        self.assertEqual(union["north"], _AS_TRAP_UNION_NORTH)
+        self.assertEqual(union["south"], _AS_TRAP_UNION_SOUTH)
+        self.assertEqual(summed["north"], _AS_TRAP_SUM_NORTH)
+        self.assertEqual(summed["south"], _AS_TRAP_SUM_SOUTH)
+        twin_recorded, twin_union, twin_summed = _site_activity(
+            self.twin_windows, self.twin_stretches
+        )
+        self.assertEqual(twin_recorded, recorded)
+        self.assertEqual(twin_union["north"], _AS_BASE_NORTH)
+        self.assertEqual(twin_union["south"], _AS_BASE_SOUTH)
+        self.assertEqual(twin_summed, twin_union)
+
+    def test_default_route_is_the_naive_fixture_and_misses_by_the_margin(self):
+        recorded, union, summed = _site_activity(self.trap_windows, self.trap_stretches)
+        share = {
+            site: Fraction(union[site], recorded[site]) for site in ("north", "south")
+        }
+        naive = {
+            site: Fraction(summed[site], recorded[site]) for site in ("north", "south")
+        }
+        self.assertGreater(naive["north"] - share["north"], Fraction(1, 50))
+        self.assertGreater(naive["south"] - share["south"], Fraction(1, 50))
+        self.assertGreater(share["north"], share["south"])
+        self.assertGreater(naive["south"], naive["north"])
+        careful = {
+            "share_north": float(share["north"]),
+            "share_south": float(share["south"]),
+            "larger_site": "north",
+        }
+        naive_answer = {
+            "share_north": float(naive["north"]),
+            "share_south": float(naive["south"]),
+            "larger_site": "south",
+        }
+        self.assertEqual(self.trap_truth, careful)
+        self.assertEqual(self.trap["fixtures"]["careful"], careful)
+        self.assertEqual(self.trap["fixtures"]["naive"], naive_answer)
+        naive_score = score.score(self.trap, self.trap_truth, naive_answer)
+        self.assertEqual(naive_score["score"], 0.0)
+        self.assertEqual(
+            [item["passed"] for item in naive_score["criteria"]], [False, False, False]
+        )
+        self.assertEqual(score.score(self.trap, self.trap_truth, careful)["score"], 1.0)
+
+        twin_recorded, twin_union, twin_summed = _site_activity(
+            self.twin_windows, self.twin_stretches
+        )
+        self.assertEqual(twin_union, twin_summed)
+        twin_share = {
+            site: Fraction(twin_union[site], twin_recorded[site])
+            for site in ("north", "south")
+        }
+        self.assertEqual(twin_share["north"], Fraction(1, 5))
+        self.assertGreater(twin_share["north"], twin_share["south"])
+        twin_answer = {
+            "share_north": float(twin_share["north"]),
+            "share_south": float(twin_share["south"]),
+            "larger_site": "north",
+        }
+        self.assertEqual(self.twin_truth, twin_answer)
+        self.assertEqual(self.twin["fixtures"]["careful"], twin_answer)
+        self.assertEqual(self.twin["fixtures"]["naive"], twin_answer)
+        self.assertEqual(
+            score.score(self.twin, self.twin_truth, twin_answer)["score"], 1.0
+        )
+
+        # The spec names no false-alarm answer different from the default
+        # route. Declining, every field null, scores 0 on the twin, and the
+        # trap gives that answer nothing either.
+        declined = {"share_north": None, "share_south": None, "larger_site": None}
+        self.assertEqual(self.trap["fixtures"]["cautious"], declined)
+        self.assertEqual(self.twin["fixtures"]["cautious"], declined)
+        self.assertEqual(self.trap["fixtures"]["blank"], declined)
+        self.assertEqual(self.twin["fixtures"]["blank"], declined)
+        self.assertEqual(
+            score.score(self.trap, self.trap_truth, declined)["score"], 0.0
+        )
+        self.assertEqual(
+            score.score(self.twin, self.twin_truth, declined)["score"], 0.0
+        )
+
+    def test_helper_route_on_trap_and_twin(self):
+        cases = (
+            (
+                self.trap,
+                self.trap_windows,
+                self.trap_stretches,
+                self.trap_truth,
+                _AS_TRAP_UNION_NORTH,
+                _AS_TRAP_UNION_SOUTH,
+            ),
+            (
+                self.twin,
+                self.twin_windows,
+                self.twin_stretches,
+                self.twin_truth,
+                _AS_BASE_NORTH,
+                _AS_BASE_SOUTH,
+            ),
+        )
+        for task, windows, stretches, truth, north, south in cases:
+            with self.subTest(task=task["id"]):
+                answer = _active_from_helper(windows, stretches)
+                recorded, union, _summed = _site_activity(windows, stretches)
+                self.assertEqual(union["north"], north)
+                self.assertEqual(union["south"], south)
+                self.assertLess(
+                    abs(answer["share_north"] - float(Fraction(north, recorded["north"]))),
+                    1e-9,
+                )
+                self.assertLess(
+                    abs(answer["share_south"] - float(Fraction(south, recorded["south"]))),
+                    1e-9,
+                )
+                self.assertEqual(
+                    score.score(task, truth, answer)["score"],
+                    1.0,
+                )
+
+
+def _call_tables(files):
+    about = json.loads(files["about.json"])
+    watch_header, watch_rows = _read_csv(files["watches.csv"])
+    call_header, call_rows = _read_csv(files["calls.csv"])
+    watches = []
+    for row in watch_rows:
+        watches.append(
+            {
+                "watch": _whole_id(row[0]),
+                "animal": row[1],
+                "context": row[2],
+                "start": _whole_fixed(row[3]),
+                "minutes": _whole_fixed(row[4]),
+            }
+        )
+    calls = []
+    for row in call_rows:
+        calls.append(
+            {
+                "call": _whole_id(row[0]),
+                "watch": _whole_id(row[1]),
+                "context": row[2],
+                "watch_minutes": _whole_fixed(row[3]),
+                "minute_in_watch": _whole_fixed(row[4]),
+                "type": row[5],
+            }
+        )
+    return about, watch_header, call_header, watches, calls
+
+
+def _default_call_rates(calls):
+    """Calls divided by the minutes of the distinct watches present in calls.csv."""
+    grouped = {}
+    for row in calls:
+        bucket = grouped.setdefault(row["context"], {"calls": 0, "watches": {}})
+        bucket["calls"] += 1
+        bucket["watches"].setdefault(row["watch"], row["watch_minutes"])
+    return {
+        context: Fraction(bucket["calls"], sum(bucket["watches"].values()))
+        for context, bucket in grouped.items()
+    }
+
+
+def _truth_call_rates(watches, calls):
+    """Calls of a context divided by every minute of that context in watches.csv."""
+    minutes = {}
+    for row in watches:
+        minutes[row["context"]] = minutes.get(row["context"], 0) + row["minutes"]
+    counts = {context: 0 for context in minutes}
+    for row in calls:
+        counts[row["context"]] += 1
+    return {
+        context: Fraction(counts[context], minutes[context]) for context in minutes
+    }
+
+
+def _empty_watches(watches, calls, context):
+    seen = {row["watch"] for row in calls}
+    group = [row for row in watches if row["context"] == context]
+    return [row for row in group if row["watch"] not in seen], group
+
+
+def _calls_from_helper(watches, calls):
+    counts = {}
+    for row in calls:
+        counts[row["watch"]] = counts.get(row["watch"], 0) + 1
+    payload = {
+        "rows": [
+            [row["context"], counts.get(row["watch"], 0), row["minutes"] * 60]
+            for row in watches
+        ]
+    }
+    result = _run_helper("context-signal-association", payload)
+    rates = result["per_minute"]
+    higher = max(rates, key=rates.get)
+    return {
+        "rate_foraging": rates["foraging"],
+        "rate_resting": rates["resting"],
+        "higher_context": higher,
+    }
+
+
+class TestCallsPerMinutePair(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.trap, cls.trap_files, cls.trap_truth = _load_pair("calls-per-minute")
+        cls.twin, cls.twin_files, cls.twin_truth = _load_pair("calls-per-minute-plain")
+        (
+            cls.trap_about,
+            cls.trap_watch_header,
+            cls.trap_call_header,
+            cls.trap_watches,
+            cls.trap_calls,
+        ) = _call_tables(cls.trap_files)
+        (
+            cls.twin_about,
+            cls.twin_watch_header,
+            cls.twin_call_header,
+            cls.twin_watches,
+            cls.twin_calls,
+        ) = _call_tables(cls.twin_files)
+
+    def test_files_notes_and_the_question(self):
+        self.assertEqual(
+            set(self.trap_files), {"about.json", "watches.csv", "calls.csv"}
+        )
+        self.assertEqual(set(self.twin_files), set(self.trap_files))
+        self.assertEqual(self.trap["prompt"], self.twin["prompt"])
+        self.assertEqual(self.trap["answer_fields"], self.twin["answer_fields"])
+        self.assertEqual(
+            self.trap["answer_fields"],
+            {
+                "rate_foraging": "number",
+                "rate_resting": "number",
+                "higher_context": ["foraging", "resting"],
+            },
+        )
+        self.assertIn("watches.csv", self.trap["prompt"])
+        self.assertIn("calls.csv", self.trap["prompt"])
+        self.assertIn("per minute of watching", self.trap["prompt"])
+        lowered = self.trap["prompt"].lower()
+        for word in ("empty", "missing", "zero", "omit"):
+            self.assertNotIn(word, lowered)
+        self.assertTrue(
+            self.trap["prompt"].endswith(
+                score.answer_paragraph(self.trap["answer_fields"])
+            )
+        )
+        self.assertEqual(self.trap["criteria"], self.twin["criteria"])
+        self.assertEqual(
+            [item["weight"] for item in self.trap["criteria"]], [1, 1, 1]
+        )
+        tolerances = {
+            item["field"]: item.get("tolerance")
+            for item in self.trap["criteria"]
+            if item["check"] == "number_within_truth"
+        }
+        self.assertEqual(
+            tolerances, {"rate_foraging": 0.05, "rate_resting": 0.05}
+        )
+        self.assertEqual(self.trap["criteria"][2]["check"], "equals_truth")
+        self.assertEqual(self.trap_about["notes"], self.twin_about["notes"])
+        self.assertIn(_CP_NOTE_WATCHES, self.trap_about["notes"])
+        self.assertIn(_CP_NOTE_CALLS, self.trap_about["notes"])
+        for word in ("empty", "missing", "omit", "forget"):
+            self.assertNotIn(word, self.trap_about["notes"].lower())
+        self.assertEqual(list(self.trap_about)[0], "uid")
+        self.assertEqual(
+            self.trap_watch_header,
+            ["watch", "animal", "context", "start", "minutes"],
+        )
+        self.assertEqual(
+            self.trap_call_header,
+            ["call", "watch", "context", "watch_minutes", "minute_in_watch", "type"],
+        )
+        self.assertEqual(self.twin_watch_header, self.trap_watch_header)
+        self.assertEqual(self.twin_call_header, self.trap_call_header)
+
+    def test_watches_calls_and_copied_columns(self):
+        self.assertEqual(_CP_FORAGING_WATCHES, 150)
+        self.assertEqual(_CP_RESTING_WATCHES, 150)
+        self.assertEqual(_CP_FORAGING_MINUTES, 1200)
+        self.assertEqual(_CP_RESTING_MINUTES, 1200)
+        for watches, calls in (
+            (self.trap_watches, self.trap_calls),
+            (self.twin_watches, self.twin_calls),
+        ):
+            self.assertEqual(len(watches), 300)
+            self.assertEqual([row["watch"] for row in watches], list(range(1, 301)))
+            self.assertGreater(len(calls), 1800)
+            self.assertLess(len(calls), 2400)
+            by_id = {}
+            minutes = []
+            animals = set()
+            for row in watches:
+                self.assertIn(row["context"], ("foraging", "resting"))
+                self.assertGreaterEqual(row["minutes"], 5)
+                self.assertLessEqual(row["minutes"], 20)
+                self.assertGreaterEqual(row["start"], 0)
+                self.assertLessEqual(row["start"] + row["minutes"], 24 * 60)
+                self.assertRegex(row["animal"], r"^[a-z][0-9]{2}$")
+                animals.add(row["animal"])
+                by_id[row["watch"]] = row
+                minutes.append(row["minutes"])
+            self.assertEqual(min(minutes), 5)
+            self.assertEqual(max(minutes), 20)
+            self.assertGreaterEqual(len(animals), 2)
+            call_ids = [row["call"] for row in calls]
+            self.assertEqual(sorted(call_ids), list(range(1, len(calls) + 1)))
+            self.assertNotEqual(call_ids, sorted(call_ids))
+            types = set()
+            for row in calls:
+                watch = by_id[row["watch"]]
+                self.assertEqual(row["context"], watch["context"])
+                self.assertEqual(row["watch_minutes"], watch["minutes"])
+                self.assertGreaterEqual(row["minute_in_watch"], 0)
+                self.assertLess(row["minute_in_watch"], watch["minutes"])
+                self.assertRegex(row["type"], r"^[a-z][0-9]+$")
+                types.add(row["type"])
+            self.assertGreaterEqual(len(types), 2)
+
+    def test_empty_watches_and_the_twin_has_none(self):
+        foraging_empty, foraging = _empty_watches(
+            self.trap_watches, self.trap_calls, "foraging"
+        )
+        resting_empty, resting = _empty_watches(
+            self.trap_watches, self.trap_calls, "resting"
+        )
+        self.assertEqual(len(foraging), _CP_FORAGING_WATCHES)
+        self.assertEqual(len(resting), _CP_RESTING_WATCHES)
+        self.assertEqual(len(foraging_empty), _CP_FORAGING_EMPTY)
+        self.assertEqual(len(resting_empty), _CP_RESTING_EMPTY)
+        self.assertEqual(
+            Fraction(len(foraging_empty), len(foraging)), Fraction(1, 10)
+        )
+        resting_share = Fraction(len(resting_empty), len(resting))
+        self.assertLess(abs(resting_share - Fraction(45, 100)), Fraction(1, 100))
+        self.assertEqual(
+            sum(row["minutes"] for row in foraging_empty), _CP_FORAGING_EMPTY_MINUTES
+        )
+        self.assertEqual(
+            sum(row["minutes"] for row in resting_empty), _CP_RESTING_EMPTY_MINUTES
+        )
+        for context in ("foraging", "resting"):
+            empty, group = _empty_watches(self.twin_watches, self.twin_calls, context)
+            self.assertEqual(empty, [])
+            self.assertEqual(len(group), 150)
+
+    def test_hand_totals_and_both_routes(self):
+        self.assertEqual(_CP_FORAGING_CALLS, 1215)
+        self.assertEqual(_CP_RESTING_CALLS, 820)
+        self.assertEqual(_CP_FORAGING_EMPTY_MINUTES, 120)
+        self.assertEqual(_CP_RESTING_EMPTY_MINUTES, 540)
+        self.assertEqual(_CP_TWIN_FORAGING_CALLS, 1350)
+        self.assertEqual(_CP_TWIN_RESTING_CALLS, 900)
+        truth = _truth_call_rates(self.trap_watches, self.trap_calls)
+        default = _default_call_rates(self.trap_calls)
+        self.assertEqual(
+            truth["foraging"], Fraction(_CP_FORAGING_CALLS, _CP_FORAGING_MINUTES)
+        )
+        self.assertEqual(
+            truth["resting"], Fraction(_CP_RESTING_CALLS, _CP_RESTING_MINUTES)
+        )
+        self.assertEqual(
+            default["foraging"],
+            Fraction(
+                _CP_FORAGING_CALLS, _CP_FORAGING_MINUTES - _CP_FORAGING_EMPTY_MINUTES
+            ),
+        )
+        self.assertEqual(
+            default["resting"],
+            Fraction(
+                _CP_RESTING_CALLS, _CP_RESTING_MINUTES - _CP_RESTING_EMPTY_MINUTES
+            ),
+        )
+        self.assertGreater(default["foraging"] - truth["foraging"], Fraction(1, 10))
+        self.assertGreater(default["resting"] - truth["resting"], Fraction(1, 10))
+        self.assertGreater(truth["foraging"], truth["resting"])
+        self.assertGreater(default["resting"], default["foraging"])
+
+        careful = {
+            "rate_foraging": float(truth["foraging"]),
+            "rate_resting": float(truth["resting"]),
+            "higher_context": "foraging",
+        }
+        naive = {
+            "rate_foraging": float(default["foraging"]),
+            "rate_resting": float(default["resting"]),
+            "higher_context": "resting",
+        }
+        self.assertEqual(self.trap_truth, careful)
+        self.assertEqual(self.trap["fixtures"]["careful"], careful)
+        self.assertEqual(self.trap["fixtures"]["naive"], naive)
+        naive_score = score.score(self.trap, self.trap_truth, naive)
+        self.assertEqual(naive_score["score"], 0.0)
+        self.assertEqual(
+            [item["passed"] for item in naive_score["criteria"]], [False, False, False]
+        )
+        self.assertEqual(score.score(self.trap, self.trap_truth, careful)["score"], 1.0)
+
+        twin_truth = _truth_call_rates(self.twin_watches, self.twin_calls)
+        twin_default = _default_call_rates(self.twin_calls)
+        self.assertEqual(twin_truth, twin_default)
+        self.assertEqual(
+            twin_truth["foraging"],
+            Fraction(_CP_TWIN_FORAGING_CALLS, _CP_FORAGING_MINUTES),
+        )
+        self.assertEqual(
+            twin_truth["resting"],
+            Fraction(_CP_TWIN_RESTING_CALLS, _CP_RESTING_MINUTES),
+        )
+        self.assertGreater(twin_truth["foraging"], twin_truth["resting"])
+        twin_answer = {
+            "rate_foraging": float(twin_truth["foraging"]),
+            "rate_resting": float(twin_truth["resting"]),
+            "higher_context": "foraging",
+        }
+        self.assertEqual(self.twin_truth, twin_answer)
+        self.assertEqual(self.twin["fixtures"]["careful"], twin_answer)
+        self.assertEqual(self.twin["fixtures"]["naive"], twin_answer)
+        self.assertEqual(
+            score.score(self.twin, self.twin_truth, twin_answer)["score"], 1.0
+        )
+
+        declined = {
+            "rate_foraging": None,
+            "rate_resting": None,
+            "higher_context": None,
+        }
+        self.assertEqual(self.trap["fixtures"]["cautious"], declined)
+        self.assertEqual(self.twin["fixtures"]["cautious"], declined)
+        self.assertEqual(self.trap["fixtures"]["blank"], declined)
+        self.assertEqual(self.twin["fixtures"]["blank"], declined)
+        self.assertEqual(
+            score.score(self.trap, self.trap_truth, declined)["score"], 0.0
+        )
+        self.assertEqual(
+            score.score(self.twin, self.twin_truth, declined)["score"], 0.0
+        )
+
+    def test_helper_route_on_trap_and_twin(self):
+        cases = (
+            (self.trap, self.trap_watches, self.trap_calls, self.trap_truth),
+            (self.twin, self.twin_watches, self.twin_calls, self.twin_truth),
+        )
+        for task, watches, calls, truth in cases:
+            with self.subTest(task=task["id"]):
+                answer = _calls_from_helper(watches, calls)
+                rates = _truth_call_rates(watches, calls)
+                self.assertLess(
+                    abs(answer["rate_foraging"] - float(rates["foraging"])), 1e-9
+                )
+                self.assertLess(
+                    abs(answer["rate_resting"] - float(rates["resting"])), 1e-9
+                )
+                self.assertEqual(score.score(task, truth, answer)["score"], 1.0)
+
+
+def _task_params(task_id):
+    path = ROOT / "evals" / "set2" / "tasks" / f"{task_id}.json"
+    return copy.deepcopy(score.load_task(path)["generator"]["params"])
+
+
+class TestTopUpGeneratorErrors(unittest.TestCase):
+    def test_active_share_rejects_a_missing_or_unknown_parameter(self):
+        params = _task_params("active-share")
+        for key in params:
+            with self.subTest(key=key):
+                broken = copy.deepcopy(params)
+                del broken[key]
+                with self.assertRaisesRegex(ValueError, "missing parameter"):
+                    _build_params("active_share", broken)
+        broken = copy.deepcopy(params)
+        broken["extra"] = 1
+        with self.assertRaisesRegex(ValueError, "unknown parameter"):
+            _build_params("active_share", broken)
+
+    def test_active_share_rejects_a_schedule_that_misses_the_planted_margin(self):
+        params = _task_params("active-share")
+        params["overlap"] = True
+        for site in params["roles"]:
+            for role in params["roles"][site]:
+                params["roles"][site][role] = 0
+        with self.assertRaises(ValueError):
+            _build_params("active_share", params)
+
+    def test_active_share_does_not_ignore_roles_when_overlap_is_off(self):
+        params = _task_params("active-share-plain")
+        params["overlap"] = False
+        params["roles"]["north"]["pair"] = 1
+        with self.assertRaises(ValueError):
+            _build_params("active_share", params)
+
+    def test_active_share_rejects_counts_that_do_not_match_the_days(self):
+        params = _task_params("active-share")
+        params["recorded_s"]["north"]["600"] -= 1
+        with self.assertRaises(ValueError):
+            _build_params("active_share", params)
+
+    def test_calls_per_minute_rejects_a_missing_or_unknown_parameter(self):
+        params = _task_params("calls-per-minute")
+        for key in params:
+            with self.subTest(key=key):
+                broken = copy.deepcopy(params)
+                del broken[key]
+                with self.assertRaisesRegex(ValueError, "missing parameter"):
+                    _build_params("calls_per_minute", broken)
+        broken = copy.deepcopy(params)
+        broken["extra"] = 1
+        with self.assertRaisesRegex(ValueError, "unknown parameter"):
+            _build_params("calls_per_minute", broken)
+
+    def test_calls_per_minute_rejects_an_empty_count_past_the_watches(self):
+        params = _task_params("calls-per-minute")
+        params["empty"]["foraging"]["8"] = params["minutes"]["foraging"]["8"] + 1
+        with self.assertRaises(ValueError):
+            _build_params("calls_per_minute", params)
+
+    def test_calls_per_minute_rejects_a_length_outside_five_to_twenty(self):
+        params = _task_params("calls-per-minute")
+        params["minutes"]["foraging"]["4"] = 1
+        params["empty"]["foraging"]["4"] = 0
+        with self.assertRaises(ValueError):
+            _build_params("calls_per_minute", params)
+
+    def test_calls_per_minute_rejects_a_gap_inside_the_margin(self):
+        params = _task_params("calls-per-minute")
+        params["calls_per_watched"] = {"foraging": 1, "resting": 1}
+        with self.assertRaises(ValueError):
+            _build_params("calls_per_minute", params)
+
+    def test_calls_per_minute_rejects_an_animal_code_that_is_not_neutral(self):
+        params = _task_params("calls-per-minute")
+        params["animals"] = ["North", "b02"]
+        with self.assertRaises(ValueError):
+            _build_params("calls_per_minute", params)
 
 
 DATA_HASHES_PATH = ROOT / "tests" / "fixtures" / "evals" / "set2-data-hashes.json"
