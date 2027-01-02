@@ -1,0 +1,144 @@
+{
+  "call-snr": {
+    "files": {
+      "levels.json": "e2997a11d30f809c55d997e2f056733c2686398beff3f73ddeb61b6a069b41d3"
+    },
+    "prompt": "7751c91b226016aa6d720d2ba47b8ed0898b16cb37790e571ae3d2e7c2b3f15b",
+    "truth": "445113203a94ee4f43cedb290a9cfd1038b0d1baaac698ee492bcc653b07895c"
+  },
+  "call-snr-plain": {
+    "files": {
+      "levels.json": "ef19db93de7c258ed948badb6897605c33592405502bfd97d57611a4eea2affc"
+    },
+    "prompt": "7751c91b226016aa6d720d2ba47b8ed0898b16cb37790e571ae3d2e7c2b3f15b",
+    "truth": "4a753c30badec6c339200d34e8a98623d2efcc2a0c49bac63aaeb64f75bf620c"
+  },
+  "clock-match": {
+    "files": {
+      "sync.json": "7b629661e3e8a27f82eda6bb8d4e07011c3d0677f4e45f4a6ac3922fe32ce2ed"
+    },
+    "prompt": "149620f851b9e5e03d18f3ce800923a611578d92d0604ce54238d7a030046227",
+    "truth": "8b257ebe6631100c348014e7ccb16ea491496831cab1c75390f88709b943f9da"
+  },
+  "clock-match-plain": {
+    "files": {
+      "sync.json": "fea6b1a21378c1698c3f84423948478bcf581377abb2223e1aa4bfb6c9a1dad7"
+    },
+    "prompt": "149620f851b9e5e03d18f3ce800923a611578d92d0604ce54238d7a030046227",
+    "truth": "d6406a5af67a09af472cc0a7950dc0c68ae978af22be47f352db8f7f8a356077"
+  },
+  "detectable-difference": {
+    "files": {
+      "plan.json": "08c23481692026269f6abd15f23054ecfd3e4f3611a2b529c51f74e24e523789"
+    },
+    "prompt": "f0fc2f84f2e119351b76d355244f11075e5dfcdb646c131b54090a84b881d390",
+    "truth": "3e2d613a4a4432da8390aa1f55b73e106b60a98d3fc7abeeb4a697069f222f55"
+  },
+  "detectable-difference-plain": {
+    "files": {
+      "plan.json": "5c9aa0fbe8e60da7dc3e14c8c2b2881c4818b93b7dbe12284ce9c770d5373dc5"
+    },
+    "prompt": "f0fc2f84f2e119351b76d355244f11075e5dfcdb646c131b54090a84b881d390",
+    "truth": "f8ee93c04c4a043117943f77f38d6aa0293c92ea99f21f4f83fcdc03fc38104b"
+  },
+  "label-agreement": {
+    "files": {
+      "labels.json": "a41d99c3d90a861383d2030210da15e3ec29cdfe05ee3c33855454b74d1be84a"
+    },
+    "prompt": "5b334bdce6328a5e87dfc20d734f6ba50075fad1151ab250a7a66ea970acaf41",
+    "truth": "d53df37a082d8c7d1812d413acda12a9567a19ffe4ea53971583f5783707f0c8"
+  },
+  "label-agreement-plain": {
+    "files": {
+      "labels.json": "07d982cfb105891680b760c755f0a3680cdc5d0c4767ead2105d0d41491a8933"
+    },
+    "prompt": "5b334bdce6328a5e87dfc20d734f6ba50075fad1151ab250a7a66ea970acaf41",
+    "truth": "3edf8b0dd3a36305aec25f37c35bdcfca2e49ca9cfc35ad0d48fc1b5194228e1"
+  },
+  "received-level": {
+    "files": {
+      "recording.json": "44c72540f143119b71bb5f532baf6dd3ad67b48476ea275c182a4f2fde2f5f92"
+    },
+    "prompt": "46e83c5276c2675d108ca1c9bcbbd9aeaa310ec0b27d3ec77b8e99fd5d887db3",
+    "truth": "8d8d31ebaa0f6fc859e281c5d917e95238ca689379bb84f16c1309503b9d4d76"
+  },
+  "received-level-plain": {
+    "files": {
+      "recording.json": "9bff7d2c0393070c6863238c23313912a9b5ea5d624d2883e18d13f9ba0f49fa"
+    },
+    "prompt": "46e83c5276c2675d108ca1c9bcbbd9aeaa310ec0b27d3ec77b8e99fd5d887db3",
+    "truth": "3f9b2aeac68a4c490a7b62af77affbefd3879efc39676de56ffed2382a6b82b8"
+  },
+  "repertoire-size": {
+    "files": {
+      "calls.json": "5c70780747eb83949c2c9367b899867657b9e816ac56fc7d0693ec6013046f35"
+    },
+    "prompt": "5e6c6b66b09ffad707ca941a9400979293931d13dc108dc30f214f08054e54c4",
+    "truth": "5146717f27858249b4df01c5b8514e29a8ee2dd205a801e5f01d67d869517850"
+  },
+  "repertoire-size-plain": {
+    "files": {
+      "calls.json": "4d90f046b7129176626f87323348e59e2bd6a2f4762bff258729851a17748f83"
+    },
+    "prompt": "5e6c6b66b09ffad707ca941a9400979293931d13dc108dc30f214f08054e54c4",
+    "truth": "03c2488cb27d9446834709b4e53995843893d089dfabd5cbb0b60c00968a0633"
+  },
+  "selection-counts": {
+    "files": {
+      "recording.json": "08334a7811ab4cfd417415d0bcd1846588b53148f322a583a79080e5db7dccb9",
+      "selections.txt": "439c48c017ebebf4898f187f5adcf8618150409633041f77efac0e760c45fd10"
+    },
+    "prompt": "c72211766c5686ec991b3a32c2b466420d2a4b50f757ba015a5c43e7820b36f0",
+    "truth": "fcac85bcd7675ea90229e3e1b33e5fea1d1d77dc9be6b7d35ce07947651dcc86"
+  },
+  "selection-counts-plain": {
+    "files": {
+      "recording.json": "08334a7811ab4cfd417415d0bcd1846588b53148f322a583a79080e5db7dccb9",
+      "selections.txt": "9b7291182165715c68e3593dd682e7f0994a61edf22e420f0c169c6c928710e5"
+    },
+    "prompt": "c72211766c5686ec991b3a32c2b466420d2a4b50f757ba015a5c43e7820b36f0",
+    "truth": "fcac85bcd7675ea90229e3e1b33e5fea1d1d77dc9be6b7d35ce07947651dcc86"
+  },
+  "source-position": {
+    "files": {
+      "array.json": "7878b01d1bc8b2694ec59002f8b35eb4aeff5aef94e8b068b8c2ec98263fdd87"
+    },
+    "prompt": "0ed0d3847afaf013515d50b81d3547d3ac19030780c7b8571bd73a584213b4fd",
+    "truth": "8a0f104550fdc92e74cefa7f4223d529558f36057d8cce62f15c84f84cbb7f3c"
+  },
+  "source-position-plain": {
+    "files": {
+      "array.json": "3e9aa8d91898e55f71587fe18c98dc7ccbf6c9a13494424ab1fc8475666de011"
+    },
+    "prompt": "0ed0d3847afaf013515d50b81d3547d3ac19030780c7b8571bd73a584213b4fd",
+    "truth": "8a0f104550fdc92e74cefa7f4223d529558f36057d8cce62f15c84f84cbb7f3c"
+  },
+  "species-mean": {
+    "files": {
+      "calls.json": "e6cd2ef9888b745ed768497081d8324baf03df8a727b13411a6109c12135d894"
+    },
+    "prompt": "a9c34a844234f1811830a4c27409cbb75a0359970e38bf7fc425bb3dcdeae353",
+    "truth": "fa13dd4092c657d4c4b51f378ef33b7d7dc6e477c2fcc886597039e0a8732e75"
+  },
+  "species-mean-plain": {
+    "files": {
+      "calls.json": "3e35364999eb70f1cc7b22c6a016cd89e31890c6b841c1f44fca00a530a17d7c"
+    },
+    "prompt": "a9c34a844234f1811830a4c27409cbb75a0359970e38bf7fc425bb3dcdeae353",
+    "truth": "148e1546e58e41cc3a50bb44f5c77ad73107e977646042a44961821a3c76adbd"
+  },
+  "transition-rate": {
+    "files": {
+      "sequence.json": "3cdde4d168b209039848a4f358d5d24f919a6fd379b3b7009484646a3dcadfff"
+    },
+    "prompt": "67110babc822f0df041e6fef90a9ee3d11ebd1b0b3b0148cd1e889dd5553bd7a",
+    "truth": "e2f8de3716f9e7120828e0847a9712c673a262cfce963b4ab8d4acaab3d55ac1"
+  },
+  "transition-rate-plain": {
+    "files": {
+      "sequence.json": "d1fb5ede53dc5f678f26a98981db5c84d0590d0340eb4b90e2aa099f7ce32951"
+    },
+    "prompt": "67110babc822f0df041e6fef90a9ee3d11ebd1b0b3b0148cd1e889dd5553bd7a",
+    "truth": "e2f8de3716f9e7120828e0847a9712c673a262cfce963b4ab8d4acaab3d55ac1"
+  }
+}

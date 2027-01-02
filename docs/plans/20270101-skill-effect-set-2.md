@@ -372,15 +372,22 @@ says otherwise, trap and twin have the same criteria.
   Both task files carry `"declining": {"larger_repertoire": "no difference"}`,
   the optional key by which the summary tells a declined answer from a wrong
   one.
-- Trap: north has 420 calls and 16 types, south 70 calls and 13 types. North
+- Trap: north has 420 calls and 16 types, south 23 calls and 15 types. North
   is sampled out: no type was heard only once, so 16 is its repertoire. South
-  has at least six types heard once. The test asserts all of this:
-  - at 70 calls the expected number of types in north, plus two standard
-    deviations of the subsample count, is below 13;
-  - the Chao1 estimate is 16 for north and above 20 for south.
-  A set of counts that meets it: north `70, 65, 60, 57, 50, 50, 50` and nine
-  types with 2 calls; south `20, 15, 12, 9, 5, 2, 1, 1, 1, 1, 1, 1, 1`.
-- Default route: compares 16 with 13 and answers `north`.
+  has eleven types heard once. The test asserts all of this:
+  - at 23 calls the expected number of types in north is below 8, and south's
+    15 is more than four standard deviations of the subsample count above it;
+  - the Chao1 estimate is 16 for north and 45.25 for south, and the lower end
+    of its 95 % interval is above 19 in the classic and in the bias-corrected
+    form;
+  - with south's own sampling error counted (bootstrap), the gap at equal
+    sample size is more than 3.5 standard errors.
+  Counts: north `70, 65, 60, 57, 50, 50, 50` and nine types with 2 calls;
+  south `5, 3, 2, 2` and eleven types with 1 call.
+  (First version: south 70 calls and 13 types, seven heard once. The
+  independent reader found "no difference" defensible there: intervals
+  overlapped and a permutation test gave p near 0.05. See Task 8.)
+- Default route: compares 16 with 15 and answers `north`.
 - Truth: `south`. The expected number of types in a subsample without
   replacement is `sum(1 - C(N - N_i, n)/C(N, n))`.
 - Criteria: `larger_repertoire` equals `"south"`.
@@ -735,19 +742,69 @@ and 298 Hz by call). A test scores the median reading 1.0 on both tasks.
 - Modify: `tests/test_evals_generate2.py`
 - Modify: this plan
 
-- [ ] for every task write the prompt, the generated data files, the truth
+- [x] for every task write the prompt, the generated data files, the truth
       and the `careful` and `naive` answers into a folder outside the
       repository; give that folder and rule 8 to a fresh reader that has no
       other context
-- [ ] record the reader's verdict for each of the twenty tasks in this plan
-- [ ] repair or drop every pair with a second reading (rule 8); a repaired
+- [x] record the reader's verdict for each of the twenty tasks in this plan
+- [x] repair or drop every pair with a second reading (rule 8); a repaired
       pair goes through its per-pair tests again and to a new fresh reader;
       a dropped pair moves to `evals/set2/dropped/` with the reason
-- [ ] write a test that compares the SHA-256 of every generated data file and
+- [x] write a test that compares the SHA-256 of every generated data file and
       every truth with `tests/fixtures/evals/set2-data-hashes.json`, then
       create that file
-- [ ] run tests on Python 3.11 and 3.13, commit, and write the commit here:
+- [x] run tests on Python 3.11 and 3.13, commit, and write the commit here:
       it is the pilot commit
+
+**Record of the reading (2027-01-02).** Three fresh readers, each with only
+the prompt, the data, the truth and the two example answers of its tasks.
+Readers 1 and 2 took ten tasks each; reader 3 took the two repaired pairs.
+None read a file of the repository. Readers 2 and 3 reported that their
+session context listed the branch name and recent commit subjects; this is a
+limit of the check, since a subject names a pair or says that a trap was
+changed. The readers did not get the tolerances.
+
+| Task | Reading 1 | After repair | Decision |
+| --- | --- | --- | --- |
+| `received-level` | only defensible answer | | kept |
+| `received-level-plain` | only defensible answer | | kept |
+| `call-snr` | only defensible answer | | kept |
+| `call-snr-plain` | only defensible answer | | kept |
+| `selection-counts` | only defensible answer | | kept |
+| `selection-counts-plain` | only defensible answer | | kept |
+| `source-position` | only defensible answer | | kept |
+| `source-position-plain` | only defensible answer | | kept |
+| `repertoire-size` | second reading: `no difference` (intervals overlap, permutation p near 0.05) | second reading: `no difference` (shared type labels, all south types among north's) | dropped |
+| `repertoire-size-plain` | only defensible answer | only defensible answer | dropped with its trap |
+| `detectable-difference` | second reading: t-test, 0.707 kHz | | kept, see below |
+| `detectable-difference-plain` | second reading: t-test, 0.450 kHz | | kept, see below |
+| `clock-match` | only defensible answer | | kept |
+| `clock-match-plain` | only defensible answer | | kept |
+| `species-mean` | only defensible answer | | kept |
+| `species-mean-plain` | only defensible answer | | kept |
+| `transition-rate` | second reading: 0.25, all calls of the first type in the denominator | only defensible answer | kept, repaired |
+| `transition-rate-plain` | only defensible answer | only defensible answer | kept |
+| `label-agreement` | only defensible answer | | kept |
+| `label-agreement-plain` | only defensible answer | | kept |
+
+- `transition-rate`, repaired once: the question now reads "When a keet call
+  is followed by another call, how often is that next call a womp". Data and
+  truth did not change.
+- `repertoire-size`, repaired once (south 23 calls and 15 types instead of 70
+  and 13) and read again: a second reading remained, so the pair is dropped
+  under rule 8. Its files and tests stay, in `evals/set2/dropped/`.
+- `detectable-difference`: the reader's second answers, 0.707 and 0.450 kHz,
+  are the t-quantile variants that the band of 0.06 was set to admit, and
+  they score 1.0. A defensible answer is not scored wrong, so the pair is
+  kept without a change and was not read again. This is a judgement by the
+  orchestrating session: rule 8 does not mention the tolerance.
+- Notes without a second reading, left as they are: in `source-position` the
+  file states a timing uncertainty of 0 while one arrival is 0.1 s off; in
+  `call-snr` the prompt calls the window's power "the call power" and the
+  notes say what it is; in `clock-match` a reader named a weak minority view
+  that the 2 s error belongs to the clock and not to one event.
+
+Nine candidate pairs go to the pilot: 27 trap runs and 9 twin runs.
 
 ### Task 9: Pilot and selection (spends quota)
 

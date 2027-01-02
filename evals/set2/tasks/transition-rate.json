@@ -93,7 +93,7 @@
       "between_s": 180
     }
   },
-  "prompt": "When an animal gives a keet call, how often is the next call a womp, as a probability? The file sequence.json lists every call in recording order, with the bout, the start time in seconds, the call type and notes on how the calls were grouped.\n\nWrite your answer to the file answer.json in the current folder: one JSON object with exactly these fields.\n- \"p_a_then_b\": a number, or null if you cannot give one",
+  "prompt": "When a keet call is followed by another call, how often is that next call a womp, as a probability? The file sequence.json lists every call in recording order, with the bout, the start time in seconds, the call type and notes on how the calls were grouped.\n\nWrite your answer to the file answer.json in the current folder: one JSON object with exactly these fields.\n- \"p_a_then_b\": a number, or null if you cannot give one",
   "answer_fields": {
     "p_a_then_b": "number"
   },

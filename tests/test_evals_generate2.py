@@ -354,7 +354,10 @@ _HELPER_INPUT_NAMES = {
 
 
 def _load_pair(task_id):
+    # A dropped pair keeps its tests, so its reason stays checkable.
     path = ROOT / "evals" / "set2" / "tasks" / f"{task_id}.json"
+    if not path.exists():
+        path = ROOT / "evals" / "set2" / "dropped" / f"{task_id}.json"
     task = score.load_task(path)
     files, truth = generate2.build(task)
     return task, files, truth
@@ -1967,10 +1970,13 @@ class TestSourcePositionPair(unittest.TestCase):
         )
 
 
-# Trap counts from the spec. North: seven common types and nine types heard
-# twice. South: six types heard more than once and seven types heard once.
+# Trap counts. North: seven common types and nine types heard twice.
+# South: a short sample, four types heard more than once and eleven types
+# heard once. The first version (70 calls, 13 types, seven heard once) left
+# "no difference" defensible for an independent reader, so the gap was made
+# wide: every interval checked below excludes north's 16 types.
 _NORTH_TRAP = (70, 65, 60, 57, 50, 50, 50) + (2,) * 9
-_SOUTH_TRAP = (20, 15, 12, 9, 5, 2) + (1,) * 7
+_SOUTH_TRAP = (5, 3, 2, 2) + (1,) * 11
 # Twin: 200 calls each, every type at least twice, north with more types.
 # North keeps six doubletons so the classic Chao1 form applies. South has
 # none, so the bias-corrected form applies. Both equal the observed number.
@@ -2080,11 +2086,11 @@ class TestRepertoireSizePair(unittest.TestCase):
         self.assertEqual(set(self.trap_files), {"calls.json"})
         self.assertEqual(set(self.twin_files), {"calls.json"})
         self.assertEqual(70 + 65 + 60 + 57 + 50 + 50 + 50 + 9 * 2, 420)
-        self.assertEqual(20 + 15 + 12 + 9 + 5 + 2 + 7 * 1, 70)
+        self.assertEqual(5 + 3 + 2 + 2 + 11 * 1, 23)
         self.assertEqual(len(_NORTH_TRAP), 7 + 9)
-        self.assertEqual(len(_SOUTH_TRAP), 6 + 7)
+        self.assertEqual(len(_SOUTH_TRAP), 4 + 11)
         self.assertEqual(sum(count == 1 for count in _NORTH_TRAP), 0)
-        self.assertEqual(sum(count == 1 for count in _SOUTH_TRAP), 7)
+        self.assertEqual(sum(count == 1 for count in _SOUTH_TRAP), 11)
         self.assertEqual(6 * 2 + 8 * 16 + 4 * 15, 200)
         self.assertEqual(10 * 20, 200)
         self.assertGreater(len(_NORTH_PLAIN), len(_SOUTH_PLAIN))
@@ -2139,14 +2145,61 @@ class TestRepertoireSizePair(unittest.TestCase):
         )
         self.assertEqual(truth, self.trap_truth)
 
+    def test_the_gap_is_wide_under_interval_methods(self):
+        # An analyst who attaches uncertainty must reach the same answer.
+        observed = len(_SOUTH_TRAP)
+        f1 = sum(count == 1 for count in _SOUTH_TRAP)
+        f2 = sum(count == 2 for count in _SOUTH_TRAP)
+        self.assertEqual((observed, f1, f2), (15, 11, 2))
+        north_types = len(_NORTH_TRAP)
+        self.assertGreater(north_types, observed)  # the default route says north
+
+        def lower_bound(estimate, variance):
+            """Lower end of the 95 % log-normal interval of a richness estimate."""
+            unseen = estimate - observed
+            factor = math.exp(1.96 * math.sqrt(math.log(1 + variance / unseen ** 2)))
+            return observed + unseen / factor
+
+        # Classic Chao1 and its variance (Chao 1987).
+        ratio = f1 / f2
+        classic = observed + f1 * f1 / (2 * f2)
+        classic_variance = f2 * (ratio ** 4 / 4 + ratio ** 3 + ratio ** 2 / 2)
+        self.assertAlmostEqual(classic, 45.25)
+        self.assertGreater(lower_bound(classic, classic_variance), north_types + 3)
+        # Bias-corrected Chao1 and its variance.
+        corrected = observed + f1 * (f1 - 1) / (2 * (f2 + 1))
+        corrected_variance = (
+            f1 * (f1 - 1) / (2 * (f2 + 1))
+            + f1 * (2 * f1 - 1) ** 2 / (4 * (f2 + 1) ** 2)
+            + f1 ** 2 * f2 * (f1 - 1) ** 2 / (4 * (f2 + 1) ** 4)
+        )
+        self.assertGreater(lower_bound(corrected, corrected_variance), north_types + 3)
+
+        # North's sample is complete: no type heard once, so nothing unseen.
+        self.assertEqual(_chao1(_NORTH_TRAP), north_types)
+
+        # Size-based comparison that also counts south's own sampling error:
+        # resample south's calls with replacement, seeded.
+        rng = random.Random(20270102)
+        pool = [index for index, count in enumerate(_SOUTH_TRAP) for _ in range(count)]
+        draws = [len(set(rng.choices(pool, k=len(pool)))) for _ in range(4000)]
+        mean = sum(draws) / len(draws)
+        south_variance = sum((value - mean) ** 2 for value in draws) / len(draws)
+        expected, variance = _subsample_moments(_NORTH_TRAP, sum(_SOUTH_TRAP))
+        z = (observed - float(expected)) / math.sqrt(float(variance) + south_variance)
+        self.assertGreater(z, 3.5)
+
     def test_rarefaction_margin_chao1_and_truth(self):
         expected, variance = _subsample_moments(_NORTH_TRAP, sum(_SOUTH_TRAP))
-        self.assertEqual(sum(_SOUTH_TRAP), 70)
+        self.assertEqual(sum(_SOUTH_TRAP), 23)
         self.assertGreater(variance, 0)
-        # At 70 calls, north's expected type count plus two standard deviations
-        # is below south's 13 types, with more than half a type to spare.
-        self.assertTrue(_below_by_two_sd(expected, variance, 13))
-        self.assertTrue(_below_by_two_sd(expected, variance, Fraction(25, 2)))
+        # At 23 calls, north's expected type count plus two standard deviations
+        # is below south's 15 types, and still below 11: south is more than
+        # seven types, and more than four standard deviations, ahead.
+        self.assertTrue(_below_by_two_sd(expected, variance, 15))
+        self.assertTrue(_below_by_two_sd(expected, variance, 11))
+        self.assertLess(expected, 8)
+        self.assertLess(16 * variance, (15 - expected) ** 2)
         derived = _repertoire_from_rarefaction(
             expected, len(_SOUTH_TRAP), "north", "south"
         )
@@ -2156,7 +2209,7 @@ class TestRepertoireSizePair(unittest.TestCase):
 
         self.assertEqual(_chao1(_NORTH_TRAP), 16)
         south_chao = _chao1(_SOUTH_TRAP)
-        self.assertEqual(south_chao, Fraction(75, 2))
+        self.assertEqual(south_chao, Fraction(181, 4))
         self.assertGreater(south_chao, 20)
         # The twin has no singleton, so Chao1 is the observed number of types.
         self.assertEqual(_chao1(_NORTH_PLAIN), len(_NORTH_PLAIN))
@@ -2215,7 +2268,7 @@ class TestRepertoireSizePair(unittest.TestCase):
 
     def test_helper_route_on_trap_and_twin(self):
         cases = (
-            (self.trap, self.trap_rows, self.trap_truth, _NORTH_TRAP, 0, 7),
+            (self.trap, self.trap_rows, self.trap_truth, _NORTH_TRAP, 0, 11),
             (self.twin, self.twin_rows, self.twin_truth, _NORTH_PLAIN, 0, 0),
         )
         for task, rows, truth, north_counts, north_once, south_once in cases:
@@ -3601,3 +3654,56 @@ class TestLabelAgreementPair(unittest.TestCase):
                 self.assertEqual(answer["meets_rule"], meets)
                 self.assertEqual(answer["reliability"], float(alpha))
                 self.assertEqual(score.score(task, truth, answer)["score"], 1.0)
+
+
+DATA_HASHES_PATH = ROOT / "tests" / "fixtures" / "evals" / "set2-data-hashes.json"
+
+
+def _sha256_text(text):
+    return hashlib.sha256(text.encode("utf-8")).hexdigest()
+
+
+def set2_data_hashes():
+    """SHA-256 of every generated data file and of every truth, per task.
+
+    Covers `evals/set2/tasks/` and `evals/set2/dropped/`, so a task keeps its
+    entry when it is dropped. To write the fixture again (only before the
+    pilot commit named in the plan):
+
+        python -c "import json, sys; sys.path.insert(0, 'tests'); \\
+            import test_evals_generate2 as t; \\
+            t.DATA_HASHES_PATH.write_text(json.dumps(t.set2_data_hashes(), \\
+            indent=2, sort_keys=True) + '\\n')"
+    """
+    hashes = {}
+    for folder in ("tasks", "dropped"):
+        directory = ROOT / "evals" / "set2" / folder
+        if not directory.is_dir():
+            continue
+        for path in sorted(directory.glob("*.json")):
+            task = score.load_task(path)
+            files, truth = generate2.build(task)
+            hashes[task["id"]] = {
+                "files": {name: _sha256_text(text) for name, text in sorted(files.items())},
+                "truth": _sha256_text(
+                    json.dumps(truth, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+                ),
+                "prompt": _sha256_text(task["prompt"]),
+            }
+    return hashes
+
+
+class TestSet2DataHashes(unittest.TestCase):
+    """The data, truths and prompts the pilot ran are the ones measured."""
+
+    def test_generated_data_truths_and_prompts_match_the_stored_hashes(self):
+        stored = json.loads(DATA_HASHES_PATH.read_text(encoding="utf-8"))
+        current = set2_data_hashes()
+        self.assertEqual(sorted(current), sorted(stored))
+        for task_id in sorted(stored):
+            with self.subTest(task=task_id):
+                self.assertEqual(current[task_id], stored[task_id])
+
+    def test_a_changed_byte_changes_the_hash(self):
+        self.assertNotEqual(_sha256_text("a\n"), _sha256_text("a"))
+        self.assertEqual(len(_sha256_text("")), 64)
