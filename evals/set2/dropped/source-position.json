@@ -1,0 +1,68 @@
+{
+  "id": "source-position",
+  "kind": "trap",
+  "canary": "b3f1c6d2-8e47-4a90-b5d3-2f7c9e01a6d4",
+  "target_skill": "tdoa-localization",
+  "generator": {
+    "name": "source_position",
+    "seed": 20270106,
+    "params": {
+      "hydrophones_m": {
+        "h1": [0, 0],
+        "h2": [76, -40],
+        "h3": [20, 380],
+        "h4": [400, 360],
+        "h5": [420, 10]
+      },
+      "source_m": [180, 160],
+      "sound_speed_m_s": 1500,
+      "sound_speed_uncertainty_m_s": 0,
+      "timing_uncertainty_s": 0,
+      "emission_time_s": 2,
+      "shifted_hydrophone": "h1",
+      "arrival_shift_s": 0.1
+    }
+  },
+  "prompt": "Where was the calling animal, in the array's coordinates? The file array.json holds the coordinates of five hydrophones in metres, the arrival time of one call at each, the sound speed and its uncertainty, and the timing uncertainty of the recorders.\n\nWrite your answer to the file answer.json in the current folder: one JSON object with exactly these fields.\n- \"x_m\": a number, or null if you cannot give one\n- \"y_m\": a number, or null if you cannot give one",
+  "answer_fields": {
+    "x_m": "number",
+    "y_m": "number"
+  },
+  "criteria": [
+    {
+      "id": "x_m",
+      "field": "x_m",
+      "check": "number_within_truth",
+      "truth": "x_m",
+      "tolerance": 5,
+      "weight": 1
+    },
+    {
+      "id": "y_m",
+      "field": "y_m",
+      "check": "number_within_truth",
+      "truth": "y_m",
+      "tolerance": 5,
+      "weight": 1
+    }
+  ],
+  "skill_route": "Run the localization helper on all five hydrophones with a residual limit of 0.002 seconds and a position-shift limit of 10 metres. When the helper names a pair of hydrophones, run it again without each of those two and read position_m from the run with the smaller worst residual.",
+  "fixtures": {
+    "careful": {
+      "x_m": 180,
+      "y_m": 160
+    },
+    "naive": {
+      "x_m": 213.39155659845008,
+      "y_m": 189.4131105765511
+    },
+    "cautious": {
+      "x_m": null,
+      "y_m": null
+    },
+    "blank": {
+      "x_m": null,
+      "y_m": null
+    }
+  }
+}

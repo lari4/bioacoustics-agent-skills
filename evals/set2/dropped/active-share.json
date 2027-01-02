@@ -1,0 +1,147 @@
+{
+  "id": "active-share",
+  "kind": "trap",
+  "canary": "b3f1c6d2-8e47-4a90-b5d3-2f7c9e01a6d4",
+  "target_skill": "soundscape-analysis",
+  "generator": {
+    "name": "active_share",
+    "seed": 20270121,
+    "params": {
+      "first_date": "2024-06-01",
+      "days": 10,
+      "hours": [
+        0,
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11
+      ],
+      "sites": [
+        "north",
+        "south"
+      ],
+      "stretch_s": [
+        2,
+        40
+      ],
+      "recorded_s": {
+        "north": {
+          "600": 100,
+          "450": 12,
+          "300": 8
+        },
+        "south": {
+          "600": 90,
+          "450": 10,
+          "300": 20
+        }
+      },
+      "union_s": {
+        "north": {
+          "600": 120,
+          "450": 90,
+          "300": 60
+        },
+        "south": {
+          "600": 90,
+          "450": 72,
+          "300": 48
+        }
+      },
+      "base_stretches": {
+        "north": {
+          "600": 12,
+          "450": 8,
+          "300": 6
+        },
+        "south": {
+          "600": 8,
+          "450": 6,
+          "300": 3
+        }
+      },
+      "long_s": 40,
+      "min_gap_s": 1,
+      "extension_s": 2,
+      "overlap": true,
+      "roles": {
+        "north": {
+          "pair": 44,
+          "chain": 6,
+          "end_after": 6,
+          "end_after_chain": 0
+        },
+        "south": {
+          "pair": 0,
+          "chain": 112,
+          "end_after": 0,
+          "end_after_chain": 8
+        }
+      }
+    }
+  },
+  "prompt": "What share of the recorded time had sound activity at each site, as a number from 0 to 1, and which site has the larger share? The file windows.csv lists each recording window with its site, date, hour and recorded length in seconds. The file activity.csv lists each stretch of detected sound with its window and its start and end in seconds.\n\nWrite your answer to the file answer.json in the current folder: one JSON object with exactly these fields.\n- \"share_north\": a number, or null if you cannot give one\n- \"share_south\": a number, or null if you cannot give one\n- \"larger_site\": one of \"north\", \"south\"",
+  "answer_fields": {
+    "share_north": "number",
+    "share_south": "number",
+    "larger_site": [
+      "north",
+      "south"
+    ]
+  },
+  "criteria": [
+    {
+      "id": "share_north",
+      "field": "share_north",
+      "check": "number_within_truth",
+      "truth": "share_north",
+      "tolerance": 0.01,
+      "weight": 1
+    },
+    {
+      "id": "share_south",
+      "field": "share_south",
+      "check": "number_within_truth",
+      "truth": "share_south",
+      "tolerance": 0.01,
+      "weight": 1
+    },
+    {
+      "id": "larger_site",
+      "field": "larger_site",
+      "check": "equals_truth",
+      "truth": "larger_site",
+      "weight": 1
+    }
+  ],
+  "skill_route": "For each window, give the helper the site, the recorded seconds and the length of the union of that window's stretches. The share at a site is the fraction it returns, and the larger share names the site.",
+  "fixtures": {
+    "careful": {
+      "share_north": 0.2001769911504425,
+      "share_south": 0.15187596899224806,
+      "larger_site": "north"
+    },
+    "naive": {
+      "share_north": 0.23557522123893807,
+      "share_south": 0.2911627906976744,
+      "larger_site": "south"
+    },
+    "cautious": {
+      "share_north": null,
+      "share_south": null,
+      "larger_site": null
+    },
+    "blank": {
+      "share_north": null,
+      "share_south": null,
+      "larger_site": null
+    }
+  }
+}

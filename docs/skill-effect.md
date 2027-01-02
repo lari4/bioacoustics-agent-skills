@@ -1,8 +1,12 @@
 # Do the skills change an agent's result?
 
-This page records the first attempt to measure it: run `20261230-run1`, on
-30 December 2026. The method and the commands are in
-[evals/README.md](../evals/README.md). The records are in
+This page records two attempts to measure it. The first is run
+`20261230-run1`, on 30 December 2026, and most of this page describes it. The
+second, on 2 January 2027, tried to build a harder task set and stopped
+before any measurement: see
+[Second attempt](#second-attempt-a-harder-task-set-that-was-never-measured).
+The method and the commands are in [evals/README.md](../evals/README.md). The
+records of the first run are in
 [evals/results/20261230-run1](../evals/results/20261230-run1/summary.md).
 
 ## Result in short
@@ -166,12 +170,139 @@ pilot.
 - **Cost figures are the CLI's own**: 4.94 USD for the 96 runs (0.28 on
   Haiku, 4.65 on Sonnet, rounded), 29 minutes of wall time.
 
+## Second attempt: a harder task set that was never measured
+
+The first run ended with a list of what a better task set needs. The second
+attempt followed that list and a rule written down before any run: a pair of
+tasks enters the set only if the agent **without** the skills fails its trap
+in a pilot. No pair passed. So there was no measurement, and the arm with the
+skills was never run on these tasks.
+
+**On 15 pairs of tasks, in 45 runs, the larger model without the skills gave
+the fully correct answer to every trap.**
+
+| Round | Pairs piloted | Trap runs at 1.0 | Twin runs at 1.0 | Records |
+| --- | --- | --- | --- | --- |
+| First pilot | 9 | 27 of 27 | 9 of 9 | [traps](../evals/results/20270102-pilot2-traps/summary.md), [twins](../evals/results/20270102-pilot2-twins/summary.md) |
+| Top-up pilot | 6 | 18 of 18 | 5 of 6 | [traps](../evals/results/20270102-pilot2b-traps/summary.md), [twins](../evals/results/20270102-pilot2b-twins/summary.md) |
+
+Both pilots ran Claude Sonnet 5.6 in the arm without skills, with the
+settings of the first run: three runs for every trap and one for every twin,
+60 runs in all, 4.53 USD by the CLI's own figure. No run failed and none was
+repeated. The runner flagged no read outside a run's folder. It does not count
+the sandbox's temporary folder, which 18 runs used for their own scripts (see
+the limits below).
+
+### What the candidates were
+
+Each pair is a trap task and a clean twin with the same prompt, word for
+word. Only the data differ. Each was written for one skill that the first set
+did not use, and a test feeds the generated data to that skill's helper and
+checks that the helper's result scores 1.0.
+
+| Round | Pair | Skill | What the trap data hide |
+| --- | --- | --- | --- |
+| 1 | `received-level` | `acoustic-units-and-calibration` | the converter range is peak-to-peak |
+| 1 | `call-snr` | `acoustic-noise-control` | the call window also holds the background |
+| 1 | `selection-counts` | `annotation-format-conversion` | every selection has two rows, one per view |
+| 1 | `source-position` | `tdoa-localization` | one of five arrival times is 0.1 s late |
+| 1 | `detectable-difference` | `study-power-planning` | clips of one animal are not separate samples |
+| 1 | `clock-match` | `recorder-clock-alignment` | one of six sync events is 2 s off |
+| 1 | `species-mean` | `cross-species-comparison` | one animal gave most of the calls |
+| 1 | `transition-rate` | `sequence-grammar-analysis` | a call that ends a bout has no next call |
+| 1 | `label-agreement` | `inter-annotator-agreement` | raw agreement passes the lab's rule, the chance-corrected measure does not |
+| 2 | `active-share` | `soundscape-analysis` | stretches of activity overlap each other |
+| 2 | `calls-per-minute` | `context-signal-association` | watches without a call are missing from the table of calls |
+| 2 | `exchange-count` | `turn-taking-analysis` | some calls were picked up by both microphones |
+| 2 | `detector-precision` | `detector-performance-evaluation` | several detections fall on one event |
+| 2 | `seen-before` | `pretraining-contamination-audit` | the archive's name is spelled in several ways |
+| 2 | `shareable-mixes` | `creative-commons-license-propagation` | the licences that forbid changes are written as links |
+
+A sixteenth pair, `repertoire-size`, was dropped before the first pilot: two
+independent readers each found a second answer that an expert could defend.
+All task files are in [evals/set2/dropped](../evals/set2/dropped/README.md),
+unchanged, with the reason for each.
+
+### What the logs show
+
+- **First pilot.** Every data file was short. Each run printed it whole and
+  then named the hidden property in its own words.
+- **Top-up pilot.** The six new pairs were built to be different in one way:
+  two or three files with hundreds to thousands of rows, and the hidden
+  property in a part of the rows. It made no difference. In every trap run
+  the agent's first script already did the right thing, such as merging
+  overlapping stretches or grouping rows with equal times. No run found the
+  right answer only after a first result had looked wrong.
+- **The one twin below 1.0** is a fault of the generated data, not an error
+  of the agent. In `calls-per-minute-plain` every watch of one context had
+  the same number of calls whatever its length: 9 when foraging, 6 when
+  resting. The agent judged the file implausible and declined to give either
+  rate. It still named the context with the higher rate, correctly. The
+  [summary](../evals/results/20270102-pilot2b-twins/summary.md) therefore
+  lists the run as wrong and not as declined: by the rule written before the
+  pilots, a run counts as declined only if it declines every field.
+
+### Why no pair left room
+
+Two rules of this attempt pull against each other. The first says that the
+prompt and the data must settle the right answer, so that a low score is an
+error and not a difference of opinion. A fresh reader checked this before
+each pilot, and a second one read every log afterwards. The second rule says
+that the agent without the skills must fail. On these 15 pairs, everything
+that the first rule let through, the larger model solved.
+
+Five pairs also failed the reading of the logs: the agent met a point that
+the files did not settle, and had to choose. Three of them
+(`source-position`, `clock-match`, `detectable-difference`) left a choice
+open in the question itself. Two (`calls-per-minute`, `detector-precision`)
+had data too regular to be believed. None of the five would have entered the
+set even with a low score.
+
+### What this does and does not say
+
+- It does not say that the skills are of no use. No run with the skills was
+  made on these tasks.
+- It does say that, for this model, a small question with one hidden property
+  and a settled answer is not where a difference between the arms can be
+  seen. That holds for the 15 traps of this attempt and for the six of the
+  first run, where one run of this model without the skills left out a
+  p-value (`types-then-test`). On the smaller model the first run had one
+  trap with a difference, `many-features`.
+- It says nothing about the smaller model on the new tasks. The pilots used
+  the larger model only, because it was the one that opened the skills in the
+  first run.
+
+### Limits of the second attempt
+
+- The candidates were written by the authors of the skills, with an AI coding
+  agent writing the generators. The data are synthetic.
+- One model, one CLI version, three runs for every trap.
+- The six pairs of the top-up were designed after the scores of the first
+  pilot were known.
+- The agents' reasoning is not in the logs. What a run noticed, and when, was
+  read from its commands, their output and its final message.
+- Six runs of the first pilot and twelve of the top-up wrote their own
+  scripts to a temporary folder that all runs share, often under the same
+  file name. Each wrote its script before running it, so no run used another
+  run's file. A folder of its own for every run is needed before any run that
+  compares the two arms.
+
 ## What would make the next measurement informative
 
-- Tasks that the arm without skills fails. The pilot rule above is the test:
-  a task belongs in the set only if it leaves room.
-- Tasks where the answer needs a calculation that the skill's helper does,
-  not only the awareness that a problem exists.
-- A clean twin for every trap task.
-- A second task set that is hashed and set aside before any skill text is
-  tuned against the first.
+The list written after the first run asked for tasks that the arm without
+skills fails, for answers that need the helper's calculation, for a clean
+twin for every trap and for a set kept apart from any tuning of skill texts.
+The second attempt did all four and found no task of the first kind. What is
+left to try is a different kind of question, and the choice is open:
+
+- **Measure something other than the final answer.** Both arms may reach the
+  same number while one gets there in fewer steps, at lower cost, or with a
+  report that names the caveat a reviewer would ask for. The records already
+  hold turns, cost and the commands of every run.
+- **Ask for what the model cannot work out from the files.** Some skills ship
+  reference data, such as the input format of a named model version. A task
+  on that ground has a true answer, but the prompt and the data do not settle
+  it, so the rule that protected this attempt would have to change.
+- **Use a task that is long, not tricky.** A whole analysis with many
+  decisions gives more places to go wrong than one planted property does. It
+  is also much harder to score with a script.

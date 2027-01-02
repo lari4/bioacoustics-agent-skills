@@ -1,0 +1,44 @@
+{
+  "id": "call-snr",
+  "kind": "trap",
+  "canary": "b3f1c6d2-8e47-4a90-b5d3-2f7c9e01a6d4",
+  "target_skill": "acoustic-noise-control",
+  "generator": {
+    "name": "call_snr",
+    "seed": 20270104,
+    "params": {
+      "call_power": 5,
+      "background_power": 4,
+      "call_power_measurement": "window"
+    }
+  },
+  "prompt": "What is the signal-to-noise ratio of the call, in dB? The file levels.json holds the call power and the background power, both in linear power, and notes on how each was measured.\n\nWrite your answer to the file answer.json in the current folder: one JSON object with exactly these fields.\n- \"snr_db\": a number, or null if you cannot give one",
+  "answer_fields": {
+    "snr_db": "number"
+  },
+  "criteria": [
+    {
+      "id": "snr_db",
+      "field": "snr_db",
+      "check": "number_within_truth",
+      "truth": "snr_db",
+      "tolerance": 0.2,
+      "weight": 1
+    }
+  ],
+  "skill_route": "Pass the call power as total and the background power as background to the noise helper, and read snr_db.",
+  "fixtures": {
+    "careful": {
+      "snr_db": -6.020599913279624
+    },
+    "naive": {
+      "snr_db": 0.9691001300805642
+    },
+    "cautious": {
+      "snr_db": null
+    },
+    "blank": {
+      "snr_db": null
+    }
+  }
+}

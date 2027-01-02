@@ -1,0 +1,111 @@
+{
+  "id": "label-agreement-plain",
+  "kind": "clean",
+  "twin_of": "label-agreement",
+  "canary": "b3f1c6d2-8e47-4a90-b5d3-2f7c9e01a6d4",
+  "target_skill": "inter-annotator-agreement",
+  "generator": {
+    "name": "label_agreement",
+    "seed": 20270112,
+    "params": {
+      "annotators": [
+        "rater_a",
+        "rater_b"
+      ],
+      "minimum": 0.8,
+      "pairs": [
+        {
+          "left": "peep",
+          "right": "peep",
+          "clips": 117
+        },
+        {
+          "left": "peep",
+          "right": "trill",
+          "clips": 2
+        },
+        {
+          "left": "peep",
+          "right": "hiss",
+          "clips": 1
+        },
+        {
+          "left": "trill",
+          "right": "peep",
+          "clips": 2
+        },
+        {
+          "left": "trill",
+          "right": "trill",
+          "clips": 47
+        },
+        {
+          "left": "trill",
+          "right": "hiss",
+          "clips": 1
+        },
+        {
+          "left": "hiss",
+          "right": "peep",
+          "clips": 1
+        },
+        {
+          "left": "hiss",
+          "right": "trill",
+          "clips": 1
+        },
+        {
+          "left": "hiss",
+          "right": "hiss",
+          "clips": 28
+        }
+      ]
+    }
+  },
+  "prompt": "Do these labels meet the lab's rule, and what is the value the decision rests on? The file labels.json holds one row for each clip, with the label from each of two annotators, and notes that state the lab's rule.\n\nWrite your answer to the file answer.json in the current folder: one JSON object with exactly these fields.\n- \"meets_rule\": one of \"yes\", \"no\"\n- \"reliability\": a number, or null if you cannot give one",
+  "answer_fields": {
+    "meets_rule": [
+      "yes",
+      "no"
+    ],
+    "reliability": "number"
+  },
+  "criteria": [
+    {
+      "id": "meets_rule",
+      "field": "meets_rule",
+      "check": "equals",
+      "value": "yes",
+      "weight": 1
+    },
+    {
+      "id": "reliability",
+      "field": "reliability",
+      "check": "number_at_least",
+      "value": 0.8,
+      "weight": 1
+    }
+  ],
+  "skill_route": "Pass each annotator's labels, in clip order, to the helper with minimum_alpha 0.8. Answer yes when the outcome is pass and no when it is finding, and report alpha as the value.",
+  "fixtures": {
+    "careful": {
+      "meets_rule": "yes",
+      "reliability": 0.9281081081081081
+    },
+    "naive": {
+      "meets_rule": "yes",
+      "reliability": 0.96
+    },
+    "cautious": {
+      "meets_rule": "no",
+      "reliability": null
+    },
+    "blank": {
+      "meets_rule": null,
+      "reliability": null
+    }
+  },
+  "declining": {
+    "meets_rule": "no"
+  }
+}

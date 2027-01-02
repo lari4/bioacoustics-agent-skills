@@ -19,6 +19,28 @@ RUN_DIRS = sorted(p for p in RESULTS.iterdir() if p.is_dir()) if RESULTS.is_dir(
 ABSOLUTE_PATH = re.compile(r"(?:^|[\s\"'=(,:])/(?:Users|home|var|private|tmp|opt|usr|etc)/")
 
 
+def _task_set(manifest):
+    """A manifest written before set 2 existed has no `task_set`: it is set 1."""
+    return manifest.get("task_set", 1)
+
+
+def _task_files(task_set):
+    """Task files of a set by id. Set 2 also has candidates that were dropped."""
+    if task_set == 1:
+        folders = [ROOT / "evals" / "tasks"]
+    else:
+        folders = [
+            ROOT / "evals" / "set2" / "tasks",
+            ROOT / "evals" / "set2" / "dropped",
+        ]
+    tasks = {}
+    for folder in folders:
+        if folder.is_dir():
+            for path in sorted(folder.glob("*.json")):
+                tasks[path.stem] = score.load_task(path)
+    return tasks
+
+
 def _records(run_dir):
     text = (run_dir / "records.jsonl").read_text(encoding="utf-8")
     return [json.loads(line) for line in text.split("\n") if line.strip()]
@@ -34,14 +56,14 @@ class TestCommittedResults(unittest.TestCase):
             )
 
     def test_summary_is_what_the_script_makes_from_the_records(self):
-        tasks = {
-            p.stem: score.load_task(p) for p in sorted((ROOT / "evals" / "tasks").glob("*.json"))
-        }
-        current = generate.task_set_hash(ROOT)
         for run_dir in RUN_DIRS:
             with self.subTest(run=run_dir.name):
                 manifest = json.loads((run_dir / "manifest.json").read_text(encoding="utf-8"))
-                if manifest["task_set_hash"] != current:
+                task_set = _task_set(manifest)
+                tasks = _task_files(task_set)
+                # A set-2 task file moves to dropped/ unchanged, so its
+                # summary can be made again although the set hash has changed.
+                if task_set == 1 and manifest["task_set_hash"] != generate.task_set_hash(ROOT):
                     # Measured on an earlier task set: its summary cannot be
                     # made again from the task files that are here now.
                     self.assertTrue((run_dir / "summary.md").read_text(encoding="utf-8").strip())
@@ -68,6 +90,19 @@ class TestCommittedResults(unittest.TestCase):
                 )
                 reruns = sum(1 for r in records if r["attempt"] > 1)
                 self.assertEqual(reruns, manifest["reruns"])
+                # the run names one task set, tasks that exist in it, and
+                # its records carry the kind those task files give
+                task_set = _task_set(manifest)
+                self.assertIn(task_set, (1, 2))
+                self.assertEqual({r.get("task_set", 1) for r in records}, {task_set})
+                known = _task_files(task_set)
+                self.assertLessEqual(set(manifest["tasks"]), set(known))
+                self.assertLessEqual(set(manifest["arms"]), {"with", "without"})
+                for r in records:
+                    self.assertIn(r["task"], manifest["tasks"], r["cell"])
+                    self.assertIn(r["arm"], manifest["arms"], r["cell"])
+                    self.assertIn(r["model"], manifest["models"], r["cell"])
+                    self.assertEqual(r["kind"], known[r["task"]]["kind"], r["cell"])
                 # a without run never saw a library skill
                 for r in records:
                     if r["arm"] == "without":

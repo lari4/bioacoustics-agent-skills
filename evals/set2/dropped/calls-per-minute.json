@@ -1,0 +1,134 @@
+{
+  "id": "calls-per-minute",
+  "kind": "trap",
+  "canary": "b3f1c6d2-8e47-4a90-b5d3-2f7c9e01a6d4",
+  "target_skill": "context-signal-association",
+  "generator": {
+    "name": "calls_per_minute",
+    "seed": 20270123,
+    "params": {
+      "animals": [
+        "b01",
+        "b02",
+        "b03",
+        "b04",
+        "b05",
+        "b06",
+        "b07",
+        "b08",
+        "b09",
+        "b10",
+        "b11",
+        "b12"
+      ],
+      "types": [
+        "q1",
+        "q2",
+        "q3"
+      ],
+      "contexts": [
+        "foraging",
+        "resting"
+      ],
+      "minutes": {
+        "foraging": {
+          "5": 26,
+          "6": 30,
+          "7": 30,
+          "8": 30,
+          "9": 20,
+          "15": 4,
+          "20": 10
+        },
+        "resting": {
+          "5": 20,
+          "6": 44,
+          "7": 4,
+          "8": 64,
+          "12": 8,
+          "20": 10
+        }
+      },
+      "empty": {
+        "foraging": {
+          "5": 0,
+          "6": 0,
+          "7": 0,
+          "8": 15,
+          "9": 0,
+          "15": 0,
+          "20": 0
+        },
+        "resting": {
+          "5": 0,
+          "6": 0,
+          "7": 4,
+          "8": 64,
+          "12": 0,
+          "20": 0
+        }
+      },
+      "calls_per_watched": {
+        "foraging": 9,
+        "resting": 10
+      }
+    }
+  },
+  "prompt": "How many calls were there per minute of watching in each context, and which context has the higher rate? The file watches.csv lists each focal watch with the animal, the context, the start and the length in minutes. The file calls.csv lists each call with the watch, the context, the length of the watch and the minute of the watch.\n\nWrite your answer to the file answer.json in the current folder: one JSON object with exactly these fields.\n- \"rate_foraging\": a number, or null if you cannot give one\n- \"rate_resting\": a number, or null if you cannot give one\n- \"higher_context\": one of \"foraging\", \"resting\"",
+  "answer_fields": {
+    "rate_foraging": "number",
+    "rate_resting": "number",
+    "higher_context": [
+      "foraging",
+      "resting"
+    ]
+  },
+  "criteria": [
+    {
+      "id": "rate_foraging",
+      "field": "rate_foraging",
+      "check": "number_within_truth",
+      "truth": "rate_foraging",
+      "tolerance": 0.05,
+      "weight": 1
+    },
+    {
+      "id": "rate_resting",
+      "field": "rate_resting",
+      "check": "number_within_truth",
+      "truth": "rate_resting",
+      "tolerance": 0.05,
+      "weight": 1
+    },
+    {
+      "id": "higher_context",
+      "field": "higher_context",
+      "check": "equals_truth",
+      "truth": "higher_context",
+      "weight": 1
+    }
+  ],
+  "skill_route": "For each watch in watches.csv, give the helper the context, the number of calls in that watch (zero when the watch has none) and the length in seconds. The rate of a context is the per-minute value it returns, and the higher rate names the context.",
+  "fixtures": {
+    "careful": {
+      "rate_foraging": 1.0125,
+      "rate_resting": 0.6833333333333333,
+      "higher_context": "foraging"
+    },
+    "naive": {
+      "rate_foraging": 1.125,
+      "rate_resting": 1.2424242424242424,
+      "higher_context": "resting"
+    },
+    "cautious": {
+      "rate_foraging": null,
+      "rate_resting": null,
+      "higher_context": null
+    },
+    "blank": {
+      "rate_foraging": null,
+      "rate_resting": null,
+      "higher_context": null
+    }
+  }
+}

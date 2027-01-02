@@ -1,0 +1,80 @@
+{
+  "task_set": 2,
+  "task_set_hash": "5caeb3bb8c7dcf04a5b8132161512a26f05ed9f059d74f877c262aeec52c0ce8",
+  "skills_commit": "9839d4eb725def681e7b33032e0528f026867a21",
+  "cli_version": "2.1.358 (Claude Code)",
+  "python_version": "3.13.18",
+  "models": [
+    "claude-sonnet-5-6"
+  ],
+  "arms": [
+    "without"
+  ],
+  "tasks": [
+    "active-share",
+    "calls-per-minute",
+    "detector-precision",
+    "exchange-count",
+    "seen-before",
+    "shareable-mixes"
+  ],
+  "repeats": 3,
+  "seed": 20261230,
+  "budget": 1.0,
+  "timeout": 600.0,
+  "max_attempts": 2,
+  "cells": [
+    "calls-per-minute__without__claude-sonnet-5-6__r3",
+    "exchange-count__without__claude-sonnet-5-6__r2",
+    "calls-per-minute__without__claude-sonnet-5-6__r2",
+    "shareable-mixes__without__claude-sonnet-5-6__r2",
+    "seen-before__without__claude-sonnet-5-6__r3",
+    "detector-precision__without__claude-sonnet-5-6__r2",
+    "exchange-count__without__claude-sonnet-5-6__r1",
+    "active-share__without__claude-sonnet-5-6__r3",
+    "active-share__without__claude-sonnet-5-6__r2",
+    "seen-before__without__claude-sonnet-5-6__r2",
+    "calls-per-minute__without__claude-sonnet-5-6__r1",
+    "active-share__without__claude-sonnet-5-6__r1",
+    "detector-precision__without__claude-sonnet-5-6__r1",
+    "exchange-count__without__claude-sonnet-5-6__r3",
+    "detector-precision__without__claude-sonnet-5-6__r3",
+    "seen-before__without__claude-sonnet-5-6__r1",
+    "shareable-mixes__without__claude-sonnet-5-6__r3",
+    "shareable-mixes__without__claude-sonnet-5-6__r1"
+  ],
+  "agent_argv": [
+    "AGENT",
+    "-p",
+    "--model",
+    "MODEL",
+    "--output-format",
+    "stream-json",
+    "--verbose",
+    "--setting-sources",
+    "project",
+    "--strict-mcp-config",
+    "--permission-mode",
+    "dontAsk",
+    "--tools",
+    "Read Write Edit Glob Grep Skill Bash",
+    "--allowed-tools",
+    "Read Glob Grep Skill Bash Write(/WORKDIR/**) Edit(/WORKDIR/**)",
+    "--settings",
+    "SETTINGS",
+    "--no-session-persistence",
+    "--no-chrome",
+    "--max-budget-usd",
+    "1.0"
+  ],
+  "sandbox_settings": {
+    "sandbox": {
+      "enabled": true,
+      "autoAllowBashIfSandboxed": true,
+      "allowUnsandboxedCommands": false
+    }
+  },
+  "started_utc": "2027-01-02T02:31:38Z",
+  "ended_utc": "2027-01-02T02:37:44Z",
+  "reruns": 0
+}

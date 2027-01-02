@@ -1298,6 +1298,14 @@ class TestRareTypeCleanTaskProperties(unittest.TestCase):
 
 
 class TestTaskSetHash(unittest.TestCase):
+    def test_task_set_hash_matches_the_set_1_measurement(self):
+        # Pinned at the set-1 measurement. Derived from that record, not from
+        # a fresh print of task_set_hash.
+        self.assertEqual(
+            generate.task_set_hash(ROOT),
+            "914b66951fbb21cff4a9c2df0d4a181ae4522771006d21bf607423ae5dfbf7dd",
+        )
+
     def test_task_set_hash_format_stability_and_framing(self):
         h1 = generate.task_set_hash(ROOT)
         h2 = generate.task_set_hash(ROOT)
