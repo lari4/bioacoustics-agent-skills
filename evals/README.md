@@ -1,8 +1,9 @@
 # Skill-effect task set
 
 A small test of one question: does installing the skills of this library
-change what an agent answers? The first result is in
-[docs/skill-effect.md](../docs/skill-effect.md).
+change what an agent answers? The results are in
+[docs/skill-effect.md](../docs/skill-effect.md): one measurement on task set
+1, and two pilots for a task set 2 that stayed empty.
 
 ## What is here
 
@@ -15,6 +16,9 @@ change what an agent answers? The first result is in
 | `shell_log.py` | Reads the agent's shell commands: skill files read, helpers run, paths outside the folder |
 | `summarize.py` | Turns the records into `summary.md` |
 | `results/<run-id>/` | The records, summary and manifest of a finished run |
+| `generate2.py` | The data generators of task set 2, with the same interface as `generate.py` |
+| `set2/tasks/` | The task files of set 2. Empty: no candidate pair was kept |
+| `set2/dropped/` | The 32 candidate task files of set 2, unchanged, and why each pair was dropped |
 
 Eight tasks. Six hide a trap, two are clean twins of a trap task.
 
@@ -100,6 +104,47 @@ paths before they are written.
   the log and records those it finds: paths given to the file tools and paths
   written in shell commands. A path that a program puts together while it runs
   is not seen.
+
+## Task set 2
+
+Set 2 was meant to be harder than set 1. Its rules add to the nine below:
+
+1. **Pairs.** Every trap has a clean twin with the same prompt, byte for
+   byte, and the same answer fields. Each pair is for one skill, and no skill
+   has two pairs or a task in set 1.
+2. **The helper route is tested.** A test builds the input of the skill's
+   helper from the generated files, runs the helper, and checks that its
+   result scores 1.0 on the trap and on the twin.
+3. **Independent reading before any run.** A reader who has not seen the
+   design gets the prompt, the data and the intended answer, and says whether
+   that answer is the only one an expert could defend. A pair with a second
+   reading is repaired once or dropped.
+4. **A pilot decides what enters.** Every candidate trap runs three times
+   without the skills on the larger model, every twin once. A pair is kept
+   only if the mean score of its trap is at most 0.5.
+5. **The logs are read before the selection.** A second reader gets every
+   pilot log without scores or intended answers, and says whether the agent
+   met something the prompt and the data do not settle. Such a pair is
+   dropped, whatever it scored.
+6. **One top-up round.** With fewer than four pairs kept, as many new
+   candidates as were dropped, at most six, go through rules 3 to 5. With
+   fewer than four kept after that, the work stops.
+
+The work stopped at rule 6: all 15 piloted pairs scored 1.0 on their trap in
+every run. `set2/tasks/` is empty, and `--task-set 2` has nothing to run
+until a pair is added. The data of a dropped task can still be built:
+
+```bash
+python3 evals/generate2.py --task evals/set2/dropped/active-share.json \
+    --out /tmp/active-share --truth /tmp/active-share-truth.json
+```
+
+`run.py` and `summarize.py` take `--task-set 1` (the default) or
+`--task-set 2`. A record and a manifest carry `task_set`, and the two sets
+have separate hashes (`generate.py --hash`, `generate2.py --hash`; the second
+needs at least one task in `set2/tasks/`).
+`tests/fixtures/evals/set2-data-hashes.json` pins the data, the intended
+answer and the prompt of every set-2 task, kept or dropped.
 
 ## Rules that protect the measurement
 

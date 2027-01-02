@@ -17,7 +17,17 @@ folder.
 | `species-mean` | after the pilot | No room: 1.0 in 3 of 3 runs. |
 | `transition-rate` | after the pilot | No room: 1.0 in 3 of 3 runs. |
 | `label-agreement` | after the pilot | No room: 1.0 in 3 of 3 runs. |
+| `active-share` | after the top-up pilot, 2027-01-02 | No room: 1.0 in 3 of 3 runs. |
+| `calls-per-minute` | after the top-up pilot | No room: 1.0 in 3 of 3 runs. Also a defect at the log reading: every watch with calls has the same number of calls whatever its length, and the silent watches are all 7 or 8 minutes long. Two trap runs flagged the files as implausible, and the twin run declined both rates for that reason (0.33). |
+| `exchange-count` | after the top-up pilot | No room: 1.0 in 3 of 3 runs. |
+| `detector-precision` | after the top-up pilot | No room: 1.0 in 3 of 3 runs. Also a defect at the log reading: the false detections sit in one block after the last reference event of every recording, and all four runs asked whether the reference stops early. |
+| `seen-before` | after the top-up pilot | No room: 1.0 in 3 of 3 runs. |
+| `shareable-mixes` | after the top-up pilot | No room: 1.0 in 3 of 3 runs. |
 
 Every twin moved with its trap. All nine twins scored 1.0 in the pilot.
 Pilot records: `evals/results/20270102-pilot2-traps/` and
 `evals/results/20270102-pilot2-twins/`.
+Top-up pilot records: `evals/results/20270102-pilot2b-traps/` and
+`evals/results/20270102-pilot2b-twins/`. Five of its six twins scored 1.0.
+
+No candidate pair of set 2 was kept: `evals/set2/tasks/` is empty.

@@ -5349,6 +5349,9 @@ class TestDetectorPrecisionPair(unittest.TestCase):
 
 def _task_params(task_id):
     path = ROOT / "evals" / "set2" / "tasks" / f"{task_id}.json"
+    if not path.exists():
+        # A dropped pair keeps its tests, so its reason stays checkable.
+        path = ROOT / "evals" / "set2" / "dropped" / f"{task_id}.json"
     return copy.deepcopy(score.load_task(path)["generator"]["params"])
 
 

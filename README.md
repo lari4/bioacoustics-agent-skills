@@ -187,8 +187,10 @@ independent labeled data from the target species and recording conditions.
 Whether the skills change what an agent answers is a separate question. A
 [first measurement](docs/skill-effect.md) on eight small tasks could not show
 a difference: the agent without the skills already avoided five of the six
-planted traps. The [task set](evals/README.md) is in the repository so that
-harder tasks can be added and the run repeated.
+planted traps. A second attempt wrote 15 harder pairs of tasks and piloted
+them without the skills; the agent solved every one, so none entered a set
+and nothing was measured. The [task sets](evals/README.md) and all records
+are in the repository.
 
 ## Origin and rights
 

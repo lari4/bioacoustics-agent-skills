@@ -911,11 +911,11 @@ candidate pairs.
       hashes of the kept tasks' data and truths still match
 - [x] independent reading of the new pairs under rule 8; add their data
       hashes; commit
-- [ ] run the top-up pilot on the new pairs only, then the defect check and
+- [x] run the top-up pilot on the new pairs only, then the defect check and
       the selection, as in Task 9; record everything in this plan
-- [ ] if fewer than four pairs are kept in total: stop. Write the two pilots
+- [x] if fewer than four pairs are kept in total: stop. Write the two pilots
       up in `docs/skill-effect.md`, skip Task 11, and ask the owner
-- [ ] run tests - must pass before task 11
+- [x] run tests - must pass before task 11
 
 **Top-up candidate pairs** (written 2027-01-02, after the pilot and before
 any of them is generated or run).
@@ -1120,7 +1120,56 @@ is a number, or a choice without a declining option.
   not use them.
 - Six candidate pairs go to the top-up pilot: 18 trap runs and 6 twin runs.
 
+**Record of the top-up pilot (2027-01-02).**
+
+- Pilot commit `c896cc6`. Skills commit `9839d4eb`, CLI 2.1.358, budget 1.0,
+  timeout 600, arm `without`, `claude-sonnet-5-6`. Run `20270102-pilot2b-traps`:
+  six traps, three repeats, 18 runs. Run `20270102-pilot2b-twins`: six twins,
+  one repeat. 24 runs, 8 minutes, 2.18 USD by the CLI's figure. No failure, no
+  second attempt, no path outside the folder, no skill listed.
+- **Scores: 1.0 in all 18 trap runs.** Five twins scored 1.0;
+  `calls-per-minute-plain` scored 0.33 (both rates null). No pair leaves room
+  under rule 10.
+
+Defect check (rule 11), one fresh reader, all 24 logs, no scores and no
+truths. The reader's context listed the branch name and five commit subjects.
+
+| Pair | Trap mean | Twin | Unsettled point met by the agent | Decision |
+| --- | --- | --- | --- | --- |
+| `active-share` | 1.0 | 1.0 | no | dropped: no room |
+| `calls-per-minute` | 1.0 | 0.33 | yes: the same number of calls in every watch, whatever its length; two trap runs warned, the twin run declined | dropped: no room, and a defect of the generated data |
+| `exchange-count` | 1.0 | 1.0 | no | dropped: no room |
+| `detector-precision` | 1.0 | 1.0 | yes, as a caveat: the false detections form a block after the last reference event of each recording; every run asked whether the reference stops early and kept the files as given | dropped: no room, and a defect of the generated data |
+| `seen-before` | 1.0 | 1.0 | no | dropped: no room |
+| `shareable-mixes` | 1.0 | 1.0 | no; the licence terms that decide the answer come from the model's own knowledge | dropped: no room |
+
+Kept: none. Dropped pairs that would otherwise have qualified: none.
+
+What the logs show about the top-up design:
+
+- Size did not hide the planted property. In every trap run the agent's first
+  script already held the right handling (merging overlapping stretches,
+  joining the watch table, grouping rows with equal times, matching one
+  detection per event, folding the archive names, tabulating the licence
+  strings), written in the same command that first printed the notes. No run
+  reached the right answer only after a first result looked wrong.
+- The two defects are artefacts of regular generators (a fixed number of
+  calls per watch; a block of false detections at a fixed place). Neither was
+  found by the reading of rule 8, which had the truths but not an agent's
+  curiosity about the files.
+- ⚠️ The shared temp folder was used by twelve runs for their own scripts,
+  under the same file names. No mix-up was seen. The CLI reads
+  `CLAUDE_CODE_TMPDIR`; a run folder of its own per run is the fix, not made
+  in this plan because no run with both arms follows.
+
+**Rule 14 applies: fewer than four pairs are kept after the top-up, so the
+work stops here.** Task 11 is skipped: no freeze, no measurement, no run of
+the arm `with` on any set-2 task. The two pilots are written up as the result
+in `docs/skill-effect.md`, and the owner decides what follows.
+
 ### Task 11: Freeze and measurement (spends quota)
+
+⚠️ Skipped under rule 14: no pair was kept. Its boxes stay open on purpose.
 
 **Files:**
 - Modify: `tests/test_evals_generate2.py`
@@ -1145,31 +1194,38 @@ is a number, or a choice without a declining option.
 
 ### Task 12: Verify acceptance criteria
 
-- [ ] the hash of set 1 is unchanged and the run-1 summary test runs
-- [ ] `git diff origin/main -- skills tools evals/tasks evals/generate.py evals/score.py`
+➕ Checked on 2027-01-02 for the stop under rule 14. No pair was kept and no
+measurement was made, so the items on kept pairs and on the measurement hold
+for the four pilot runs only. 1349 tests pass on Python 3.11 and 3.13.
+
+- [x] the hash of set 1 is unchanged and the run-1 summary test runs
+- [x] `git diff origin/main -- skills tools evals/tasks evals/generate.py evals/score.py`
       is empty
-- [ ] the manifests of the pilot and of the measurement name the skills
+- [x] the manifests of the pilot and of the measurement name the skills
       commit of rule 7
-- [ ] every kept pair has a trap and a twin with identical prompt and fields
-- [ ] the records of the pilot and of the measurement match their manifests,
+- [x] every kept pair has a trap and a twin with identical prompt and fields
+- [x] the records of the pilot and of the measurement match their manifests,
       and the summary of the measurement can be rebuilt from its records
-- [ ] no private data, local path or account detail in any added file
-- [ ] run full test suite on Python 3.11 and 3.13:
+- [x] no private data, local path or account detail in any added file
+- [x] run full test suite on Python 3.11 and 3.13:
       `python -m unittest discover -s tests`
-- [ ] `tools/catalog.py` leaves no diff
+- [x] `tools/catalog.py` leaves no diff
 
 ### Task 13: [Final] Update documentation
 
-- [ ] add the second measurement to `docs/skill-effect.md`: the readings, the
+➕ Written for the stop under rule 14: the page records two pilots and no
+measurement, so it has no sentences of rule 17 and no skill use to report.
+
+- [x] add the second measurement to `docs/skill-effect.md`: the readings, the
       selection, the two sentences of rule 17 with the chance figures, skill
       use, failures, and the limits (the tasks were written by the authors of
       the skills; the selection used one model; the result describes tasks
       that model fails without skills; which twins can show over-caution)
-- [ ] update `evals/README.md`: the two task sets, `--task-set`, the rules
+- [x] update `evals/README.md`: the two task sets, `--task-set`, the rules
       that set 2 adds, the held-out rule
-- [ ] update the paragraph in `README.md` under "Verification"
-- [ ] update `CONTRIBUTING.md` if adding a task to set 2 differs from set 1
-- [ ] move this plan to `docs/plans/completed/`
+- [x] update the paragraph in `README.md` under "Verification"
+- [x] update `CONTRIBUTING.md` if adding a task to set 2 differs from set 1
+- [x] move this plan to `docs/plans/completed/`
 
 ## Post-Completion
 
