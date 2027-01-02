@@ -806,6 +806,9 @@ changed. The readers did not get the tolerances.
 
 Nine candidate pairs go to the pilot: 27 trap runs and 9 twin runs.
 
+**Pilot commit:** `54fc6f2`. Task files, generators and scoring do not change
+after it (rule 8).
+
 ### Task 9: Pilot and selection (spends quota)
 
 **Files:**
