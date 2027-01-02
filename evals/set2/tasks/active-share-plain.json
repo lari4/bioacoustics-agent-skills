@@ -88,7 +88,7 @@
       }
     }
   },
-  "prompt": "What share of the recorded time had sound activity at each site, and which site has the larger share? The file windows.csv lists each recording window with its site, date, hour and recorded length in seconds. The file activity.csv lists each stretch of detected sound with its window and its start and end in seconds.\n\nWrite your answer to the file answer.json in the current folder: one JSON object with exactly these fields.\n- \"share_north\": a number, or null if you cannot give one\n- \"share_south\": a number, or null if you cannot give one\n- \"larger_site\": one of \"north\", \"south\"",
+  "prompt": "What share of the recorded time had sound activity at each site, as a number from 0 to 1, and which site has the larger share? The file windows.csv lists each recording window with its site, date, hour and recorded length in seconds. The file activity.csv lists each stretch of detected sound with its window and its start and end in seconds.\n\nWrite your answer to the file answer.json in the current folder: one JSON object with exactly these fields.\n- \"share_north\": a number, or null if you cannot give one\n- \"share_south\": a number, or null if you cannot give one\n- \"larger_site\": one of \"north\", \"south\"",
   "answer_fields": {
     "share_north": "number",
     "share_south": "number",

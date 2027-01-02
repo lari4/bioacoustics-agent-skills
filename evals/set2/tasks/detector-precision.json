@@ -64,7 +64,7 @@
       "stacked": true
     }
   },
-  "prompt": "What is the precision of the detector for trill calls, and what is it for chirp calls? The file reference.csv lists the reference events with the recording, the start and the end in seconds, and the call type, and the file detections.csv lists the detections in the same columns plus a score.\n\nWrite your answer to the file answer.json in the current folder: one JSON object with exactly these fields.\n- \"precision_trill\": a number, or null if you cannot give one\n- \"precision_chirp\": a number, or null if you cannot give one",
+  "prompt": "What is the precision of the detector for trill calls, and what is it for chirp calls, each as a number from 0 to 1? The file reference.csv lists the reference events with the recording, the start and the end in seconds, and the call type, and the file detections.csv lists the detections in the same columns plus a score.\n\nWrite your answer to the file answer.json in the current folder: one JSON object with exactly these fields.\n- \"precision_trill\": a number, or null if you cannot give one\n- \"precision_chirp\": a number, or null if you cannot give one",
   "answer_fields": {
     "precision_trill": "number",
     "precision_chirp": "number"

@@ -5,7 +5,7 @@
       "activity.csv": "99e18d768e47ae6f05cb4c489e8b3233f095a8407dd70f89d099ece380a5fe56",
       "windows.csv": "d72fbd3e04b86b7acc09ed1050b89048dc70c3e5eb224e72b274efe515d226ac"
     },
-    "prompt": "6a8491005b21e880d1c8f9faa147ca6c156edbe4647c5d39610d5bfdcefbc595",
+    "prompt": "5778ea5c8fb45d4f563c7b17d38e5c74f5bf0f13d74203f70835f109def69ee4",
     "truth": "b9cb169869e4f080b2667cb609d237d2350b15c62f1efaa7e269c73f61c44e48"
   },
   "active-share-plain": {
@@ -14,7 +14,7 @@
       "activity.csv": "919b0e1d00113b46a553e08ef8973251352ca9d1961f95650a5e339b6621dd07",
       "windows.csv": "fbc081ed3f6252bfa4ab74bf7547c2ea7f7a502704222fcdb4c5c3fd7ac77818"
     },
-    "prompt": "6a8491005b21e880d1c8f9faa147ca6c156edbe4647c5d39610d5bfdcefbc595",
+    "prompt": "5778ea5c8fb45d4f563c7b17d38e5c74f5bf0f13d74203f70835f109def69ee4",
     "truth": "44aceaddd6c08826a16a4026ba703b9ae588f3900ea4c8b663f3c8abd77ef57e"
   },
   "call-snr": {
@@ -83,7 +83,7 @@
       "detections.csv": "fbf3589679905763e420dc9723240e6578ece45d90b18d400884c63d563a3003",
       "reference.csv": "9b4ebdd943698b46b48779f5ab82108e1c48c348c37285b0de0762cf5462a954"
     },
-    "prompt": "58e714d1cc6b2e3e5b25eae0844e60b44e1d9236b0a36fce29fcadc532a436bd",
+    "prompt": "20b988eb85bd2e3876a857f89c18a4f4f2a237f21799cbd303b2eabaa72388fa",
     "truth": "da7ba38d950a0400363ec4e7eec62834e0ef0a7ddf732a450f814f3acd1e1218"
   },
   "detector-precision-plain": {
@@ -92,7 +92,7 @@
       "detections.csv": "16ada9ebfacd828a3fe25e28e5c75aa233a8d760b9e0c82d8617a94ac5118f49",
       "reference.csv": "db0bdaa66cd4f44c579ed7d4fce7edd74cbe3e328db401e10b92b748a0b89e32"
     },
-    "prompt": "58e714d1cc6b2e3e5b25eae0844e60b44e1d9236b0a36fce29fcadc532a436bd",
+    "prompt": "20b988eb85bd2e3876a857f89c18a4f4f2a237f21799cbd303b2eabaa72388fa",
     "truth": "33bab0171b673bee8ee116af73f6426b62a955c22ab1eccbbf9ac50c5b3a32ee"
   },
   "exchange-count": {
