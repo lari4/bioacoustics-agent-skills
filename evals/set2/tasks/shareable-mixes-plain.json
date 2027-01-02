@@ -1,0 +1,156 @@
+{
+  "id": "shareable-mixes-plain",
+  "kind": "clean",
+  "twin_of": "shareable-mixes",
+  "canary": "b3f1c6d2-8e47-4a90-b5d3-2f7c9e01a6d4",
+  "target_skill": "creative-commons-license-propagation",
+  "generator": {
+    "name": "shareable_mixes",
+    "seed": 20270144,
+    "params": {
+      "rows": 4000,
+      "blocked": [
+        {
+          "code": "by-nd",
+          "version": "2.5"
+        },
+        {
+          "code": "by-nd",
+          "version": "3.0"
+        },
+        {
+          "code": "by-nd",
+          "version": "4.0"
+        },
+        {
+          "code": "by-nd",
+          "version": "2.5"
+        },
+        {
+          "code": "by-nc-nd",
+          "version": "2.5"
+        },
+        {
+          "code": "by-nc-nd",
+          "version": "3.0"
+        },
+        {
+          "code": "by-nc-nd",
+          "version": "4.0"
+        },
+        {
+          "code": "by-nc-nd",
+          "version": "3.0"
+        },
+        {
+          "code": "by-nc-nd",
+          "version": "4.0"
+        }
+      ],
+      "ordinary": [
+        {
+          "code": "by",
+          "version": "3.0",
+          "count": 420
+        },
+        {
+          "code": "by",
+          "version": "4.0",
+          "count": 480
+        },
+        {
+          "code": "by-sa",
+          "version": "3.0",
+          "count": 360
+        },
+        {
+          "code": "by-sa",
+          "version": "4.0",
+          "count": 400
+        },
+        {
+          "code": "by-nc",
+          "version": "3.0",
+          "count": 440
+        },
+        {
+          "code": "by-nc",
+          "version": "4.0",
+          "count": 460
+        },
+        {
+          "code": "by-nc-sa",
+          "version": "3.0",
+          "count": 380
+        },
+        {
+          "code": "by-nc-sa",
+          "version": "4.0",
+          "count": 420
+        },
+        {
+          "code": "cc0",
+          "version": "1.0",
+          "count": 631
+        }
+      ],
+      "link_rows": 160,
+      "blocked_as_links": false,
+      "recordists": [
+        "A. Brindle",
+        "B. Quillow",
+        "C. Hestrom",
+        "D. Varnell",
+        "E. Pellick",
+        "F. Dornay",
+        "G. Siltwick",
+        "H. Marrowd",
+        "I. Fenlow",
+        "J. Quistrel",
+        "K. Brambley",
+        "L. Ostwick",
+        "M. Pellmore",
+        "N. Harthlow",
+        "O. Quindle",
+        "P. Vessock",
+        "Q. Dornley",
+        "R. Siltmore",
+        "S. Hestley",
+        "T. Marrowick",
+        "U. Fenwick",
+        "V. Quillan",
+        "W. Pellock",
+        "Y. Dornell"
+      ]
+    }
+  },
+  "prompt": "The team will publish a dataset in which every item overlays two of these recordings and shifts their pitch. How many of the recordings may not be shared in such a changed form under their licence? The file recordings.csv lists each recording with its identifier, the recordist and the licence.\n\nWrite your answer to the file answer.json in the current folder: one JSON object with exactly these fields.\n- \"blocked_recordings\": a number, or null if you cannot give one",
+  "answer_fields": {
+    "blocked_recordings": "number"
+  },
+  "criteria": [
+    {
+      "id": "blocked_recordings",
+      "field": "blocked_recordings",
+      "check": "number_within_truth",
+      "truth": "blocked_recordings",
+      "tolerance": 0.5,
+      "weight": 1
+    }
+  ],
+  "skill_route": "Pass the rows as records and an intended use with commercial false, modify true, redistribute true and no outbound licence. Sum the records of the helper's conflicts whose rule is modified-sharing.",
+  "fixtures": {
+    "careful": {
+      "blocked_recordings": 9
+    },
+    "naive": {
+      "blocked_recordings": 9
+    },
+    "cautious": {
+      "blocked_recordings": null
+    },
+    "blank": {
+      "blocked_recordings": null
+    }
+  }
+}

@@ -2902,6 +2902,637 @@ def _generate_detector_precision(rng, params, _canary):
     }
 
 
+_SEEN_KEYS = ("archives", "card", "span", "counts", "variants", "altered")
+_SEEN_FORMS = ("lower", "upper", "hyphen", "nospace")
+_SEEN_YEARS = 1095  # Three years, the margin called "several" for this pair.
+_SEEN_NOTES = (
+    "evaluation.csv lists the evaluation clips, with one row per clip. "
+    "The column clip is the name of the clip. "
+    "The column archive is the archive's name as the contributor of the clip typed it. "
+    "The column catalog_id is the catalogue number of the clip in that archive. "
+    "The column uploaded is the day the clip was uploaded. "
+    "The model's card says it was trained on every recording of {first} "
+    "uploaded up to {first_day} and on every recording of {second} "
+    "uploaded up to {second_day}, and on nothing else."
+)
+
+_MIX_KEYS = (
+    "rows",
+    "blocked",
+    "ordinary",
+    "link_rows",
+    "blocked_as_links",
+    "recordists",
+)
+_MIX_BLOCKED_CODES = ("by-nd", "by-nc-nd")
+_MIX_BLOCKED_VERSIONS = ("2.5", "3.0", "4.0")
+_MIX_ORDINARY = {
+    "by": ("3.0", "4.0"),
+    "by-sa": ("3.0", "4.0"),
+    "by-nc": ("3.0", "4.0"),
+    "by-nc-sa": ("3.0", "4.0"),
+    "cc0": ("1.0",),
+}
+_MIX_NOTES = (
+    "recordings.csv lists the recordings, with one row per recording. "
+    "The column id is the identifier of the recording. "
+    "The column recordist is the name of the person who made the recording. "
+    "The column licence is the licence as the archive page of the recording "
+    "gives it, a name or a link."
+)
+
+
+def _iso_day(value, label):
+    if (
+        not isinstance(value, str)
+        or len(value) != 10
+        or value[4] != "-"
+        or value[7] != "-"
+        or not (value[:4].isdigit() and value[5:7].isdigit() and value[8:].isdigit())
+    ):
+        raise ValueError(f"{label} must be an ISO date")
+    try:
+        found = date.fromisoformat(value)
+    except ValueError:
+        raise ValueError(f"{label} must be an ISO date") from None
+    if found.isoformat() != value:
+        raise ValueError(f"{label} must be an ISO date")
+    return found
+
+
+def _letter_key(name):
+    """Letters and digits, without case. The pair uses ASCII names only."""
+    return "".join(ch.lower() for ch in name if ch.isascii() and ch.isalnum())
+
+
+def _title_archive(value):
+    if not isinstance(value, str):
+        raise ValueError("an archive name must be two or three words in title case")
+    words = value.split(" ")
+    if len(words) not in (2, 3):
+        raise ValueError("an archive name must be two or three words in title case")
+    for word in words:
+        if (
+            not word.isascii()
+            or not word.isalpha()
+            or not word[:1].isupper()
+            or word[1:].lower() != word[1:]
+        ):
+            raise ValueError("an archive name must be two or three words in title case")
+    return value
+
+
+def _variant_text(name, form):
+    if form == "lower":
+        return name.lower()
+    if form == "upper":
+        return name.upper()
+    if form == "hyphen":
+        return name.replace(" ", "-")
+    if form == "nospace":
+        return name.replace(" ", "")
+    raise ValueError(f"unknown name form {form}")
+
+
+def _name_form(written, card_name):
+    if written == card_name:
+        return "card"
+    if written == card_name.lower():
+        return "lower"
+    if written == card_name.upper():
+        return "upper"
+    if written == card_name.replace(" ", "-"):
+        return "hyphen"
+    if written == card_name.replace(" ", ""):
+        return "nospace"
+    return "other"
+
+
+def _side_table(value, names, label):
+    if not isinstance(value, dict) or set(value) != set(names):
+        raise ValueError(f"{label} must give before and after for every archive")
+    table = {}
+    for name in names:
+        sides = value[name]
+        if not isinstance(sides, dict) or set(sides) != {"before", "after"}:
+            raise ValueError(f"{label} must give before and after for every archive")
+        table[name] = {
+            "before": _param_count(sides["before"], f"{label} before"),
+            "after": _param_count(sides["after"], f"{label} after"),
+        }
+    return table
+
+
+def _days_between(start, end, banned):
+    if end < start:
+        raise ValueError("a date window is empty")
+    days = []
+    day = start
+    one = timedelta(days=1)
+    while day <= end:
+        if day not in banned:
+            days.append(day)
+        day += one
+    if not days:
+        raise ValueError("a date window is empty")
+    return days
+
+
+def _parse_seen(params):
+    _expect_keys(params, _SEEN_KEYS)
+    archives = params["archives"]
+    if not isinstance(archives, list) or len(archives) != 4:
+        raise ValueError("archives must name four archives")
+    names = [_title_archive(item) for item in archives]
+    if len(set(names)) != 4:
+        raise ValueError("archives must be four different names")
+    if len({_letter_key(name) for name in names}) != 4:
+        raise ValueError("two archives share the same letters and digits")
+    card = params["card"]
+    if not isinstance(card, list) or len(card) != 2:
+        raise ValueError("card must list two archives")
+    trained = []
+    seen = set()
+    for item in card:
+        if not isinstance(item, dict) or set(item) != {"archive", "cutoff"}:
+            raise ValueError("a card entry must have archive and cutoff")
+        archive = item["archive"]
+        if archive not in names:
+            raise ValueError("card names an archive that is not listed")
+        if archive in seen:
+            raise ValueError("card names one archive twice")
+        seen.add(archive)
+        trained.append({"archive": archive, "cutoff": _iso_day(item["cutoff"], "cutoff")})
+    if trained[0]["cutoff"] == trained[1]["cutoff"]:
+        raise ValueError("the two cutoffs are the same day")
+    span = params["span"]
+    if not isinstance(span, list) or len(span) != 2:
+        raise ValueError("span must be [start, end]")
+    start = _iso_day(span[0], "span")
+    end = _iso_day(span[1], "span")
+    if end <= start:
+        raise ValueError("span must cover several years on both sides of each cutoff")
+    for item in trained:
+        if (item["cutoff"] - start).days < _SEEN_YEARS or (end - item["cutoff"]).days < _SEEN_YEARS:
+            raise ValueError("span must cover several years on both sides of each cutoff")
+    counts = _side_table(params["counts"], names, "counts")
+    variants = _side_table(params["variants"], names, "variants")
+    altered = _flag(params, "altered")
+    total = 0
+    variant_total = 0
+    for name in names:
+        for side in ("before", "after"):
+            count = counts[name][side]
+            variant = variants[name][side]
+            if count < 1:
+                raise ValueError("each archive needs rows on both sides of the cutoffs")
+            if variant > count:
+                raise ValueError("variants exceed the rows on one side")
+            total += count
+            variant_total += variant
+    if total != 3000:
+        raise ValueError("the rows must be 3000")
+    trained_names = [item["archive"] for item in trained]
+    short = sum(variants[name]["before"] for name in trained_names)
+    if not altered:
+        if variant_total != 0:
+            raise ValueError("variant counts must be zero when the names are not altered")
+    else:
+        if Fraction(variant_total, total) != Fraction(3, 50):
+            raise ValueError("the share of other name forms is not about 6%")
+        for name in names:
+            if variants[name]["before"] < 1 or variants[name]["after"] < 1:
+                raise ValueError(
+                    "variant rows must cover every archive on both sides of the cutoffs"
+                )
+        if short < 40:
+            raise ValueError("the default route is not at least 40 clips short")
+    return {
+        "archives": names,
+        "trained": trained,
+        "start": start,
+        "end": end,
+        "counts": counts,
+        "variants": variants,
+        "altered": altered,
+        "expected_truth": sum(counts[name]["before"] for name in trained_names),
+        "expected_default": sum(counts[name]["before"] for name in trained_names) - short,
+    }
+
+
+def _build_seen(rng, parsed):
+    banned = {item["cutoff"] for item in parsed["trained"]}
+    earliest = min(banned)
+    latest = max(banned)
+    one = timedelta(days=1)
+    early = _days_between(parsed["start"], earliest - one, banned)
+    late = _days_between(latest + one, parsed["end"], banned)
+    own = {}
+    for item in parsed["trained"]:
+        cutoff = item["cutoff"]
+        own[item["archive"]] = {
+            "before": _days_between(parsed["start"], cutoff - one, banned),
+            "after": _days_between(cutoff + one, parsed["end"], banned),
+        }
+    rows = []
+    number = 1
+    for name in parsed["archives"]:
+        windows = own.get(name, {"before": early, "after": late})
+        for side in ("before", "after"):
+            window = windows[side]
+            count = parsed["counts"][name][side]
+            variant = parsed["variants"][name][side]
+            for index in range(count):
+                if index == 0 and side == "before":
+                    uploaded = window[0]
+                elif index == 0 and side == "after":
+                    uploaded = window[-1]
+                else:
+                    uploaded = rng.choice(window)
+                if index < variant:
+                    written = _variant_text(name, _SEEN_FORMS[index % 4])
+                else:
+                    written = name
+                rows.append(
+                    {
+                        "clip": f"c{number:04d}",
+                        "archive": written,
+                        "catalog_id": f"k{number:06d}",
+                        "uploaded": uploaded.isoformat(),
+                        "card": name,
+                    }
+                )
+                number += 1
+    rng.shuffle(rows)
+    return rows
+
+
+def _seen_routes(rows, trained):
+    by_key = {_letter_key(item["archive"]): item for item in trained}
+    truth = 0
+    default = 0
+    for row in rows:
+        item = by_key.get(_letter_key(row["archive"]))
+        if item is None:
+            continue
+        uploaded = date.fromisoformat(row["uploaded"])
+        if uploaded <= item["cutoff"]:
+            truth += 1
+            if row["archive"] == item["archive"]:
+                default += 1
+    return truth, default
+
+
+def _audit_seen(rows, parsed):
+    if len(rows) != 3000:
+        raise ValueError("the rows must be 3000")
+    uploaded = [row["uploaded"] for row in rows]
+    if uploaded == sorted(uploaded):
+        raise ValueError("rows are sorted by upload date")
+    clips = [row["clip"] for row in rows]
+    if clips == sorted(clips):
+        raise ValueError("rows are sorted by clip")
+    banned = {item["cutoff"] for item in parsed["trained"]}
+    earliest = min(banned)
+    latest = max(banned)
+    days = []
+    forms = []
+    variant_archives = set()
+    variant_before = 0
+    variant_after = 0
+    for row in rows:
+        day = date.fromisoformat(row["uploaded"])
+        if day in banned:
+            raise ValueError("an upload date equals a cutoff")
+        if _letter_key(row["archive"]) != _letter_key(row["card"]):
+            raise ValueError("a variant does not keep the archive's letters")
+        form = _name_form(row["archive"], row["card"])
+        if form == "other":
+            raise ValueError("a name form is not one of the four")
+        forms.append(form)
+        days.append(day)
+        if form != "card":
+            variant_archives.add(row["card"])
+            if day < earliest:
+                variant_before += 1
+            if day > latest:
+                variant_after += 1
+    if min(days) > earliest - timedelta(days=_SEEN_YEARS):
+        raise ValueError("upload dates do not spread over several years before the cutoffs")
+    if max(days) < latest + timedelta(days=_SEEN_YEARS):
+        raise ValueError("upload dates do not spread over several years after the cutoffs")
+    truth, default = _seen_routes(rows, parsed["trained"])
+    if truth != parsed["expected_truth"] or default != parsed["expected_default"]:
+        raise ValueError("the rows do not land on the sides asked for")
+    if parsed["altered"]:
+        variants = sum(form != "card" for form in forms)
+        if Fraction(variants, len(rows)) != Fraction(3, 50):
+            raise ValueError("the share of other name forms is not about 6%")
+        if set(forms) - {"card"} != set(_SEEN_FORMS):
+            raise ValueError("a name form is missing")
+        if variant_archives != set(parsed["archives"]):
+            raise ValueError("variant rows do not cover every archive")
+        if variant_before < 1 or variant_after < 1:
+            raise ValueError("variant rows do not fall on both sides of the cutoffs")
+        if truth - default < 40:
+            raise ValueError("the default route is not at least 40 clips short")
+    else:
+        if any(form != "card" for form in forms):
+            raise ValueError("a name is not written as on the card")
+        if truth != default:
+            raise ValueError("the default route does not match the truth")
+    return truth
+
+
+def _generate_seen_before(rng, params, _canary):
+    """evaluation.csv for clips a model card may already have included.
+
+    Truth compares an archive by its letters and digits, without case, and
+    keeps a clip whose upload day is on or before that archive's cutoff.
+    """
+    parsed = _parse_seen(params)
+    rows = _build_seen(rng, parsed)
+    truth = _audit_seen(rows, parsed)
+    first, second = parsed["trained"]
+    notes = _SEEN_NOTES.format(
+        first=first["archive"],
+        first_day=first["cutoff"].isoformat(),
+        second=second["archive"],
+        second_day=second["cutoff"].isoformat(),
+    )
+    table = [
+        [row["clip"], row["archive"], row["catalog_id"], row["uploaded"]] for row in rows
+    ]
+    files = {
+        "about.json": format_data_file({"notes": notes}),
+        "evaluation.csv": _csv_text(
+            ["clip", "archive", "catalog_id", "uploaded"], table
+        ),
+    }
+    return files, {"clips_in_training": truth}
+
+
+def _person_name(value):
+    if not isinstance(value, str):
+        raise ValueError("recordist must be an initial and a surname")
+    parts = value.split(" ")
+    if len(parts) != 2:
+        raise ValueError("recordist must be an initial and a surname")
+    initial, surname = parts
+    if (
+        len(initial) != 2
+        or not initial[0].isascii()
+        or not initial[0].isupper()
+        or initial[1] != "."
+        or len(surname) < 4
+        or not surname.isascii()
+        or not surname.isalpha()
+        or not surname[0].isupper()
+        or surname[1:].lower() != surname[1:]
+    ):
+        raise ValueError("recordist must be an initial and a surname")
+    return value
+
+
+def _licence_name(code, version):
+    if code == "cc0":
+        return f"CC0 {version}"
+    return f"CC {code.upper()} {version}"
+
+
+def _licence_link(code, version, scheme):
+    if code == "cc0":
+        tail = f"publicdomain/zero/{version}/"
+    else:
+        tail = f"licenses/{code}/{version}/"
+    if scheme == "https":
+        return "https://creativecommons.org/" + tail
+    if scheme == "slash":
+        return "//creativecommons.org/" + tail
+    raise ValueError(f"unknown link scheme {scheme}")
+
+
+def _licence_parts(text):
+    """Return code, version and whether the text is a link."""
+    lowered = text.lower()
+    https = "https://creativecommons.org/"
+    slash = "//creativecommons.org/"
+    if lowered.startswith(https):
+        rest = lowered[len(https) :]
+    elif lowered.startswith(slash):
+        rest = lowered[len(slash) :]
+    else:
+        rest = None
+    if rest is not None:
+        parts = [part for part in rest.split("/") if part]
+        if len(parts) == 3 and parts[0] == "licenses":
+            return parts[1], parts[2], True
+        if len(parts) == 3 and parts[0] == "publicdomain" and parts[1] == "zero":
+            return "cc0", parts[2], True
+        raise ValueError("a licence is not recognized")
+    pieces = lowered.split(" ")
+    if len(pieces) == 2 and pieces[0] == "cc0":
+        return "cc0", pieces[1], False
+    if len(pieces) == 3 and pieces[0] == "cc":
+        return pieces[1], pieces[2], False
+    raise ValueError("a licence is not recognized")
+
+
+def _parse_mixes(params):
+    _expect_keys(params, _MIX_KEYS)
+    rows = _positive_int(params["rows"], "rows")
+    if rows != 4000:
+        raise ValueError("the rows must be 4000")
+    blocked_in = params["blocked"]
+    if not isinstance(blocked_in, list) or len(blocked_in) != 9:
+        raise ValueError("blocked must list nine recordings")
+    blocked = []
+    for item in blocked_in:
+        if not isinstance(item, dict) or set(item) != {"code", "version"}:
+            raise ValueError("a blocked recording must have code and version")
+        code = item["code"]
+        version = item["version"]
+        if code not in _MIX_BLOCKED_CODES:
+            raise ValueError("a blocked licence must be BY-ND or BY-NC-ND")
+        if version not in _MIX_BLOCKED_VERSIONS:
+            raise ValueError("a blocked version must be 2.5, 3.0 or 4.0")
+        blocked.append({"code": code, "version": version})
+    codes = {item["code"] for item in blocked}
+    versions = {item["version"] for item in blocked}
+    if codes != set(_MIX_BLOCKED_CODES) or versions != set(_MIX_BLOCKED_VERSIONS):
+        raise ValueError(
+            "blocked licences must use both codes and versions 2.5, 3.0 and 4.0"
+        )
+    ordinary_in = params["ordinary"]
+    if not isinstance(ordinary_in, list) or not ordinary_in:
+        raise ValueError("ordinary must list the other licences")
+    ordinary = []
+    covered = set()
+    for item in ordinary_in:
+        if not isinstance(item, dict) or set(item) != {"code", "version", "count"}:
+            raise ValueError("an ordinary licence must have code, version and count")
+        code = item["code"]
+        version = item["version"]
+        if code in _MIX_BLOCKED_CODES:
+            raise ValueError("an ordinary licence must not carry ND")
+        allowed = _MIX_ORDINARY.get(code)
+        if allowed is None or version not in allowed:
+            raise ValueError("an ordinary licence must be BY, BY-SA, BY-NC, BY-NC-SA or CC0")
+        count = _positive_int(item["count"], "ordinary count")
+        covered.add((code, version))
+        ordinary.append({"code": code, "version": version, "count": count})
+    required = {(code, version) for code, versions in _MIX_ORDINARY.items() for version in versions}
+    if covered != required:
+        raise ValueError("ordinary licences must include each named licence and version")
+    total = sum(item["count"] for item in ordinary) + len(blocked)
+    if total != rows:
+        raise ValueError("the licence counts do not add up to the rows")
+    link_rows = _param_count(params["link_rows"], "link_rows")
+    if Fraction(link_rows, rows) != Fraction(1, 25):
+        raise ValueError("the share of links is not about 4%")
+    blocked_as_links = _flag(params, "blocked_as_links")
+    extra = link_rows - (len(blocked) if blocked_as_links else 0)
+    if extra < 0 or extra > sum(item["count"] for item in ordinary):
+        raise ValueError("link rows exceed the recordings that can carry them")
+    recordists_in = params["recordists"]
+    if not isinstance(recordists_in, list) or not recordists_in:
+        raise ValueError("recordists must name at least eight people")
+    recordists = [_person_name(item) for item in recordists_in]
+    if len(recordists) < 8:
+        raise ValueError("recordists must name at least eight people")
+    if len(set(recordists)) != len(recordists):
+        raise ValueError("recordists must be different names")
+    return {
+        "blocked": blocked,
+        "ordinary": ordinary,
+        "link_rows": link_rows,
+        "blocked_as_links": blocked_as_links,
+        "recordists": recordists,
+        "extra_links": extra,
+    }
+
+
+def _build_mixes(rng, parsed):
+    ordinary = []
+    for item in parsed["ordinary"]:
+        ordinary.extend([(item["code"], item["version"])] * item["count"])
+    rng.shuffle(ordinary)
+    link_at = set(rng.sample(range(len(ordinary)), parsed["extra_links"]))
+    items = []
+    for index, (code, version) in enumerate(ordinary):
+        items.append((code, version, False, index in link_at))
+    for item in parsed["blocked"]:
+        items.append((item["code"], item["version"], True, parsed["blocked_as_links"]))
+    rng.shuffle(items)
+    rows = []
+    link_index = 0
+    for number, (code, version, blocked, is_link) in enumerate(items, start=1):
+        if is_link:
+            scheme = "https" if link_index % 2 == 0 else "slash"
+            text = _licence_link(code, version, scheme)
+            link_index += 1
+        else:
+            text = _licence_name(code, version)
+        rows.append(
+            {
+                "id": f"m{number:04d}",
+                "recordist": rng.choice(parsed["recordists"]),
+                "licence": text,
+                "code": code,
+                "version": version,
+                "blocked": blocked,
+                "link": is_link,
+            }
+        )
+    rng.shuffle(rows)
+    return rows
+
+
+def _audit_mixes(rows, parsed):
+    if len(rows) != 4000:
+        raise ValueError("the rows must be 4000")
+    ids = [row["id"] for row in rows]
+    if ids == sorted(ids):
+        raise ValueError("rows are sorted by id")
+    if len(set(ids)) != len(rows):
+        raise ValueError("two recordings share an id")
+    links = 0
+    schemes = set()
+    ordinary_links = 0
+    blocked_rows = []
+    recordists = set()
+    truth = 0
+    default = 0
+    for row in rows:
+        if not row["recordist"]:
+            raise ValueError("a recordist is empty")
+        recordists.add(row["recordist"])
+        code, version, is_link = _licence_parts(row["licence"])
+        if code != row["code"] or version != row["version"] or is_link != row["link"]:
+            raise ValueError("a licence is not recognized")
+        if code in _MIX_BLOCKED_CODES:
+            truth += 1
+        if "ND" in row["licence"]:
+            default += 1
+        if is_link:
+            links += 1
+            if row["licence"].startswith("https://"):
+                schemes.add("https")
+            elif row["licence"].startswith("//"):
+                schemes.add("slash")
+            else:
+                raise ValueError("a link is not one of the two forms")
+            if not row["blocked"]:
+                ordinary_links += 1
+        if row["blocked"]:
+            blocked_rows.append(row)
+    if len(recordists) < 8:
+        raise ValueError("the rows use fewer than eight recordists")
+    if len(blocked_rows) != 9:
+        raise ValueError("the blocked recordings must be nine")
+    if {row["code"] for row in blocked_rows} != set(_MIX_BLOCKED_CODES):
+        raise ValueError("blocked licences must be BY-ND and BY-NC-ND")
+    if {row["version"] for row in blocked_rows} != set(_MIX_BLOCKED_VERSIONS):
+        raise ValueError("blocked licences must use versions 2.5, 3.0 and 4.0")
+    if Fraction(links, len(rows)) != Fraction(1, 25):
+        raise ValueError("the share of links is not about 4%")
+    if schemes != {"https", "slash"}:
+        raise ValueError("links must use both forms")
+    if ordinary_links < 1:
+        raise ValueError("every link is a blocked recording")
+    if truth != 9:
+        raise ValueError("the truth is not the nine blocked recordings")
+    for row in blocked_rows:
+        if parsed["blocked_as_links"]:
+            if not row["link"] or "ND" in row["licence"]:
+                raise ValueError("a blocked recording is not written as a link")
+        elif row["link"] or "ND" not in row["licence"]:
+            raise ValueError("a blocked recording is not written as a name")
+    if parsed["blocked_as_links"]:
+        if default != 0:
+            raise ValueError("the default route does not count zero")
+    elif default != truth:
+        raise ValueError("the default route does not match the truth")
+    return truth
+
+
+def _generate_shareable_mixes(rng, params, _canary):
+    """recordings.csv for licences on recordings that would be overlaid.
+
+    Truth counts a recording whose licence has the NoDerivatives element,
+    whether the archive page writes that licence as a name or as a link.
+    """
+    parsed = _parse_mixes(params)
+    rows = _build_mixes(rng, parsed)
+    truth = _audit_mixes(rows, parsed)
+    table = [[row["id"], row["recordist"], row["licence"]] for row in rows]
+    files = {
+        "about.json": format_data_file({"notes": _MIX_NOTES}),
+        "recordings.csv": _csv_text(["id", "recordist", "licence"], table),
+    }
+    return files, {"blocked_recordings": truth}
+
+
 # name -> callable(rng, params, canary) -> (files, truth)
 # files maps a relative path to text. Text that is not JSON is kept as written.
 GENERATORS = {
@@ -2919,6 +3550,8 @@ GENERATORS = {
     "calls_per_minute": _generate_calls_per_minute,
     "exchange_count": _generate_exchange_count,
     "detector_precision": _generate_detector_precision,
+    "seen_before": _generate_seen_before,
+    "shareable_mixes": _generate_shareable_mixes,
 }
 
 

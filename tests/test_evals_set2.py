@@ -285,8 +285,8 @@ class TestSet2TaskFiles(unittest.TestCase):
                     )
                     self.assertNotIn(json.dumps(truth, sort_keys=True), content)
 
-    def test_the_set_has_twenty_eight_paired_files(self):
-        self.assertEqual(len(self.paths), 28)
+    def test_the_set_has_thirty_two_paired_files(self):
+        self.assertEqual(len(self.paths), 32)
         traps = {}
         twins = {}
         for task_id, (_path, task) in self.by_id.items():

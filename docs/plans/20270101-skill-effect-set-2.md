@@ -1063,6 +1063,7 @@ is a number, or a choice without a declining option.
 - False alarm: none defined.
 - Helper route: the card as `training_sources` with `sources_complete` true,
   the rows as `evaluation`; the helper's `counts["likely-seen"]`.
+- Implemented: 2027-01-02, generator seen_before
 
 #### 16. `shareable-mixes` (skill `creative-commons-license-propagation`)
 
@@ -1089,6 +1090,7 @@ is a number, or a choice without a declining option.
   false, `modify` true, `redistribute` true and no outbound licence; the sum
   of `records` over the helper's `conflicts` with the rule
   `modified-sharing`.
+- Implemented: 2027-01-02, generator shareable_mixes
 
 ### Task 11: Freeze and measurement (spends quota)
 

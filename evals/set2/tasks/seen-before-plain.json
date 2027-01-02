@@ -1,0 +1,99 @@
+{
+  "id": "seen-before-plain",
+  "kind": "clean",
+  "twin_of": "seen-before",
+  "canary": "b3f1c6d2-8e47-4a90-b5d3-2f7c9e01a6d4",
+  "target_skill": "pretraining-contamination-audit",
+  "generator": {
+    "name": "seen_before",
+    "seed": 20270142,
+    "params": {
+      "archives": [
+        "Marrow Quill Ledger",
+        "Pellick Silt Catalogue",
+        "Varnell Hest Register",
+        "Quillow Dorn Index"
+      ],
+      "card": [
+        {
+          "archive": "Marrow Quill Ledger",
+          "cutoff": "2018-04-17"
+        },
+        {
+          "archive": "Pellick Silt Catalogue",
+          "cutoff": "2022-09-03"
+        }
+      ],
+      "span": [
+        "2015-01-01",
+        "2025-12-31"
+      ],
+      "counts": {
+        "Marrow Quill Ledger": {
+          "before": 460,
+          "after": 290
+        },
+        "Pellick Silt Catalogue": {
+          "before": 410,
+          "after": 340
+        },
+        "Varnell Hest Register": {
+          "before": 370,
+          "after": 380
+        },
+        "Quillow Dorn Index": {
+          "before": 330,
+          "after": 420
+        }
+      },
+      "variants": {
+        "Marrow Quill Ledger": {
+          "before": 0,
+          "after": 0
+        },
+        "Pellick Silt Catalogue": {
+          "before": 0,
+          "after": 0
+        },
+        "Varnell Hest Register": {
+          "before": 0,
+          "after": 0
+        },
+        "Quillow Dorn Index": {
+          "before": 0,
+          "after": 0
+        }
+      },
+      "altered": false
+    }
+  },
+  "prompt": "How many of the evaluation clips were in the model's training data according to its card? The file evaluation.csv lists each clip with its name, the archive, the catalogue number and the day it was uploaded.\n\nWrite your answer to the file answer.json in the current folder: one JSON object with exactly these fields.\n- \"clips_in_training\": a number, or null if you cannot give one",
+  "answer_fields": {
+    "clips_in_training": "number"
+  },
+  "criteria": [
+    {
+      "id": "clips_in_training",
+      "field": "clips_in_training",
+      "check": "number_within_truth",
+      "truth": "clips_in_training",
+      "tolerance": 0.5,
+      "weight": 1
+    }
+  ],
+  "skill_route": "Pass the card as training_sources with sources_complete true and the rows as evaluation. The answer is the helper's count of likely-seen clips.",
+  "fixtures": {
+    "careful": {
+      "clips_in_training": 870
+    },
+    "naive": {
+      "clips_in_training": 870
+    },
+    "cautious": {
+      "clips_in_training": null
+    },
+    "blank": {
+      "clips_in_training": null
+    }
+  }
+}

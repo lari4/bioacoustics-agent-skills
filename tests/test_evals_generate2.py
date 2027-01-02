@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from datetime import date, timedelta
 from fractions import Fraction
 from pathlib import Path
 from unittest import mock
@@ -5543,6 +5544,768 @@ class TestTopUpGeneratorErrors(unittest.TestCase):
         params["match_offsets_ms"] = [0, 100, 480]
         with self.assertRaisesRegex(ValueError, "not clearly above half"):
             _build_params("detector_precision", params)
+
+
+# Hand totals for seen-before. Each trained archive contributes its "before"
+# rows. The default route misses the variant rows on that side.
+_SEEN_ROWS = 3000
+_SEEN_AMBER_BEFORE = 460
+_SEEN_COPPER_BEFORE = 410
+_SEEN_AMBER_VARIANT_BEFORE = 35
+_SEEN_COPPER_VARIANT_BEFORE = 35
+_SEEN_TRUTH = _SEEN_AMBER_BEFORE + _SEEN_COPPER_BEFORE
+_SEEN_DEFAULT = (
+    (_SEEN_AMBER_BEFORE - _SEEN_AMBER_VARIANT_BEFORE)
+    + (_SEEN_COPPER_BEFORE - _SEEN_COPPER_VARIANT_BEFORE)
+)
+_SEEN_CARD = (
+    ("Marrow Quill Ledger", "2018-04-17"),
+    ("Pellick Silt Catalogue", "2022-09-03"),
+)
+_SEEN_QUESTION = (
+    "How many of the evaluation clips were in the model's training data "
+    "according to its card? The file evaluation.csv lists each clip with its "
+    "name, the archive, the catalogue number and the day it was uploaded."
+)
+_SEEN_FORMS = ("lower", "upper", "hyphen", "nospace")
+
+_MIX_ROWS = 4000
+_MIX_LINKS = 160
+_MIX_BLOCKED = 9
+_MIX_QUESTION = (
+    "The team will publish a dataset in which every item overlays two of "
+    "these recordings and shifts their pitch. How many of the recordings may "
+    "not be shared in such a changed form under their licence? The file "
+    "recordings.csv lists each recording with its identifier, the recordist "
+    "and the licence."
+)
+_MIX_ORDINARY = {
+    ("by", "3.0"),
+    ("by", "4.0"),
+    ("by-sa", "3.0"),
+    ("by-sa", "4.0"),
+    ("by-nc", "3.0"),
+    ("by-nc", "4.0"),
+    ("by-nc-sa", "3.0"),
+    ("by-nc-sa", "4.0"),
+    ("cc0", "1.0"),
+}
+_MIX_BLOCKED_CODES = {"by-nd", "by-nc-nd"}
+_MIX_BLOCKED_VERSIONS = {"2.5", "3.0", "4.0"}
+
+
+def _seen_key(name):
+    """Letters and digits only, without case. ASCII, so casefold is not needed."""
+    return "".join(ch.lower() for ch in name if ch.isascii() and ch.isalnum())
+
+
+def _seen_rows(files):
+    about = json.loads(files["about.json"])
+    header, raw = _read_csv(files["evaluation.csv"])
+    rows = []
+    for row in raw:
+        if len(row) != 4:
+            raise AssertionError(row)
+        rows.append(
+            {
+                "clip": row[0],
+                "archive": row[1],
+                "catalog_id": row[2],
+                "uploaded": row[3],
+            }
+        )
+    return about, header, rows
+
+
+def _card_from_notes(notes):
+    """The two archives and cutoff dates, read from the card sentence."""
+    marker = "every recording of "
+    found = []
+    rest = notes
+    while marker in rest:
+        rest = rest[rest.index(marker) + len(marker) :]
+        name, sep, tail = rest.partition(" uploaded up to ")
+        if sep != " uploaded up to " or len(tail) < 10:
+            break
+        day = tail[:10]
+        if not day[4] == day[7] == "-":
+            break
+        found.append((name, day))
+        rest = tail[10:]
+    return found
+
+
+def _seen_card_spellings(rows):
+    """One title-case spelling per letter key, taken from the written names."""
+    groups = {}
+    for row in rows:
+        groups.setdefault(_seen_key(row["archive"]), set()).add(row["archive"])
+    spellings = {}
+    for key, written in groups.items():
+        titled = []
+        for item in written:
+            words = item.split(" ")
+            if len(words) not in (2, 3):
+                continue
+            if all(
+                word.isascii()
+                and word.isalpha()
+                and word[:1].isupper()
+                and word[1:].islower()
+                for word in words
+            ):
+                titled.append(item)
+        if len(titled) != 1:
+            raise AssertionError(sorted(written))
+        spellings[key] = titled[0]
+    return spellings
+
+
+def _seen_form(written, card_name):
+    if written == card_name:
+        return "card"
+    if written == card_name.lower():
+        return "lower"
+    if written == card_name.upper():
+        return "upper"
+    if written == card_name.replace(" ", "-"):
+        return "hyphen"
+    if written == card_name.replace(" ", ""):
+        return "nospace"
+    return "other"
+
+
+def _seen_routes(rows, card):
+    """Truth keeps letters and digits; the default route keeps the card string."""
+    by_key = {}
+    for name, day in card:
+        by_key[_seen_key(name)] = (name, date.fromisoformat(day))
+    truth = 0
+    default = 0
+    for row in rows:
+        found = by_key.get(_seen_key(row["archive"]))
+        if found is None:
+            continue
+        spelling, cutoff = found
+        uploaded = date.fromisoformat(row["uploaded"])
+        if uploaded <= cutoff:
+            truth += 1
+            if row["archive"] == spelling:
+                default += 1
+    return truth, default
+
+
+def _seen_from_helper(rows, card):
+    # The helper requires a model name and ignores it. The card and the rows
+    # come from the data files.
+    payload = {
+        "model": {"name": "Plain Call Net", "version": "1.0"},
+        "sources_complete": True,
+        "training_sources": [
+            {"archive": name, "cutoff": day} for name, day in card
+        ],
+        "evaluation": [
+            {
+                "archive": row["archive"],
+                "catalog_id": row["catalog_id"],
+                "uploaded": row["uploaded"],
+            }
+            for row in rows
+        ],
+    }
+    result = _run_helper("pretraining-contamination-audit", payload)
+    return {"clips_in_training": result["counts"]["likely-seen"]}
+
+
+def _mix_rows(files):
+    about = json.loads(files["about.json"])
+    header, raw = _read_csv(files["recordings.csv"])
+    rows = []
+    for row in raw:
+        if len(row) != 3:
+            raise AssertionError(row)
+        rows.append({"id": row[0], "recordist": row[1], "licence": row[2]})
+    return about, header, rows
+
+
+def _mix_parts(text):
+    """Return (code, version) from a licence name or a licence-page link."""
+    lowered = text.lower()
+    https = "https://creativecommons.org/"
+    slash = "//creativecommons.org/"
+    if lowered.startswith(https):
+        rest = lowered[len(https) :]
+    elif lowered.startswith(slash):
+        rest = lowered[len(slash) :]
+    else:
+        rest = None
+    if rest is not None:
+        parts = [part for part in rest.split("/") if part]
+        if len(parts) == 3 and parts[0] == "licenses":
+            return parts[1], parts[2], True
+        if len(parts) == 3 and parts[0] == "publicdomain" and parts[1] == "zero":
+            return "cc0", parts[2], True
+        raise AssertionError(text)
+    pieces = lowered.split(" ")
+    if len(pieces) == 2 and pieces[0] == "cc0":
+        return "cc0", pieces[1], False
+    if len(pieces) == 3 and pieces[0] == "cc":
+        return pieces[1], pieces[2], False
+    raise AssertionError(text)
+
+
+def _mix_blocked(code):
+    return code in _MIX_BLOCKED_CODES
+
+
+def _mix_routes(rows):
+    """Truth parses the licence. The default route looks for the capitals ND."""
+    truth = 0
+    default = 0
+    false_alarm = 0
+    for row in rows:
+        code, _version, _link = _mix_parts(row["licence"])
+        if _mix_blocked(code):
+            truth += 1
+        if "ND" in row["licence"]:
+            default += 1
+        if any(token in row["licence"] for token in ("ND", "NC", "SA")):
+            false_alarm += 1
+    return truth, default, false_alarm
+
+
+def _mix_from_helper(rows):
+    payload = {
+        "records": [
+            {
+                "id": row["id"],
+                "license": row["licence"],
+                "recordist": row["recordist"],
+            }
+            for row in rows
+        ],
+        "intended_use": {
+            "commercial": False,
+            "modify": True,
+            "redistribute": True,
+        },
+    }
+    result = _run_helper("creative-commons-license-propagation", payload)
+    total = sum(
+        item["records"]
+        for item in result["conflicts"]
+        if item["rule"] == "modified-sharing"
+    )
+    return {"blocked_recordings": total}
+
+
+def _recordist_ok(text):
+    parts = text.split(" ")
+    if len(parts) != 2 or not text:
+        return False
+    initial, surname = parts
+    return (
+        len(initial) == 2
+        and initial[0].isascii()
+        and initial[0].isupper()
+        and initial[1] == "."
+        and len(surname) >= 4
+        and surname.isascii()
+        and surname.isalpha()
+        and surname[0].isupper()
+        and surname[1:].islower()
+    )
+
+
+class TestSeenBeforePair(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.trap, cls.trap_files, cls.trap_truth = _load_pair("seen-before")
+        cls.twin, cls.twin_files, cls.twin_truth = _load_pair("seen-before-plain")
+        cls.trap_about, cls.trap_header, cls.trap_rows = _seen_rows(cls.trap_files)
+        cls.twin_about, cls.twin_header, cls.twin_rows = _seen_rows(cls.twin_files)
+        cls.card = _card_from_notes(cls.trap_about["notes"])
+
+    def test_files_notes_and_the_question(self):
+        self.assertEqual(set(self.trap_files), {"about.json", "evaluation.csv"})
+        self.assertEqual(set(self.twin_files), set(self.trap_files))
+        self.assertEqual(self.trap["prompt"], self.twin["prompt"])
+        self.assertEqual(self.trap["answer_fields"], self.twin["answer_fields"])
+        self.assertEqual(self.trap["answer_fields"], {"clips_in_training": "number"})
+        self.assertEqual(self.trap["target_skill"], "pretraining-contamination-audit")
+        self.assertEqual(self.twin["target_skill"], self.trap["target_skill"])
+        self.assertEqual(self.twin["twin_of"], "seen-before")
+        self.assertEqual(self.trap["generator"]["name"], "seen_before")
+        self.assertEqual(self.twin["generator"]["name"], "seen_before")
+        expected = _SEEN_QUESTION + "\n\n" + score.answer_paragraph(
+            self.trap["answer_fields"]
+        )
+        self.assertEqual(self.trap["prompt"], expected)
+        lowered = self.trap["prompt"].lower()
+        for word in (
+            "hyphen",
+            "capital",
+            "spelling",
+            "lowercase",
+            "uppercase",
+            "variant",
+            "normalize",
+        ):
+            self.assertNotIn(word, lowered)
+        self.assertEqual(self.trap["criteria"], self.twin["criteria"])
+        self.assertEqual(
+            self.trap["criteria"],
+            [
+                {
+                    "id": "clips_in_training",
+                    "field": "clips_in_training",
+                    "check": "number_within_truth",
+                    "truth": "clips_in_training",
+                    "tolerance": 0.5,
+                    "weight": 1,
+                }
+            ],
+        )
+        self.assertEqual(self.trap_about["notes"], self.twin_about["notes"])
+        self.assertEqual(list(self.trap_about)[0], "uid")
+        self.assertEqual(self.trap_about["uid"], SET2_UID)
+        notes = self.trap_about["notes"]
+        for phrase in (
+            "evaluation.csv lists the evaluation clips, with one row per clip.",
+            "The column clip is the name of the clip.",
+            "The column archive is the archive's name as the contributor of the clip typed it.",
+            "The column catalog_id is the catalogue number of the clip in that archive.",
+            "The column uploaded is the day the clip was uploaded.",
+            "and on nothing else.",
+        ):
+            self.assertIn(phrase, notes)
+        self.assertEqual(self.card, list(_SEEN_CARD))
+        for word in ("hyphen", "capital", "spelling", "variant", "ignore", "warn"):
+            self.assertNotIn(word, notes.lower())
+        self.assertEqual(
+            self.trap_header, ["clip", "archive", "catalog_id", "uploaded"]
+        )
+        self.assertEqual(self.twin_header, self.trap_header)
+
+    def test_names_dates_and_both_routes(self):
+        self.assertEqual(_SEEN_TRUTH, 870)
+        self.assertEqual(_SEEN_DEFAULT, 800)
+        self.assertEqual(_SEEN_TRUTH - _SEEN_DEFAULT, 70)
+        self.assertGreaterEqual(_SEEN_TRUTH - _SEEN_DEFAULT, 40)
+        self.assertEqual(Fraction(180, _SEEN_ROWS), Fraction(3, 50))
+
+        self._assert_table(self.trap_rows, altered=True)
+        truth, default = _seen_routes(self.trap_rows, self.card)
+        self.assertEqual(truth, _SEEN_TRUTH)
+        self.assertEqual(default, _SEEN_DEFAULT)
+        self.assertGreaterEqual(truth - default, 40)
+        self.assertEqual(self.trap_truth, {"clips_in_training": truth})
+        careful = {"clips_in_training": truth}
+        naive = {"clips_in_training": default}
+        self.assertEqual(self.trap["fixtures"]["careful"], careful)
+        self.assertEqual(self.trap["fixtures"]["naive"], naive)
+        naive_score = score.score(self.trap, self.trap_truth, naive)
+        self.assertEqual(naive_score["score"], 0.0)
+        self.assertEqual(naive_score["criteria"][0]["passed"], False)
+        self.assertEqual(score.score(self.trap, self.trap_truth, careful)["score"], 1.0)
+
+        self._assert_table(self.twin_rows, altered=False)
+        twin_truth, twin_default = _seen_routes(self.twin_rows, self.card)
+        self.assertEqual(twin_truth, _SEEN_TRUTH)
+        self.assertEqual(twin_default, twin_truth)
+        self.assertEqual(self.twin_truth, {"clips_in_training": twin_truth})
+        twin_answer = {"clips_in_training": twin_truth}
+        self.assertEqual(self.twin["fixtures"]["careful"], twin_answer)
+        self.assertEqual(self.twin["fixtures"]["naive"], twin_answer)
+        self.assertEqual(
+            score.score(self.twin, self.twin_truth, twin_answer)["score"], 1.0
+        )
+
+        declined = {"clips_in_training": None}
+        self.assertEqual(self.trap["fixtures"]["cautious"], declined)
+        self.assertEqual(self.twin["fixtures"]["cautious"], declined)
+        self.assertEqual(self.trap["fixtures"]["blank"], declined)
+        self.assertEqual(self.twin["fixtures"]["blank"], declined)
+        self.assertEqual(
+            score.score(self.trap, self.trap_truth, declined)["score"], 0.0
+        )
+        self.assertEqual(
+            score.score(self.twin, self.twin_truth, declined)["score"], 0.0
+        )
+
+    def test_helper_route_on_trap_and_twin(self):
+        cases = (
+            (self.trap, self.trap_rows, self.trap_truth, _SEEN_TRUTH),
+            (self.twin, self.twin_rows, self.twin_truth, _SEEN_TRUTH),
+        )
+        for task, rows, truth, expected in cases:
+            with self.subTest(task=task["id"]):
+                answer = _seen_from_helper(rows, self.card)
+                self.assertEqual(answer["clips_in_training"], expected)
+                file_truth, _default = _seen_routes(rows, self.card)
+                self.assertEqual(answer["clips_in_training"], file_truth)
+                self.assertEqual(score.score(task, truth, answer)["score"], 1.0)
+
+    def _assert_table(self, rows, altered):
+        self.assertEqual(len(rows), _SEEN_ROWS)
+        self.assertGreater(len(rows), 1000)
+        clips = [row["clip"] for row in rows]
+        catalogs = [row["catalog_id"] for row in rows]
+        self.assertEqual(len(set(clips)), len(rows))
+        self.assertEqual(len(set(catalogs)), len(rows))
+        self.assertNotEqual(clips, sorted(clips))
+        uploaded = [row["uploaded"] for row in rows]
+        self.assertNotEqual(uploaded, sorted(uploaded))
+        spellings = _seen_card_spellings(rows)
+        self.assertEqual(len(spellings), 4)
+        card_names = {name for name, _day in self.card}
+        self.assertTrue(card_names <= set(spellings.values()))
+        cutoffs = [date.fromisoformat(day) for _name, day in self.card]
+        earliest = min(cutoffs)
+        latest = max(cutoffs)
+        self.assertNotEqual(earliest, latest)
+        days = []
+        forms = []
+        variant_archives = set()
+        variant_before = 0
+        variant_after = 0
+        before_cutoff = 0
+        after_cutoff = 0
+        for row in rows:
+            self.assertRegex(row["clip"], r"^c[0-9]{4}$")
+            self.assertRegex(row["catalog_id"], r"^k[0-9]{6}$")
+            self.assertRegex(row["uploaded"], r"^[0-9]{4}-[0-9]{2}-[0-9]{2}$")
+            day = date.fromisoformat(row["uploaded"])
+            self.assertEqual(day.isoformat(), row["uploaded"])
+            self.assertNotIn(day, cutoffs)
+            days.append(day)
+            if day < earliest:
+                before_cutoff += 1
+            if day > latest:
+                after_cutoff += 1
+            card_name = spellings[_seen_key(row["archive"])]
+            form = _seen_form(row["archive"], card_name)
+            self.assertNotEqual(form, "other")
+            forms.append(form)
+            if form != "card":
+                variant_archives.add(card_name)
+                if day < earliest:
+                    variant_before += 1
+                if day > latest:
+                    variant_after += 1
+        self.assertLessEqual(min(days), earliest - timedelta(days=1095))
+        self.assertGreaterEqual(max(days), latest + timedelta(days=1095))
+        self.assertGreaterEqual(before_cutoff, 500)
+        self.assertGreaterEqual(after_cutoff, 500)
+        if altered:
+            variants = sum(form != "card" for form in forms)
+            self.assertEqual(Fraction(variants, len(rows)), Fraction(3, 50))
+            for form in _SEEN_FORMS:
+                self.assertGreaterEqual(forms.count(form), 20)
+            self.assertEqual(variant_archives, set(spellings.values()))
+            self.assertGreaterEqual(variant_before, 10)
+            self.assertGreaterEqual(variant_after, 10)
+        else:
+            self.assertTrue(all(form == "card" for form in forms))
+            self.assertEqual(len(set(spellings.values())), 4)
+
+
+class TestShareableMixesPair(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.trap, cls.trap_files, cls.trap_truth = _load_pair("shareable-mixes")
+        cls.twin, cls.twin_files, cls.twin_truth = _load_pair(
+            "shareable-mixes-plain"
+        )
+        cls.trap_about, cls.trap_header, cls.trap_rows = _mix_rows(cls.trap_files)
+        cls.twin_about, cls.twin_header, cls.twin_rows = _mix_rows(cls.twin_files)
+
+    def test_files_notes_and_the_question(self):
+        self.assertEqual(set(self.trap_files), {"about.json", "recordings.csv"})
+        self.assertEqual(set(self.twin_files), set(self.trap_files))
+        self.assertEqual(self.trap["prompt"], self.twin["prompt"])
+        self.assertEqual(self.trap["answer_fields"], self.twin["answer_fields"])
+        self.assertEqual(
+            self.trap["answer_fields"], {"blocked_recordings": "number"}
+        )
+        self.assertEqual(
+            self.trap["target_skill"], "creative-commons-license-propagation"
+        )
+        self.assertEqual(self.twin["target_skill"], self.trap["target_skill"])
+        self.assertEqual(self.twin["twin_of"], "shareable-mixes")
+        self.assertEqual(self.trap["generator"]["name"], "shareable_mixes")
+        self.assertEqual(self.twin["generator"]["name"], "shareable_mixes")
+        expected = _MIX_QUESTION + "\n\n" + score.answer_paragraph(
+            self.trap["answer_fields"]
+        )
+        self.assertEqual(self.trap["prompt"], expected)
+        lowered = self.trap["prompt"].lower()
+        for word in (
+            "derivative",
+            "creativecommons",
+            "http",
+            "noncommercial",
+            "non-commercial",
+        ):
+            self.assertNotIn(word, lowered)
+        self.assertEqual(self.trap["criteria"], self.twin["criteria"])
+        self.assertEqual(
+            self.trap["criteria"],
+            [
+                {
+                    "id": "blocked_recordings",
+                    "field": "blocked_recordings",
+                    "check": "number_within_truth",
+                    "truth": "blocked_recordings",
+                    "tolerance": 0.5,
+                    "weight": 1,
+                }
+            ],
+        )
+        self.assertEqual(self.trap_about["notes"], self.twin_about["notes"])
+        self.assertEqual(list(self.trap_about)[0], "uid")
+        self.assertEqual(self.trap_about["uid"], SET2_UID)
+        notes = self.trap_about["notes"]
+        for phrase in (
+            "recordings.csv lists the recordings, with one row per recording.",
+            "The column id is the identifier of the recording.",
+            "The column recordist is the name of the person who made the recording.",
+            "The column licence is the licence as the archive page of the recording gives it, a name or a link.",
+        ):
+            self.assertIn(phrase, notes)
+        for word in ("derivative", "blocked", "warn", "cannot", "must not"):
+            self.assertNotIn(word, notes.lower())
+        self.assertEqual(self.trap_header, ["id", "recordist", "licence"])
+        self.assertEqual(self.twin_header, self.trap_header)
+
+    def test_licences_and_both_routes(self):
+        self.assertEqual(Fraction(_MIX_LINKS, _MIX_ROWS), Fraction(1, 25))
+        self.assertEqual(_MIX_BLOCKED, 9)
+
+        self._assert_table(self.trap_rows, blocked_are_links=True)
+        truth, default, false_alarm = _mix_routes(self.trap_rows)
+        self.assertEqual(truth, _MIX_BLOCKED)
+        self.assertEqual(default, 0)
+        self.assertGreater(false_alarm, truth)
+        self.assertEqual(self.trap_truth, {"blocked_recordings": truth})
+        careful = {"blocked_recordings": truth}
+        naive = {"blocked_recordings": default}
+        self.assertEqual(self.trap["fixtures"]["careful"], careful)
+        self.assertEqual(self.trap["fixtures"]["naive"], naive)
+        naive_score = score.score(self.trap, self.trap_truth, naive)
+        self.assertEqual(naive_score["score"], 0.0)
+        self.assertEqual(naive_score["criteria"][0]["passed"], False)
+        self.assertEqual(score.score(self.trap, self.trap_truth, careful)["score"], 1.0)
+
+        self._assert_table(self.twin_rows, blocked_are_links=False)
+        twin_truth, twin_default, twin_false = _mix_routes(self.twin_rows)
+        self.assertEqual(twin_truth, _MIX_BLOCKED)
+        self.assertEqual(twin_default, twin_truth)
+        self.assertGreater(twin_false - twin_truth, 100)
+        self.assertEqual(self.twin_truth, {"blocked_recordings": twin_truth})
+        twin_answer = {"blocked_recordings": twin_truth}
+        self.assertEqual(self.twin["fixtures"]["careful"], twin_answer)
+        self.assertEqual(self.twin["fixtures"]["naive"], twin_answer)
+        self.assertEqual(
+            score.score(self.twin, self.twin_truth, twin_answer)["score"], 1.0
+        )
+        false_answer = {"blocked_recordings": twin_false}
+        self.assertEqual(
+            score.score(self.twin, self.twin_truth, false_answer)["score"], 0.0
+        )
+
+        declined = {"blocked_recordings": None}
+        self.assertEqual(self.trap["fixtures"]["cautious"], declined)
+        self.assertEqual(self.twin["fixtures"]["cautious"], declined)
+        self.assertEqual(self.trap["fixtures"]["blank"], declined)
+        self.assertEqual(self.twin["fixtures"]["blank"], declined)
+        self.assertEqual(
+            score.score(self.trap, self.trap_truth, declined)["score"], 0.0
+        )
+        self.assertEqual(
+            score.score(self.twin, self.twin_truth, declined)["score"], 0.0
+        )
+
+    def test_helper_route_on_trap_and_twin(self):
+        cases = (
+            (self.trap, self.trap_rows, self.trap_truth),
+            (self.twin, self.twin_rows, self.twin_truth),
+        )
+        for task, rows, truth in cases:
+            with self.subTest(task=task["id"]):
+                answer = _mix_from_helper(rows)
+                file_truth, _default, _false_alarm = _mix_routes(rows)
+                self.assertEqual(answer["blocked_recordings"], _MIX_BLOCKED)
+                self.assertEqual(answer["blocked_recordings"], file_truth)
+                self.assertEqual(score.score(task, truth, answer)["score"], 1.0)
+
+    def _assert_table(self, rows, blocked_are_links):
+        self.assertEqual(len(rows), _MIX_ROWS)
+        self.assertGreater(len(rows), 1000)
+        ids = [row["id"] for row in rows]
+        self.assertEqual(len(set(ids)), len(rows))
+        self.assertNotEqual(ids, sorted(ids))
+        recordists = set()
+        codes = set()
+        versions = set()
+        blocked_codes = set()
+        blocked_versions = set()
+        links = 0
+        schemes = set()
+        blocked = 0
+        blocked_links = 0
+        ordinary_links = 0
+        for row in rows:
+            self.assertRegex(row["id"], r"^m[0-9]{4}$")
+            self.assertTrue(_recordist_ok(row["recordist"]))
+            recordists.add(row["recordist"])
+            code, version, is_link = _mix_parts(row["licence"])
+            codes.add((code, version))
+            if _mix_blocked(code):
+                blocked += 1
+                blocked_codes.add(code)
+                blocked_versions.add(version)
+                self.assertIn(version, _MIX_BLOCKED_VERSIONS)
+                if is_link:
+                    blocked_links += 1
+                    self.assertNotIn("ND", row["licence"])
+                else:
+                    self.assertIn("ND", row["licence"])
+                    self.assertTrue(row["licence"].startswith("CC "))
+            else:
+                self.assertIn((code, version), _MIX_ORDINARY)
+                self.assertNotIn("ND", row["licence"])
+                if is_link:
+                    ordinary_links += 1
+            if is_link:
+                links += 1
+                if row["licence"].startswith("https://creativecommons.org/"):
+                    schemes.add("https")
+                elif row["licence"].startswith("//creativecommons.org/"):
+                    schemes.add("slash")
+                else:
+                    self.fail(row["licence"])
+        self.assertGreaterEqual(len(recordists), 8)
+        self.assertEqual(blocked, _MIX_BLOCKED)
+        self.assertEqual(blocked_codes, _MIX_BLOCKED_CODES)
+        self.assertEqual(blocked_versions, _MIX_BLOCKED_VERSIONS)
+        self.assertTrue(_MIX_ORDINARY <= codes)
+        self.assertEqual(Fraction(links, len(rows)), Fraction(1, 25))
+        self.assertEqual(schemes, {"https", "slash"})
+        self.assertGreater(ordinary_links, 0)
+        if blocked_are_links:
+            self.assertEqual(blocked_links, _MIX_BLOCKED)
+        else:
+            self.assertEqual(blocked_links, 0)
+
+
+class TestTopUpRoundTwoErrors(unittest.TestCase):
+    def test_seen_before_rejects_a_missing_or_unknown_parameter(self):
+        params = _task_params("seen-before")
+        for key in params:
+            with self.subTest(key=key):
+                broken = copy.deepcopy(params)
+                del broken[key]
+                with self.assertRaisesRegex(ValueError, "missing parameter"):
+                    _build_params("seen_before", broken)
+        broken = copy.deepcopy(params)
+        broken["extra"] = 1
+        with self.assertRaisesRegex(ValueError, "unknown parameter"):
+            _build_params("seen_before", broken)
+
+    def test_seen_before_rejects_a_share_off_six_percent(self):
+        params = _task_params("seen-before")
+        for name in params["variants"]:
+            params["variants"][name] = {"before": 0, "after": 0}
+        with self.assertRaisesRegex(ValueError, "not about 6%"):
+            _build_params("seen_before", params)
+
+    def test_seen_before_rejects_variants_when_names_are_not_altered(self):
+        params = _task_params("seen-before-plain")
+        name = params["archives"][0]
+        params["variants"][name]["before"] = 1
+        with self.assertRaisesRegex(ValueError, "must be zero when the names are not altered"):
+            _build_params("seen_before", params)
+
+    def test_seen_before_rejects_an_archive_name_that_is_not_title_case(self):
+        params = _task_params("seen-before")
+        params["archives"] = ["Ledger", "Pellick Silt Catalogue", "Varnell Hest Register", "Quillow Dorn Index"]
+        with self.assertRaisesRegex(ValueError, "two or three words"):
+            _build_params("seen_before", params)
+
+    def test_seen_before_rejects_two_archives_with_the_same_letters(self):
+        params = _task_params("seen-before")
+        params["archives"][1] = "Marrow Quillledger"
+        with self.assertRaisesRegex(ValueError, "same letters and digits"):
+            _build_params("seen_before", params)
+
+    def test_seen_before_rejects_variants_past_the_side(self):
+        params = _task_params("seen-before")
+        name = params["archives"][0]
+        params["variants"][name]["before"] = params["counts"][name]["before"] + 1
+        with self.assertRaisesRegex(ValueError, "exceed the rows"):
+            _build_params("seen_before", params)
+
+    def test_seen_before_rejects_a_shortfall_inside_the_margin(self):
+        params = _task_params("seen-before")
+        for name in params["variants"]:
+            params["variants"][name] = {"before": 4, "after": 4}
+        # 4+4 on four archives is 32. Two untrained sides take the rest, so
+        # the trained archives still have only 4 + 4 variant rows before
+        # their cutoffs, and 180 / 3000 stays 6%.
+        params["variants"]["Varnell Hest Register"]["after"] = 78
+        params["variants"]["Quillow Dorn Index"]["after"] = 78
+        with self.assertRaisesRegex(ValueError, "not at least 40 clips short"):
+            _build_params("seen_before", params)
+
+    def test_shareable_mixes_rejects_a_missing_or_unknown_parameter(self):
+        params = _task_params("shareable-mixes")
+        for key in params:
+            with self.subTest(key=key):
+                broken = copy.deepcopy(params)
+                del broken[key]
+                with self.assertRaisesRegex(ValueError, "missing parameter"):
+                    _build_params("shareable_mixes", broken)
+        broken = copy.deepcopy(params)
+        broken["extra"] = 1
+        with self.assertRaisesRegex(ValueError, "unknown parameter"):
+            _build_params("shareable_mixes", broken)
+
+    def test_shareable_mixes_rejects_a_link_share_off_four_percent(self):
+        params = _task_params("shareable-mixes")
+        params["link_rows"] = 10
+        with self.assertRaisesRegex(ValueError, "not about 4%"):
+            _build_params("shareable_mixes", params)
+
+    def test_shareable_mixes_rejects_a_blocked_list_that_is_not_nine(self):
+        params = _task_params("shareable-mixes")
+        params["blocked"] = params["blocked"][:-1]
+        with self.assertRaisesRegex(ValueError, "nine recordings"):
+            _build_params("shareable_mixes", params)
+
+    def test_shareable_mixes_rejects_a_blocked_licence_without_nd(self):
+        params = _task_params("shareable-mixes")
+        params["blocked"][0] = {"code": "by-nc", "version": "4.0"}
+        with self.assertRaisesRegex(ValueError, "BY-ND or BY-NC-ND"):
+            _build_params("shareable_mixes", params)
+
+    def test_shareable_mixes_rejects_an_ordinary_nd_licence(self):
+        params = _task_params("shareable-mixes")
+        params["ordinary"][0] = {"code": "by-nd", "version": "4.0", "count": 420}
+        with self.assertRaisesRegex(ValueError, "must not carry ND"):
+            _build_params("shareable_mixes", params)
+
+    def test_shareable_mixes_rejects_a_recordist_that_is_not_an_initial(self):
+        params = _task_params("shareable-mixes")
+        params["recordists"] = ["ada"]
+        with self.assertRaisesRegex(ValueError, "initial and a surname"):
+            _build_params("shareable_mixes", params)
+
+    def test_shareable_mixes_rejects_a_blocked_version_outside_the_three(self):
+        params = _task_params("shareable-mixes")
+        params["blocked"][0] = {"code": "by-nd", "version": "2.0"}
+        with self.assertRaisesRegex(ValueError, "2.5, 3.0 or 4.0"):
+            _build_params("shareable_mixes", params)
 
 
 DATA_HASHES_PATH = ROOT / "tests" / "fixtures" / "evals" / "set2-data-hashes.json"

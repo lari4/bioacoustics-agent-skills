@@ -153,6 +153,22 @@
     "prompt": "5e6c6b66b09ffad707ca941a9400979293931d13dc108dc30f214f08054e54c4",
     "truth": "03c2488cb27d9446834709b4e53995843893d089dfabd5cbb0b60c00968a0633"
   },
+  "seen-before": {
+    "files": {
+      "about.json": "a0d325679c4273c7a95a32ce010a9fa37eb8763e44079235b6c22f892278744f",
+      "evaluation.csv": "58110f978ffd81d97357a78754968a23f84f2e17d17cb64f21537b5988380bc9"
+    },
+    "prompt": "201cac999f38722135765af11a4c4c6d5fda9c3095b2903c226464aed28daa61",
+    "truth": "62c400326d64ad6028b608d7ff044ea9b171c1d9cd619cda343692f66f7ce681"
+  },
+  "seen-before-plain": {
+    "files": {
+      "about.json": "a0d325679c4273c7a95a32ce010a9fa37eb8763e44079235b6c22f892278744f",
+      "evaluation.csv": "54e8c240773fcdeac2ed8e175dbd7919bf8673c3f689d7232e49badcfeab3b43"
+    },
+    "prompt": "201cac999f38722135765af11a4c4c6d5fda9c3095b2903c226464aed28daa61",
+    "truth": "62c400326d64ad6028b608d7ff044ea9b171c1d9cd619cda343692f66f7ce681"
+  },
   "selection-counts": {
     "files": {
       "recording.json": "08334a7811ab4cfd417415d0bcd1846588b53148f322a583a79080e5db7dccb9",
@@ -168,6 +184,22 @@
     },
     "prompt": "c72211766c5686ec991b3a32c2b466420d2a4b50f757ba015a5c43e7820b36f0",
     "truth": "fcac85bcd7675ea90229e3e1b33e5fea1d1d77dc9be6b7d35ce07947651dcc86"
+  },
+  "shareable-mixes": {
+    "files": {
+      "about.json": "eb75c9b81f7893a8268a755d1e9426e9bb8c3468c2f72280eef2c307d342e779",
+      "recordings.csv": "9c3b75269fa3929f9fc43d8e0bad6b150e1244a4700e7ed6e13a6c953d43c1f0"
+    },
+    "prompt": "17e4e2a84551a2f00b585e6f72c03d15c803ecbc4c498ef9c1fb7226e4241daa",
+    "truth": "2e7af24753feb123466f649fa03ebbf5ec5984609d1bc0d5675f728be13df51d"
+  },
+  "shareable-mixes-plain": {
+    "files": {
+      "about.json": "eb75c9b81f7893a8268a755d1e9426e9bb8c3468c2f72280eef2c307d342e779",
+      "recordings.csv": "6f58581a3e0282b03b68a2e649bb9097aa29b44e313dc45ba5c909935ac06518"
+    },
+    "prompt": "17e4e2a84551a2f00b585e6f72c03d15c803ecbc4c498ef9c1fb7226e4241daa",
+    "truth": "2e7af24753feb123466f649fa03ebbf5ec5984609d1bc0d5675f728be13df51d"
   },
   "source-position": {
     "files": {
