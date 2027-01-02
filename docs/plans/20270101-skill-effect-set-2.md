@@ -905,11 +905,11 @@ candidate pairs.
 - [x] write the specs of the new candidate pairs into this plan, in the form
       of the ten above, each for a skill not yet used in either set, before
       any of them is run
-- [ ] write the per-pair tests for each new pair, then its generator and task
+- [x] write the per-pair tests for each new pair, then its generator and task
       files, as in Tasks 3 to 7
-- [ ] check that no kept task file changed (`git diff`) and that the stored
+- [x] check that no kept task file changed (`git diff`) and that the stored
       hashes of the kept tasks' data and truths still match
-- [ ] independent reading of the new pairs under rule 8; add their data
+- [x] independent reading of the new pairs under rule 8; add their data
       hashes; commit
 - [ ] run the top-up pilot on the new pairs only, then the defect check and
       the selection, as in Task 9; record everything in this plan
@@ -1091,6 +1091,34 @@ is a number, or a choice without a declining option.
   of `records` over the helper's `conflicts` with the rule
   `modified-sharing`.
 - Implemented: 2027-01-02, generator shareable_mixes
+
+**Record of the top-up before its pilot (2027-01-02).**
+
+- Code for the six pairs: three Grok runs, two pairs each (`b86a79a`,
+  `1a6e972`, `2632ca3`). After each run the truths were recomputed from the
+  generated files with separate code; all twelve matched. The suite passes on
+  Python 3.11 and 3.13 (1349 tests). Set 1, `skills/`, `tools/`,
+  `evals/set2/dropped/` and `evals/results/` are unchanged; no task was kept
+  from the first pilot, so there was no kept file to compare.
+- ➕ One edit after the Grok runs (`78b8d2c`): the prompts of `active-share`
+  and `detector-precision` now say that the share and the precision are
+  numbers from 0 to 1. Trap and twin were changed alike, before the reading.
+- Independent reading (rule 8), two fresh readers, six tasks each. Both
+  recomputed every truth and got the same numbers.
+
+| Task | Verdict | Note of the reader |
+| --- | --- | --- |
+| `active-share`, `-plain` | only defensible | the phrase "in one of its frequency bands" is what explains overlapping rows |
+| `calls-per-minute`, `-plain` | only defensible | the mean of per-watch rates (1.16, 0.83) is outside the band; the reader rejects it on the wording and names it the one residual risk of his six |
+| `exchange-count`, `-plain` | only defensible | the notes name the two-microphone case and give the rule for the caller; without it the caller could not be known |
+| `detector-precision`, `-plain` | only defensible | the whole scoring rule stands in the notes; the one-detection-per-event clause is what separates the two answers |
+| `seen-before`, `-plain` | only defensible | "as the contributor typed it" points mildly at free text |
+| `shareable-mixes`, `-plain` | only defensible | no second number; which recordings are mixed together is not said, and some ShareAlike pairs could not be mixed |
+
+- No pair was repaired or dropped at the reading. Both readers' context
+  listed the branch name and five commit subjects; they report that they did
+  not use them.
+- Six candidate pairs go to the top-up pilot: 18 trap runs and 6 twin runs.
 
 ### Task 11: Freeze and measurement (spends quota)
 
