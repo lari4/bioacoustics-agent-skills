@@ -1011,6 +1011,7 @@ is a number, or a choice without a declining option.
 - False alarm: none defined.
 - Helper route: the remaining rows as `[animal, start_s, end_s]` sorted by
   start; the helper's `switches` and `overlaps`.
+- Implemented: 2027-01-02, generator exchange_count
 
 #### 14. `detector-precision` (skill `detector-performance-evaluation`)
 
@@ -1038,6 +1039,7 @@ is a number, or a choice without a declining option.
 - Helper route: both lists in the helper's event format, `match` `iou` with
   threshold 0.5, `score_threshold` 0.5, `confidence_level` 0.95; the helper's
   `labels[<type>].precision`.
+- Implemented: 2027-01-02, generator detector_precision
 
 #### 15. `seen-before` (skill `pretraining-contamination-audit`)
 

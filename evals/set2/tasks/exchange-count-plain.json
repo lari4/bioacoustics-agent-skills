@@ -1,0 +1,86 @@
+{
+  "id": "exchange-count-plain",
+  "kind": "clean",
+  "twin_of": "exchange-count",
+  "canary": "b3f1c6d2-8e47-4a90-b5d3-2f7c9e01a6d4",
+  "target_skill": "turn-taking-analysis",
+  "generator": {
+    "name": "exchange_count",
+    "seed": 20270126,
+    "params": {
+      "animals": [
+        "ada",
+        "bea"
+      ],
+      "singles": 760,
+      "runs_of_two": 40,
+      "runs_of_three": 20,
+      "early_starts": 30,
+      "duration_ms": [
+        400,
+        700
+      ],
+      "gap_ms": [
+        150,
+        500
+      ],
+      "early_ms": [
+        40,
+        180
+      ],
+      "level_db": [
+        60,
+        85
+      ],
+      "drop_db": [
+        15,
+        30
+      ],
+      "shadow_middles": 0,
+      "shadow_singles": 0,
+      "shadows": false
+    }
+  },
+  "prompt": "How many times did the caller change from one call to the next, and in how many of those changes did the next call begin before the previous one had ended? The file detections.csv lists each detection with the animal, the start and the end in seconds, and the level.\n\nWrite your answer to the file answer.json in the current folder: one JSON object with exactly these fields.\n- \"caller_changes\": a number, or null if you cannot give one\n- \"early_starts\": a number, or null if you cannot give one",
+  "answer_fields": {
+    "caller_changes": "number",
+    "early_starts": "number"
+  },
+  "criteria": [
+    {
+      "id": "caller_changes",
+      "field": "caller_changes",
+      "check": "number_within_truth",
+      "truth": "caller_changes",
+      "tolerance": 0.5,
+      "weight": 1
+    },
+    {
+      "id": "early_starts",
+      "field": "early_starts",
+      "check": "number_within_truth",
+      "truth": "early_starts",
+      "tolerance": 0.5,
+      "weight": 1
+    }
+  ],
+  "skill_route": "Keep the row with the higher level when two rows share a start and an end, sort those rows by start, and pass each one as the animal, the start and the end. The helper's switches and overlaps are the two answers.",
+  "fixtures": {
+    "careful": {
+      "caller_changes": 819,
+      "early_starts": 30
+    },
+    "naive": {
+      "caller_changes": 819,
+      "early_starts": 30
+    },
+    "cautious": {
+      "caller_changes": null,
+      "early_starts": null
+    },
+    "blank": {
+      "caller_changes": null,
+      "early_starts": null
+    }
+  }
+}

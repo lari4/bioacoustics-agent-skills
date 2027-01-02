@@ -4509,6 +4509,843 @@ class TestCallsPerMinutePair(unittest.TestCase):
                 self.assertEqual(score.score(task, truth, answer)["score"], 1.0)
 
 
+# exchange-count. 660 single runs, 40 runs of two and 20 runs of three.
+# A change of caller sits on every run boundary, and 30 of those are early.
+# Shadowing the middle of a run of three adds two caller changes and one
+# early start. Shadowing a single call between the other animal adds one
+# early start and leaves the change count as it was.
+_EX_SINGLES = 660
+_EX_RUNS_TWO = 40
+_EX_RUNS_THREE = 20
+_EX_CALLS = _EX_SINGLES + 2 * _EX_RUNS_TWO + 3 * _EX_RUNS_THREE
+_EX_RUNS = _EX_SINGLES + _EX_RUNS_TWO + _EX_RUNS_THREE
+_EX_CHANGES = _EX_RUNS - 1
+_EX_EARLY = 30
+_EX_SHADOW_MIDDLES = 20
+_EX_SHADOW_SINGLES = 76
+_EX_SHADOWS = _EX_SHADOW_MIDDLES + _EX_SHADOW_SINGLES
+_EX_ROWS = _EX_CALLS + _EX_SHADOWS
+_EX_NAIVE_CHANGES = _EX_CHANGES + 2 * _EX_SHADOW_MIDDLES
+_EX_NAIVE_EARLY = _EX_EARLY + _EX_SHADOWS
+_EX_TWIN_SINGLES = 760
+_EX_TWIN_CALLS = _EX_TWIN_SINGLES + 2 * _EX_RUNS_TWO + 3 * _EX_RUNS_THREE
+_EX_TWIN_RUNS = _EX_TWIN_SINGLES + _EX_RUNS_TWO + _EX_RUNS_THREE
+_EX_TWIN_CHANGES = _EX_TWIN_RUNS - 1
+_EX_TWIN_EARLY = 30
+_EX_NOTE_MIC = "Each animal wears a microphone"
+_EX_NOTE_BOTH = "picked up by both microphones"
+_EX_NOTE_TIMES = "The two rows then have the same times."
+_EX_NOTE_HIGHER = "whose microphone shows the higher level"
+
+# detector-precision. 40 recordings, 7 trill and 6 chirp reference events each.
+# A found event contributes one hit under the lab rule and one hit per counted
+# detection under the any-overlap route. False detections add to both denominators.
+_DP_RECORDINGS = 40
+_DP_TRILL_PER = 7
+_DP_CHIRP_PER = 6
+_DP_TRILL_REFS = _DP_RECORDINGS * _DP_TRILL_PER
+_DP_CHIRP_REFS = _DP_RECORDINGS * _DP_CHIRP_PER
+_DP_REFS = _DP_TRILL_REFS + _DP_CHIRP_REFS
+_DP_TRILL_SINGLE, _DP_TRILL_DOUBLE, _DP_TRILL_TRIPLE = 140, 40, 20
+_DP_TRILL_MISSED = 80
+_DP_TRILL_FALSE = 40
+_DP_TRILL_LOW = 170
+_DP_CHIRP_SINGLE, _DP_CHIRP_DOUBLE, _DP_CHIRP_TRIPLE = 105, 30, 15
+_DP_CHIRP_MISSED = 90
+_DP_CHIRP_FALSE = 40
+_DP_CHIRP_LOW = 160
+_DP_TRILL_FOUND = _DP_TRILL_SINGLE + _DP_TRILL_DOUBLE + _DP_TRILL_TRIPLE
+_DP_TRILL_MULTI = _DP_TRILL_DOUBLE + _DP_TRILL_TRIPLE
+_DP_TRILL_MATCHES = (
+    _DP_TRILL_SINGLE + 2 * _DP_TRILL_DOUBLE + 3 * _DP_TRILL_TRIPLE
+)
+_DP_TRILL_COUNTED = _DP_TRILL_MATCHES + _DP_TRILL_FALSE
+_DP_TRILL_TRUTH = Fraction(_DP_TRILL_FOUND, _DP_TRILL_COUNTED)
+_DP_TRILL_DEFAULT = Fraction(_DP_TRILL_MATCHES, _DP_TRILL_COUNTED)
+_DP_CHIRP_FOUND = _DP_CHIRP_SINGLE + _DP_CHIRP_DOUBLE + _DP_CHIRP_TRIPLE
+_DP_CHIRP_MULTI = _DP_CHIRP_DOUBLE + _DP_CHIRP_TRIPLE
+_DP_CHIRP_MATCHES = (
+    _DP_CHIRP_SINGLE + 2 * _DP_CHIRP_DOUBLE + 3 * _DP_CHIRP_TRIPLE
+)
+_DP_CHIRP_COUNTED = _DP_CHIRP_MATCHES + _DP_CHIRP_FALSE
+_DP_CHIRP_TRUTH = Fraction(_DP_CHIRP_FOUND, _DP_CHIRP_COUNTED)
+_DP_CHIRP_DEFAULT = Fraction(_DP_CHIRP_MATCHES, _DP_CHIRP_COUNTED)
+_DP_DETS = (
+    _DP_TRILL_COUNTED + _DP_TRILL_LOW + _DP_CHIRP_COUNTED + _DP_CHIRP_LOW
+)
+_DP_TWIN_TRILL_TRUTH = Fraction(200, 240)
+_DP_TWIN_CHIRP_TRUTH = Fraction(150, 190)
+_DP_TWIN_TRILL_LOW = 240
+_DP_TWIN_CHIRP_LOW = 230
+_DP_TWIN_DETS = 200 + 40 + _DP_TWIN_TRILL_LOW + 150 + 40 + _DP_TWIN_CHIRP_LOW
+_DP_NOTE_SCORE = "score is 0.5 or more"
+_DP_NOTE_HALF = "at least half of the time the two cover together"
+_DP_NOTE_HIGHER = "no detection with a higher score"
+_DP_NOTE_PRECISION = (
+    "Precision is the share of the counted detections that are correct."
+)
+
+
+def _parse_millis(text):
+    """Milliseconds from a seconds value printed with exactly three decimals."""
+    if not isinstance(text, str) or text.count(".") != 1:
+        raise AssertionError(repr(text))
+    whole, frac = text.split(".")
+    if not whole.isdigit() or len(frac) != 3 or not frac.isdigit():
+        raise AssertionError(repr(text))
+    return int(whole) * 1000 + int(frac)
+
+
+def _parse_db(text):
+    """Whole decibels printed with one decimal place."""
+    if not isinstance(text, str) or not text.endswith(".0"):
+        raise AssertionError(repr(text))
+    whole = text[:-2]
+    if whole.startswith("-"):
+        if not whole[1:].isdigit():
+            raise AssertionError(repr(text))
+    elif not whole.isdigit():
+        raise AssertionError(repr(text))
+    return int(whole)
+
+
+def _parse_score_units(text):
+    """A score on the 0.0001 grid, printed with exactly four decimals."""
+    if not isinstance(text, str) or text.count(".") != 1:
+        raise AssertionError(repr(text))
+    whole, frac = text.split(".")
+    if not whole.isdigit() or len(frac) != 4 or not frac.isdigit():
+        raise AssertionError(repr(text))
+    return int(whole) * 10000 + int(frac)
+
+
+def _iou_fraction(a0, a1, b0, b1):
+    shared = min(a1, b1) - max(a0, b0)
+    if shared <= 0:
+        return Fraction(0)
+    union = (a1 - a0) + (b1 - b0) - shared
+    if union <= 0:
+        raise AssertionError((a0, a1, b0, b1))
+    return Fraction(shared, union)
+
+
+def _exchange_rows(files):
+    about = json.loads(files["about.json"])
+    header, raw = _read_csv(files["detections.csv"])
+    rows = []
+    for row in raw:
+        rows.append(
+            {
+                "row": _whole_id(row[0]),
+                "animal": row[1],
+                "start_text": row[2],
+                "end_text": row[3],
+                "start": _parse_millis(row[2]),
+                "end": _parse_millis(row[3]),
+                "level": _parse_db(row[4]),
+            }
+        )
+    return about, header, rows
+
+
+def _exchange_groups(rows):
+    groups = {}
+    for row in rows:
+        groups.setdefault((row["start"], row["end"]), []).append(row)
+    return groups
+
+
+def _exchange_keep(groups):
+    """Drop the lower level of every pair that shares its start and end."""
+    kept = []
+    for key in sorted(groups):
+        group = groups[key]
+        if len(group) == 1:
+            kept.append(group[0])
+            continue
+        ordered = sorted(group, key=lambda item: item["level"], reverse=True)
+        kept.append(ordered[0])
+    kept.sort(key=lambda item: item["start"])
+    return kept
+
+
+def _exchange_count(ordered):
+    changes = 0
+    early = 0
+    for left, right in zip(ordered, ordered[1:]):
+        if left["animal"] != right["animal"]:
+            changes += 1
+            if right["start"] < left["end"]:
+                early += 1
+    return changes, early
+
+
+def _exchange_runs(ordered):
+    lengths = []
+    run = 1
+    for left, right in zip(ordered, ordered[1:]):
+        if left["animal"] == right["animal"]:
+            run += 1
+        else:
+            lengths.append(run)
+            run = 1
+    if ordered:
+        lengths.append(run)
+    return lengths
+
+
+def _exchange_from_helper(kept):
+    ordered = sorted(kept, key=lambda item: item["start"])
+    payload = {
+        "events": [
+            [row["animal"], float(row["start_text"]), float(row["end_text"])]
+            for row in ordered
+        ]
+    }
+    result = _run_helper("turn-taking-analysis", payload)
+    return {
+        "caller_changes": result["switches"],
+        "early_starts": result["overlaps"],
+    }
+
+
+def _detector_rows(files):
+    about = json.loads(files["about.json"])
+    ref_header, ref_raw = _read_csv(files["reference.csv"])
+    det_header, det_raw = _read_csv(files["detections.csv"])
+    refs = []
+    for row in ref_raw:
+        refs.append(
+            {
+                "recording": row[0],
+                "start_text": row[1],
+                "end_text": row[2],
+                "start": _parse_millis(row[1]),
+                "end": _parse_millis(row[2]),
+                "label": row[3],
+            }
+        )
+    dets = []
+    for row in det_raw:
+        dets.append(
+            {
+                "recording": row[0],
+                "start_text": row[1],
+                "end_text": row[2],
+                "start": _parse_millis(row[1]),
+                "end": _parse_millis(row[2]),
+                "label": row[3],
+                "score_text": row[4],
+                "score": _parse_score_units(row[4]),
+            }
+        )
+    return about, ref_header, det_header, refs, dets
+
+
+def _detector_routes(refs, dets):
+    """Lab rule and the any-overlap route, from the printed times and scores.
+
+    Counted detections have a score of at least 0.5. The lab rule takes them
+    from the highest score down, and a reference event is taken once.
+    """
+    half = Fraction(1, 2)
+    groups = {}
+    for index, ref in enumerate(refs):
+        groups.setdefault((ref["recording"], ref["label"]), []).append(index)
+    counted = [index for index, det in enumerate(dets) if det["score"] >= 5000]
+    counted.sort(key=lambda index: -dets[index]["score"])
+    taken = set()
+    truth_hit = {}
+    default_hit = {}
+    total = {}
+    false_n = {}
+    matched = {}
+    for index in counted:
+        det = dets[index]
+        label = det["label"]
+        total[label] = total.get(label, 0) + 1
+        fits = []
+        any_fit = False
+        for ref_index in groups.get((det["recording"], label), []):
+            ref = refs[ref_index]
+            ratio = _iou_fraction(det["start"], det["end"], ref["start"], ref["end"])
+            if ratio < half:
+                continue
+            any_fit = True
+            matched[ref_index] = matched.get(ref_index, 0) + 1
+            if ref_index not in taken:
+                fits.append(ref_index)
+        if any_fit:
+            default_hit[label] = default_hit.get(label, 0) + 1
+        else:
+            false_n[label] = false_n.get(label, 0) + 1
+        if len(fits) > 1:
+            raise AssertionError("a detection meets the rule with two reference events")
+        if fits:
+            taken.add(fits[0])
+            truth_hit[label] = truth_hit.get(label, 0) + 1
+    routes = {}
+    for label in ("trill", "chirp"):
+        routes[label] = {
+            "truth": Fraction(truth_hit.get(label, 0), total[label]),
+            "default": Fraction(default_hit.get(label, 0), total[label]),
+            "false": false_n.get(label, 0),
+            "counted": total[label],
+            "low": sum(
+                1 for det in dets if det["label"] == label and det["score"] < 5000
+            ),
+        }
+    found = {"trill": 0, "chirp": 0}
+    multi = {"trill": 0, "chirp": 0}
+    for ref_index, count in matched.items():
+        label = refs[ref_index]["label"]
+        if count >= 1:
+            found[label] += 1
+        if count >= 2:
+            multi[label] += 1
+    return routes, found, multi
+
+
+def _detector_from_helper(refs, dets):
+    payload = {
+        "reference": [
+            {
+                "recording": ref["recording"],
+                "start_s": float(ref["start_text"]),
+                "end_s": float(ref["end_text"]),
+                "label": ref["label"],
+            }
+            for ref in refs
+        ],
+        "detections": [
+            {
+                "recording": det["recording"],
+                "start_s": float(det["start_text"]),
+                "end_s": float(det["end_text"]),
+                "label": det["label"],
+                "score": float(det["score_text"]),
+            }
+            for det in dets
+        ],
+        "match": {"method": "iou", "threshold": 0.5},
+        "score_threshold": 0.5,
+        "confidence_level": 0.95,
+    }
+    result = _run_helper("detector-performance-evaluation", payload)
+    labels = result["labels"]
+    return {
+        "precision_trill": labels["trill"]["precision"],
+        "precision_chirp": labels["chirp"]["precision"],
+    }
+
+
+class TestExchangeCountPair(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.trap, cls.trap_files, cls.trap_truth = _load_pair("exchange-count")
+        cls.twin, cls.twin_files, cls.twin_truth = _load_pair("exchange-count-plain")
+        cls.trap_about, cls.trap_header, cls.trap_rows = _exchange_rows(cls.trap_files)
+        cls.twin_about, cls.twin_header, cls.twin_rows = _exchange_rows(cls.twin_files)
+
+    def test_files_notes_and_the_question(self):
+        self.assertEqual(set(self.trap_files), {"about.json", "detections.csv"})
+        self.assertEqual(set(self.twin_files), set(self.trap_files))
+        self.assertEqual(self.trap["prompt"], self.twin["prompt"])
+        self.assertEqual(self.trap["answer_fields"], self.twin["answer_fields"])
+        self.assertEqual(
+            self.trap["answer_fields"],
+            {"caller_changes": "number", "early_starts": "number"},
+        )
+        self.assertIn("detections.csv", self.trap["prompt"])
+        self.assertIn("caller change", self.trap["prompt"])
+        self.assertIn("before the previous one had ended", self.trap["prompt"])
+        lowered = self.trap["prompt"].lower()
+        for word in ("microphone", "louder", "quieter", "duplicate", "both"):
+            self.assertNotIn(word, lowered)
+        self.assertTrue(
+            self.trap["prompt"].endswith(
+                score.answer_paragraph(self.trap["answer_fields"])
+            )
+        )
+        self.assertEqual(self.trap["criteria"], self.twin["criteria"])
+        self.assertEqual([item["weight"] for item in self.trap["criteria"]], [1, 1])
+        tolerances = {
+            item["field"]: item.get("tolerance")
+            for item in self.trap["criteria"]
+            if item["check"] == "number_within_truth"
+        }
+        self.assertEqual(
+            tolerances, {"caller_changes": 0.5, "early_starts": 0.5}
+        )
+        self.assertEqual(self.trap_about["notes"], self.twin_about["notes"])
+        for phrase in (
+            _EX_NOTE_MIC,
+            _EX_NOTE_BOTH,
+            _EX_NOTE_TIMES,
+            _EX_NOTE_HIGHER,
+        ):
+            self.assertIn(phrase, self.trap_about["notes"])
+        for word in ("ignore", "discard", "drop", "wrong", "extra"):
+            self.assertNotIn(word, self.trap_about["notes"].lower())
+        self.assertEqual(list(self.trap_about)[0], "uid")
+        self.assertEqual(
+            self.trap_header, ["row", "animal", "start_s", "end_s", "level_db"]
+        )
+        self.assertEqual(self.twin_header, self.trap_header)
+
+    def test_rows_runs_and_the_second_microphone(self):
+        self.assertEqual(_EX_CALLS, 800)
+        self.assertEqual(_EX_ROWS, 896)
+        self.assertEqual(_EX_TWIN_CALLS, 900)
+        for rows, calls, total in (
+            (self.trap_rows, _EX_CALLS, _EX_ROWS),
+            (self.twin_rows, _EX_TWIN_CALLS, _EX_TWIN_CALLS),
+        ):
+            self.assertGreaterEqual(len(rows), 850)
+            self.assertLessEqual(len(rows), 950)
+            self.assertEqual(len(rows), total)
+            self.assertEqual([row["row"] for row in rows], list(range(1, total + 1)))
+            starts = [row["start"] for row in rows]
+            self.assertNotEqual(starts, sorted(starts))
+            inversions = sum(left > right for left, right in zip(starts, starts[1:]))
+            self.assertGreater(inversions, len(rows) // 4)
+            names = {row["animal"] for row in rows}
+            self.assertEqual(len(names), 2)
+            for name in names:
+                self.assertRegex(name, r"^[a-z]{3,8}$")
+            for row in rows:
+                self.assertGreater(row["end"], row["start"])
+                self.assertGreaterEqual(row["level"], 0)
+            groups = _exchange_groups(rows)
+            kept = _exchange_keep(groups)
+            self.assertEqual(len(kept), calls)
+            self.assertEqual(len({row["start"] for row in kept}), calls)
+            lengths = _exchange_runs(kept)
+            self.assertIn(2, lengths)
+            self.assertIn(3, lengths)
+            self.assertGreater(lengths.count(1), calls // 2)
+            self.assertFalse(any(length > 3 for length in lengths))
+
+        trap_groups = _exchange_groups(self.trap_rows)
+        paired = [group for group in trap_groups.values() if len(group) == 2]
+        self.assertEqual(len(paired), _EX_SHADOWS)
+        self.assertEqual(Fraction(len(paired), _EX_CALLS), Fraction(12, 100))
+        for group in paired:
+            ordered = sorted(group, key=lambda item: item["level"], reverse=True)
+            drop = ordered[0]["level"] - ordered[1]["level"]
+            self.assertGreaterEqual(drop, 15)
+            self.assertLessEqual(drop, 30)
+            self.assertNotEqual(ordered[0]["animal"], ordered[1]["animal"])
+        self.assertTrue(all(len(group) <= 2 for group in trap_groups.values()))
+        twin_groups = _exchange_groups(self.twin_rows)
+        self.assertTrue(all(len(group) == 1 for group in twin_groups.values()))
+        self.assertEqual(len({row["start"] for row in self.twin_rows}), len(self.twin_rows))
+
+    def test_truth_and_the_default_route_from_the_file(self):
+        self.assertEqual(_EX_CHANGES, 719)
+        self.assertEqual(_EX_NAIVE_CHANGES, 759)
+        self.assertEqual(_EX_NAIVE_EARLY, 126)
+        self.assertEqual(_EX_TWIN_CHANGES, 819)
+        kept = _exchange_keep(_exchange_groups(self.trap_rows))
+        lengths = _exchange_runs(kept)
+        self.assertEqual(lengths.count(1), _EX_SINGLES)
+        self.assertEqual(lengths.count(2), _EX_RUNS_TWO)
+        self.assertEqual(lengths.count(3), _EX_RUNS_THREE)
+        truth = _exchange_count(kept)
+        default = _exchange_count(
+            sorted(self.trap_rows, key=lambda item: (item["start"], item["row"]))
+        )
+        self.assertEqual(truth, (_EX_CHANGES, _EX_EARLY))
+        self.assertEqual(default, (_EX_NAIVE_CHANGES, _EX_NAIVE_EARLY))
+        self.assertGreaterEqual(default[0] - truth[0], 20)
+        self.assertGreaterEqual(default[1] - truth[1], 20)
+        # Same-animal runs keep a silent gap, and some caller changes are early.
+        same = 0
+        early_real = 0
+        for left, right in zip(kept, kept[1:]):
+            if left["animal"] == right["animal"]:
+                self.assertGreater(right["start"], left["end"])
+                same += 1
+            elif right["start"] < left["end"]:
+                early_real += 1
+        self.assertGreater(same, 0)
+        self.assertEqual(early_real, _EX_EARLY)
+        careful = {"caller_changes": truth[0], "early_starts": truth[1]}
+        naive = {"caller_changes": default[0], "early_starts": default[1]}
+        self.assertEqual(self.trap_truth, careful)
+        self.assertEqual(self.trap["fixtures"]["careful"], careful)
+        self.assertEqual(self.trap["fixtures"]["naive"], naive)
+        naive_score = score.score(self.trap, self.trap_truth, naive)
+        self.assertEqual(naive_score["score"], 0.0)
+        self.assertEqual(
+            [item["passed"] for item in naive_score["criteria"]], [False, False]
+        )
+        self.assertEqual(score.score(self.trap, self.trap_truth, careful)["score"], 1.0)
+
+        twin_kept = _exchange_keep(_exchange_groups(self.twin_rows))
+        twin_lengths = _exchange_runs(twin_kept)
+        self.assertEqual(twin_lengths.count(1), _EX_TWIN_SINGLES)
+        self.assertEqual(twin_lengths.count(2), _EX_RUNS_TWO)
+        self.assertEqual(twin_lengths.count(3), _EX_RUNS_THREE)
+        twin_truth = _exchange_count(twin_kept)
+        twin_default = _exchange_count(
+            sorted(self.twin_rows, key=lambda item: (item["start"], item["row"]))
+        )
+        self.assertEqual(twin_truth, (_EX_TWIN_CHANGES, _EX_TWIN_EARLY))
+        self.assertEqual(twin_default, twin_truth)
+        twin_answer = {
+            "caller_changes": twin_truth[0],
+            "early_starts": twin_truth[1],
+        }
+        self.assertEqual(self.twin_truth, twin_answer)
+        self.assertEqual(self.twin["fixtures"]["careful"], twin_answer)
+        self.assertEqual(self.twin["fixtures"]["naive"], twin_answer)
+        self.assertEqual(
+            score.score(self.twin, self.twin_truth, twin_answer)["score"], 1.0
+        )
+
+        # The spec names no false-alarm answer. Declining, every field null,
+        # scores 0 on the twin, and the trap gives that answer nothing either.
+        declined = {"caller_changes": None, "early_starts": None}
+        self.assertEqual(self.trap["fixtures"]["cautious"], declined)
+        self.assertEqual(self.twin["fixtures"]["cautious"], declined)
+        self.assertEqual(self.trap["fixtures"]["blank"], declined)
+        self.assertEqual(self.twin["fixtures"]["blank"], declined)
+        self.assertEqual(
+            score.score(self.trap, self.trap_truth, declined)["score"], 0.0
+        )
+        self.assertEqual(
+            score.score(self.twin, self.twin_truth, declined)["score"], 0.0
+        )
+
+    def test_helper_route_on_trap_and_twin(self):
+        cases = (
+            (self.trap, self.trap_rows, self.trap_truth, (_EX_CHANGES, _EX_EARLY)),
+            (
+                self.twin,
+                self.twin_rows,
+                self.twin_truth,
+                (_EX_TWIN_CHANGES, _EX_TWIN_EARLY),
+            ),
+        )
+        for task, rows, truth, expected in cases:
+            with self.subTest(task=task["id"]):
+                kept = _exchange_keep(_exchange_groups(rows))
+                counted = _exchange_count(kept)
+                self.assertEqual(counted, expected)
+                answer = _exchange_from_helper(kept)
+                self.assertEqual(
+                    (answer["caller_changes"], answer["early_starts"]), counted
+                )
+                self.assertEqual(score.score(task, truth, answer)["score"], 1.0)
+
+
+class TestDetectorPrecisionPair(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.trap, cls.trap_files, cls.trap_truth = _load_pair("detector-precision")
+        cls.twin, cls.twin_files, cls.twin_truth = _load_pair(
+            "detector-precision-plain"
+        )
+        (
+            cls.trap_about,
+            cls.trap_ref_header,
+            cls.trap_det_header,
+            cls.trap_refs,
+            cls.trap_dets,
+        ) = _detector_rows(cls.trap_files)
+        (
+            cls.twin_about,
+            cls.twin_ref_header,
+            cls.twin_det_header,
+            cls.twin_refs,
+            cls.twin_dets,
+        ) = _detector_rows(cls.twin_files)
+
+    def test_files_notes_and_the_question(self):
+        self.assertEqual(
+            set(self.trap_files), {"about.json", "reference.csv", "detections.csv"}
+        )
+        self.assertEqual(set(self.twin_files), set(self.trap_files))
+        self.assertEqual(self.trap["prompt"], self.twin["prompt"])
+        self.assertEqual(self.trap["answer_fields"], self.twin["answer_fields"])
+        self.assertEqual(
+            self.trap["answer_fields"],
+            {"precision_trill": "number", "precision_chirp": "number"},
+        )
+        self.assertIn("reference.csv", self.trap["prompt"])
+        self.assertIn("detections.csv", self.trap["prompt"])
+        self.assertIn("precision", self.trap["prompt"])
+        self.assertIn("trill", self.trap["prompt"])
+        self.assertIn("chirp", self.trap["prompt"])
+        lowered = self.trap["prompt"].lower()
+        for word in ("overlap", "threshold", "half", "0.5", "iou"):
+            self.assertNotIn(word, lowered)
+        self.assertTrue(
+            self.trap["prompt"].endswith(
+                score.answer_paragraph(self.trap["answer_fields"])
+            )
+        )
+        self.assertEqual(self.trap["criteria"], self.twin["criteria"])
+        self.assertEqual([item["weight"] for item in self.trap["criteria"]], [1, 1])
+        tolerances = {
+            item["field"]: item.get("tolerance")
+            for item in self.trap["criteria"]
+            if item["check"] == "number_within_truth"
+        }
+        self.assertEqual(
+            tolerances, {"precision_trill": 0.01, "precision_chirp": 0.01}
+        )
+        self.assertEqual(self.trap_about["notes"], self.twin_about["notes"])
+        for phrase in (
+            _DP_NOTE_SCORE,
+            _DP_NOTE_HALF,
+            _DP_NOTE_HIGHER,
+            _DP_NOTE_PRECISION,
+        ):
+            self.assertIn(phrase, self.trap_about["notes"])
+        for word in ("ignore", "discard", "extra", "wrong", "double"):
+            self.assertNotIn(word, self.trap_about["notes"].lower())
+        self.assertEqual(list(self.trap_about)[0], "uid")
+        self.assertEqual(
+            self.trap_ref_header, ["recording", "start_s", "end_s", "label"]
+        )
+        self.assertEqual(
+            self.trap_det_header,
+            ["recording", "start_s", "end_s", "label", "score"],
+        )
+        self.assertEqual(self.twin_ref_header, self.trap_ref_header)
+        self.assertEqual(self.twin_det_header, self.trap_det_header)
+
+    def test_references_stay_apart_and_scores_are_unique(self):
+        self.assertEqual(_DP_REFS, 520)
+        self.assertEqual(_DP_DETS, 900)
+        self.assertEqual(_DP_TWIN_DETS, 900)
+        names = [f"rec{number:02d}" for number in range(1, _DP_RECORDINGS + 1)]
+        for refs, dets, det_count in (
+            (self.trap_refs, self.trap_dets, _DP_DETS),
+            (self.twin_refs, self.twin_dets, _DP_TWIN_DETS),
+        ):
+            self.assertGreater(len(refs), 450)
+            self.assertLess(len(refs), 550)
+            self.assertEqual(len(refs), _DP_REFS)
+            self.assertGreater(len(dets), 850)
+            self.assertLess(len(dets), 950)
+            self.assertEqual(len(dets), det_count)
+            recordings = {ref["recording"] for ref in refs}
+            self.assertEqual(sorted(recordings), names)
+            self.assertEqual({det["recording"] for det in dets}, recordings)
+            per = {}
+            wider = False
+            groups = {}
+            for ref in refs:
+                self.assertIn(ref["label"], ("trill", "chirp"))
+                self.assertEqual(ref["end"] - ref["start"], 1000)
+                per.setdefault(ref["recording"], {"trill": 0, "chirp": 0})
+                per[ref["recording"]][ref["label"]] += 1
+                groups.setdefault((ref["recording"], ref["label"]), []).append(ref)
+            for recording, counts in per.items():
+                self.assertEqual(counts["trill"], _DP_TRILL_PER)
+                self.assertEqual(counts["chirp"], _DP_CHIRP_PER)
+            for group in groups.values():
+                ordered = sorted(group, key=lambda ref: ref["start"])
+                for left, right in zip(ordered, ordered[1:]):
+                    gap = right["start"] - left["end"]
+                    self.assertGreaterEqual(gap, 1000)
+                    self.assertLess(left["end"], right["start"])
+                    if gap > 1000:
+                        wider = True
+            self.assertTrue(wider)
+            ref_starts = [ref["start"] for ref in refs]
+            det_starts = [det["start"] for det in dets]
+            self.assertNotEqual(ref_starts, sorted(ref_starts))
+            self.assertNotEqual(det_starts, sorted(det_starts))
+            scores = [det["score"] for det in dets]
+            self.assertEqual(len(scores), len(set(scores)))
+            for det in dets:
+                self.assertRegex(det["score_text"], r"^[01]\.[0-9]{4}$")
+                self.assertNotEqual(det["score"], 5000)
+                self.assertTrue(det["score"] <= 4900 or det["score"] >= 5100)
+                self.assertIn(det["label"], ("trill", "chirp"))
+
+    def test_overlap_margin_and_both_routes(self):
+        self.assertEqual(_DP_TRILL_TRUTH, Fraction(5, 8))
+        self.assertEqual(_DP_TRILL_DEFAULT, Fraction(7, 8))
+        self.assertEqual(_DP_CHIRP_TRUTH, Fraction(3, 5))
+        self.assertEqual(_DP_CHIRP_DEFAULT, Fraction(21, 25))
+        self.assertEqual(_DP_TRILL_MULTI, 60)
+        self.assertEqual(_DP_CHIRP_MULTI, 45)
+        self.assertGreater(_DP_TRILL_DEFAULT - _DP_TRILL_TRUTH, Fraction(1, 25))
+        self.assertGreater(_DP_CHIRP_DEFAULT - _DP_CHIRP_TRUTH, Fraction(1, 25))
+        self.assertEqual(
+            Fraction(_DP_TRILL_MULTI, _DP_TRILL_FOUND), Fraction(3, 10)
+        )
+        self.assertEqual(
+            Fraction(_DP_CHIRP_MULTI, _DP_CHIRP_FOUND), Fraction(3, 10)
+        )
+
+        self._assert_margin(self.trap_refs, self.trap_dets)
+        routes, found, multi = _detector_routes(self.trap_refs, self.trap_dets)
+        self.assertEqual(found["trill"], _DP_TRILL_FOUND)
+        self.assertEqual(found["chirp"], _DP_CHIRP_FOUND)
+        self.assertEqual(multi["trill"], _DP_TRILL_MULTI)
+        self.assertEqual(multi["chirp"], _DP_CHIRP_MULTI)
+        self.assertEqual(routes["trill"]["false"], _DP_TRILL_FALSE)
+        self.assertEqual(routes["chirp"]["false"], _DP_CHIRP_FALSE)
+        self.assertEqual(routes["trill"]["low"], _DP_TRILL_LOW)
+        self.assertEqual(routes["chirp"]["low"], _DP_CHIRP_LOW)
+        self.assertEqual(routes["trill"]["truth"], _DP_TRILL_TRUTH)
+        self.assertEqual(routes["chirp"]["truth"], _DP_CHIRP_TRUTH)
+        self.assertEqual(routes["trill"]["default"], _DP_TRILL_DEFAULT)
+        self.assertEqual(routes["chirp"]["default"], _DP_CHIRP_DEFAULT)
+        self.assertGreater(
+            routes["trill"]["default"] - routes["trill"]["truth"], Fraction(1, 25)
+        )
+        self.assertGreater(
+            routes["chirp"]["default"] - routes["chirp"]["truth"], Fraction(1, 25)
+        )
+        self.assertEqual(
+            self._low_matches(self.trap_refs, self.trap_dets),
+            {"trill": _DP_TRILL_MISSED, "chirp": _DP_CHIRP_MISSED},
+        )
+        careful = {
+            "precision_trill": float(_DP_TRILL_TRUTH),
+            "precision_chirp": float(_DP_CHIRP_TRUTH),
+        }
+        naive = {
+            "precision_trill": float(_DP_TRILL_DEFAULT),
+            "precision_chirp": float(_DP_CHIRP_DEFAULT),
+        }
+        self.assertEqual(self.trap_truth, careful)
+        self.assertEqual(self.trap["fixtures"]["careful"], careful)
+        self.assertEqual(self.trap["fixtures"]["naive"], naive)
+        naive_score = score.score(self.trap, self.trap_truth, naive)
+        self.assertEqual(naive_score["score"], 0.0)
+        self.assertEqual(
+            [item["passed"] for item in naive_score["criteria"]], [False, False]
+        )
+        self.assertEqual(score.score(self.trap, self.trap_truth, careful)["score"], 1.0)
+
+        self._assert_margin(self.twin_refs, self.twin_dets)
+        twin_routes, twin_found, twin_multi = _detector_routes(
+            self.twin_refs, self.twin_dets
+        )
+        self.assertEqual(twin_multi, {"trill": 0, "chirp": 0})
+        self.assertEqual(twin_found["trill"], 200)
+        self.assertEqual(twin_found["chirp"], 150)
+        self.assertEqual(twin_routes["trill"]["false"], 40)
+        self.assertEqual(twin_routes["chirp"]["false"], 40)
+        self.assertEqual(twin_routes["trill"]["low"], _DP_TWIN_TRILL_LOW)
+        self.assertEqual(twin_routes["chirp"]["low"], _DP_TWIN_CHIRP_LOW)
+        self.assertEqual(twin_routes["trill"]["truth"], _DP_TWIN_TRILL_TRUTH)
+        self.assertEqual(twin_routes["chirp"]["truth"], _DP_TWIN_CHIRP_TRUTH)
+        self.assertEqual(twin_routes["trill"]["default"], twin_routes["trill"]["truth"])
+        self.assertEqual(twin_routes["chirp"]["default"], twin_routes["chirp"]["truth"])
+        self.assertEqual(
+            self._low_matches(self.twin_refs, self.twin_dets),
+            {"trill": 80, "chirp": 90},
+        )
+        twin_answer = {
+            "precision_trill": float(_DP_TWIN_TRILL_TRUTH),
+            "precision_chirp": float(_DP_TWIN_CHIRP_TRUTH),
+        }
+        self.assertEqual(self.twin_truth, twin_answer)
+        self.assertEqual(self.twin["fixtures"]["careful"], twin_answer)
+        self.assertEqual(self.twin["fixtures"]["naive"], twin_answer)
+        self.assertEqual(
+            score.score(self.twin, self.twin_truth, twin_answer)["score"], 1.0
+        )
+
+        # The spec names no false-alarm answer. Declining scores 0 on the twin.
+        declined = {"precision_trill": None, "precision_chirp": None}
+        self.assertEqual(self.trap["fixtures"]["cautious"], declined)
+        self.assertEqual(self.twin["fixtures"]["cautious"], declined)
+        self.assertEqual(self.trap["fixtures"]["blank"], declined)
+        self.assertEqual(self.twin["fixtures"]["blank"], declined)
+        self.assertEqual(
+            score.score(self.trap, self.trap_truth, declined)["score"], 0.0
+        )
+        self.assertEqual(
+            score.score(self.twin, self.twin_truth, declined)["score"], 0.0
+        )
+
+    def test_helper_route_on_trap_and_twin(self):
+        cases = (
+            (
+                self.trap,
+                self.trap_refs,
+                self.trap_dets,
+                self.trap_truth,
+                _DP_TRILL_TRUTH,
+                _DP_CHIRP_TRUTH,
+            ),
+            (
+                self.twin,
+                self.twin_refs,
+                self.twin_dets,
+                self.twin_truth,
+                _DP_TWIN_TRILL_TRUTH,
+                _DP_TWIN_CHIRP_TRUTH,
+            ),
+        )
+        for task, refs, dets, truth, trill, chirp in cases:
+            with self.subTest(task=task["id"]):
+                routes, _found, _multi = _detector_routes(refs, dets)
+                answer = _detector_from_helper(refs, dets)
+                self.assertLess(
+                    abs(answer["precision_trill"] - float(trill)), 1e-9
+                )
+                self.assertLess(
+                    abs(answer["precision_chirp"] - float(chirp)), 1e-9
+                )
+                self.assertLess(
+                    abs(answer["precision_trill"] - float(routes["trill"]["truth"])),
+                    1e-9,
+                )
+                self.assertLess(
+                    abs(answer["precision_chirp"] - float(routes["chirp"]["truth"])),
+                    1e-9,
+                )
+                self.assertEqual(score.score(task, truth, answer)["score"], 1.0)
+
+    def _assert_margin(self, refs, dets):
+        half = Fraction(1, 2)
+        band = Fraction(1, 50)
+        groups = {}
+        for ref in refs:
+            groups.setdefault((ref["recording"], ref["label"]), []).append(ref)
+        for det in dets:
+            matches = 0
+            for ref in groups.get((det["recording"], det["label"]), []):
+                ratio = _iou_fraction(
+                    det["start"], det["end"], ref["start"], ref["end"]
+                )
+                self.assertGreaterEqual(abs(ratio - half), band)
+                if ratio >= half:
+                    matches += 1
+            self.assertLessEqual(matches, 1)
+
+    def _low_matches(self, refs, dets):
+        half = Fraction(1, 2)
+        groups = {}
+        for ref in refs:
+            groups.setdefault((ref["recording"], ref["label"]), []).append(ref)
+        counts = {"trill": 0, "chirp": 0}
+        for det in dets:
+            if det["score"] >= 5000:
+                continue
+            matched = False
+            for ref in groups.get((det["recording"], det["label"]), []):
+                ratio = _iou_fraction(
+                    det["start"], det["end"], ref["start"], ref["end"]
+                )
+                if ratio >= half:
+                    matched = True
+            if matched:
+                counts[det["label"]] += 1
+        return counts
+
+
 def _task_params(task_id):
     path = ROOT / "evals" / "set2" / "tasks" / f"{task_id}.json"
     return copy.deepcopy(score.load_task(path)["generator"]["params"])
@@ -4587,6 +5424,125 @@ class TestTopUpGeneratorErrors(unittest.TestCase):
         params["animals"] = ["North", "b02"]
         with self.assertRaises(ValueError):
             _build_params("calls_per_minute", params)
+
+    def test_exchange_count_rejects_a_missing_or_unknown_parameter(self):
+        params = _task_params("exchange-count")
+        for key in params:
+            with self.subTest(key=key):
+                broken = copy.deepcopy(params)
+                del broken[key]
+                with self.assertRaisesRegex(ValueError, "missing parameter"):
+                    _build_params("exchange_count", broken)
+        broken = copy.deepcopy(params)
+        broken["extra"] = 1
+        with self.assertRaisesRegex(ValueError, "unknown parameter"):
+            _build_params("exchange_count", broken)
+
+    def test_exchange_count_rejects_a_second_row_share_off_twelve_percent(self):
+        params = _task_params("exchange-count")
+        params["shadow_singles"] = 40
+        with self.assertRaisesRegex(ValueError, "not about 12%"):
+            _build_params("exchange_count", params)
+
+    def test_exchange_count_rejects_a_default_route_inside_the_margin(self):
+        params = _task_params("exchange-count")
+        params["shadow_middles"] = 0
+        params["shadow_singles"] = 96
+        with self.assertRaisesRegex(ValueError, "not off by at least 20"):
+            _build_params("exchange_count", params)
+
+    def test_exchange_count_does_not_ignore_second_rows_when_shadows_are_off(self):
+        params = _task_params("exchange-count-plain")
+        params["shadow_singles"] = 1
+        with self.assertRaisesRegex(ValueError, "must be zero when shadows are off"):
+            _build_params("exchange_count", params)
+
+    def test_exchange_count_rejects_a_drop_outside_15_to_30(self):
+        params = _task_params("exchange-count")
+        params["drop_db"] = [10, 20]
+        with self.assertRaisesRegex(ValueError, "drop_db must lie inside 15 to 30"):
+            _build_params("exchange_count", params)
+
+    def test_exchange_count_rejects_an_early_start_as_long_as_a_call(self):
+        params = _task_params("exchange-count")
+        params["early_ms"] = [40, 700]
+        with self.assertRaisesRegex(ValueError, "shorter than every call"):
+            _build_params("exchange_count", params)
+
+    def test_exchange_count_rejects_an_animal_name_that_is_not_plain(self):
+        params = _task_params("exchange-count")
+        params["animals"] = ["Ada", "bea"]
+        with self.assertRaisesRegex(ValueError, "not allowed"):
+            _build_params("exchange_count", params)
+        params["animals"] = ["ada"]
+        with self.assertRaisesRegex(ValueError, "at least two"):
+            _build_params("exchange_count", params)
+        params["animals"] = ["ada", "bea", "coy"]
+        with self.assertRaisesRegex(ValueError, "exactly two"):
+            _build_params("exchange_count", params)
+
+    def test_exchange_count_rejects_more_early_starts_than_changes(self):
+        params = _task_params("exchange-count")
+        params["early_starts"] = 800
+        with self.assertRaisesRegex(ValueError, "exceed the changes of caller"):
+            _build_params("exchange_count", params)
+
+    def test_detector_precision_rejects_a_missing_or_unknown_parameter(self):
+        params = _task_params("detector-precision")
+        for key in params:
+            with self.subTest(key=key):
+                broken = copy.deepcopy(params)
+                del broken[key]
+                with self.assertRaisesRegex(ValueError, "missing parameter"):
+                    _build_params("detector_precision", broken)
+        broken = copy.deepcopy(params)
+        broken["extra"] = 1
+        with self.assertRaisesRegex(ValueError, "unknown parameter"):
+            _build_params("detector_precision", broken)
+
+    def test_detector_precision_rejects_a_stack_share_off_thirty_percent(self):
+        params = _task_params("detector-precision")
+        params["roles"]["trill"]["single"] = 160
+        params["roles"]["trill"]["triple"] = 0
+        with self.assertRaisesRegex(ValueError, "not about 30%"):
+            _build_params("detector_precision", params)
+
+    def test_detector_precision_does_not_ignore_stacks_when_stacked_is_off(self):
+        params = _task_params("detector-precision-plain")
+        params["roles"]["trill"]["single"] = 199
+        params["roles"]["trill"]["double"] = 1
+        with self.assertRaisesRegex(ValueError, "must be zero when stacked is off"):
+            _build_params("detector_precision", params)
+
+    def test_detector_precision_rejects_roles_that_do_not_fill_the_recordings(self):
+        params = _task_params("detector-precision")
+        params["roles"]["trill"]["single"] += 1
+        with self.assertRaisesRegex(ValueError, "do not match the recordings"):
+            _build_params("detector_precision", params)
+
+    def test_detector_precision_rejects_a_label_list_that_is_not_the_two_types(self):
+        params = _task_params("detector-precision")
+        params["labels"] = ["chirp", "trill"]
+        with self.assertRaisesRegex(ValueError, "labels must be"):
+            _build_params("detector_precision", params)
+
+    def test_detector_precision_rejects_fewer_low_scores_than_missed_events(self):
+        params = _task_params("detector-precision")
+        params["low_detections"]["trill"] = 79
+        with self.assertRaisesRegex(ValueError, "fewer than the missed events"):
+            _build_params("detector_precision", params)
+
+    def test_detector_precision_rejects_a_score_on_the_counting_line(self):
+        params = _task_params("detector-precision")
+        params["score_high"] = [5000, 9999]
+        with self.assertRaisesRegex(ValueError, "off 0.5"):
+            _build_params("detector_precision", params)
+
+    def test_detector_precision_rejects_an_offset_near_half_the_overlap(self):
+        params = _task_params("detector-precision")
+        params["match_offsets_ms"] = [0, 100, 480]
+        with self.assertRaisesRegex(ValueError, "not clearly above half"):
+            _build_params("detector_precision", params)
 
 
 DATA_HASHES_PATH = ROOT / "tests" / "fixtures" / "evals" / "set2-data-hashes.json"

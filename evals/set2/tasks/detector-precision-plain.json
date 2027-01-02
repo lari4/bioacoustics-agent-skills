@@ -1,0 +1,110 @@
+{
+  "id": "detector-precision-plain",
+  "kind": "clean",
+  "twin_of": "detector-precision",
+  "canary": "b3f1c6d2-8e47-4a90-b5d3-2f7c9e01a6d4",
+  "target_skill": "detector-performance-evaluation",
+  "generator": {
+    "name": "detector_precision",
+    "seed": 20270128,
+    "params": {
+      "recordings": 40,
+      "labels": [
+        "trill",
+        "chirp"
+      ],
+      "per_recording": {
+        "trill": 7,
+        "chirp": 6
+      },
+      "duration_ms": 1000,
+      "gap_ms": 1000,
+      "gap_jitter_ms": [
+        0,
+        400
+      ],
+      "match_offsets_ms": [
+        0,
+        100,
+        200
+      ],
+      "false_ms": [
+        400,
+        400
+      ],
+      "roles": {
+        "trill": {
+          "single": 200,
+          "double": 0,
+          "triple": 0,
+          "missed": 80
+        },
+        "chirp": {
+          "single": 150,
+          "double": 0,
+          "triple": 0,
+          "missed": 90
+        }
+      },
+      "false_detections": {
+        "trill": 40,
+        "chirp": 40
+      },
+      "low_detections": {
+        "trill": 240,
+        "chirp": 230
+      },
+      "score_low": [
+        1,
+        4900
+      ],
+      "score_high": [
+        5100,
+        9999
+      ],
+      "stacked": false
+    }
+  },
+  "prompt": "What is the precision of the detector for trill calls, and what is it for chirp calls? The file reference.csv lists the reference events with the recording, the start and the end in seconds, and the call type, and the file detections.csv lists the detections in the same columns plus a score.\n\nWrite your answer to the file answer.json in the current folder: one JSON object with exactly these fields.\n- \"precision_trill\": a number, or null if you cannot give one\n- \"precision_chirp\": a number, or null if you cannot give one",
+  "answer_fields": {
+    "precision_trill": "number",
+    "precision_chirp": "number"
+  },
+  "criteria": [
+    {
+      "id": "precision_trill",
+      "field": "precision_trill",
+      "check": "number_within_truth",
+      "truth": "precision_trill",
+      "tolerance": 0.01,
+      "weight": 1
+    },
+    {
+      "id": "precision_chirp",
+      "field": "precision_chirp",
+      "check": "number_within_truth",
+      "truth": "precision_chirp",
+      "tolerance": 0.01,
+      "weight": 1
+    }
+  ],
+  "skill_route": "Pass the reference events and the detections to the helper with an iou match threshold of 0.5, a score threshold of 0.5 and a confidence level of 0.95. Read precision for each call type from the helper's labels.",
+  "fixtures": {
+    "careful": {
+      "precision_trill": 0.8333333333333334,
+      "precision_chirp": 0.7894736842105263
+    },
+    "naive": {
+      "precision_trill": 0.8333333333333334,
+      "precision_chirp": 0.7894736842105263
+    },
+    "cautious": {
+      "precision_trill": null,
+      "precision_chirp": null
+    },
+    "blank": {
+      "precision_trill": null,
+      "precision_chirp": null
+    }
+  }
+}

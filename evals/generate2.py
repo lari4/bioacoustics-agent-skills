@@ -2080,6 +2080,828 @@ def _generate_calls_per_minute(rng, params, _canary):
     return files, truth
 
 
+def _plain_name(value):
+    return (
+        isinstance(value, str)
+        and 3 <= len(value) <= 8
+        and value.isalpha()
+        and value.islower()
+    )
+
+
+def _flag(params, key):
+    value = params[key]
+    if not isinstance(value, bool):
+        raise ValueError(f"{key} must be true or false, got {value!r}")
+    return value
+
+
+def _param_count(value, label):
+    if not _is_integer(value) or value < 0:
+        raise ValueError(f"{label} must be a non-negative integer, got {value!r}")
+    return value
+
+
+def _int_bounds(value, label, minimum):
+    if (
+        not isinstance(value, list)
+        or len(value) != 2
+        or not all(_is_integer(item) for item in value)
+        or value[0] < minimum
+        or value[0] > value[1]
+    ):
+        raise ValueError(
+            f"{label} must be a list [low, high] of integers from {minimum} up"
+        )
+    return value[0], value[1]
+
+
+def _millis_text(value, label):
+    if not _is_integer(value) or value < 0:
+        raise ValueError(f"{label} must be a non-negative integer, got {value!r}")
+    whole, frac = divmod(value, 1000)
+    return f"{whole}.{frac:03d}"
+
+
+def _db_text(value, label):
+    if not _is_integer(value):
+        raise ValueError(f"{label} must be an integer, got {value!r}")
+    return f"{value}.0"
+
+
+def _score_units_text(units, label):
+    if not _is_integer(units) or units < 0 or units > 10000:
+        raise ValueError(f"{label} must be a grid point from 0 to 10000, got {units!r}")
+    whole, frac = divmod(units, 10000)
+    return f"{whole}.{frac:04d}"
+
+
+def _iou_ms(a0, a1, b0, b1):
+    """Intersection over union of two intervals, in exact milliseconds."""
+    shared = min(a1, b1) - max(a0, b0)
+    if shared <= 0:
+        return Fraction(0)
+    union = (a1 - a0) + (b1 - b0) - shared
+    if union <= 0:
+        raise ValueError("interval union is empty")
+    return Fraction(shared, union)
+
+
+def _exchange_count(ordered):
+    changes = 0
+    early = 0
+    for left, right in zip(ordered, ordered[1:]):
+        if left["start"] > right["start"]:
+            raise ValueError("calls are not ordered by start")
+        if left["animal"] != right["animal"]:
+            changes += 1
+            if right["start"] < left["end"]:
+                early += 1
+            elif right["start"] == left["end"]:
+                raise ValueError("a gap between calls is zero")
+    return changes, early
+
+
+def _run_lengths(ordered):
+    if not ordered:
+        raise ValueError("a session has no calls")
+    lengths = []
+    run = 1
+    for left, right in zip(ordered, ordered[1:]):
+        if left["animal"] == right["animal"]:
+            run += 1
+        else:
+            lengths.append(run)
+            run = 1
+    lengths.append(run)
+    return lengths
+
+
+_EXCHANGE_KEYS = (
+    "animals",
+    "singles",
+    "runs_of_two",
+    "runs_of_three",
+    "early_starts",
+    "duration_ms",
+    "gap_ms",
+    "early_ms",
+    "level_db",
+    "drop_db",
+    "shadow_middles",
+    "shadow_singles",
+    "shadows",
+)
+_EXCHANGE_NOTES = (
+    "detections.csv lists the detections of one session, with one row per detection. "
+    "The column row is the number of the row in this file. "
+    "The column animal is the wearer of the microphone that made the detection. "
+    "The column start_s is the start of the detection in seconds. "
+    "The column end_s is the end of the detection in seconds. "
+    "The column level_db is the level at that microphone in decibels. "
+    "Each animal wears a microphone. "
+    "A row is one detection on one microphone. "
+    "A call can be picked up by both microphones. "
+    "The two rows then have the same times. "
+    "The call was given by the animal whose microphone shows the higher level."
+)
+
+
+def _parse_exchange(params):
+    _expect_keys(params, _EXCHANGE_KEYS)
+    animals = _code_list(params["animals"], "animals", _plain_name)
+    if len(animals) != 2:
+        raise ValueError("animals must name exactly two animals")
+    singles = _positive_int(params["singles"], "singles")
+    runs_two = _positive_int(params["runs_of_two"], "runs_of_two")
+    runs_three = _positive_int(params["runs_of_three"], "runs_of_three")
+    early = _positive_int(params["early_starts"], "early_starts")
+    dur_lo, dur_hi = _int_bounds(params["duration_ms"], "duration_ms", 1)
+    gap_lo, gap_hi = _int_bounds(params["gap_ms"], "gap_ms", 1)
+    early_lo, early_hi = _int_bounds(params["early_ms"], "early_ms", 1)
+    if early_hi >= dur_lo:
+        raise ValueError("early_ms must stay shorter than every call")
+    level_lo, level_hi = _int_bounds(params["level_db"], "level_db", 0)
+    drop_lo, drop_hi = _int_bounds(params["drop_db"], "drop_db", 1)
+    if drop_lo < 15 or drop_hi > 30:
+        raise ValueError("drop_db must lie inside 15 to 30")
+    if level_lo < drop_hi:
+        raise ValueError("level_db must stay above the drop")
+    middles = _param_count(params["shadow_middles"], "shadow_middles")
+    shadow_singles = _param_count(params["shadow_singles"], "shadow_singles")
+    shadows = _flag(params, "shadows")
+    if middles > runs_three:
+        raise ValueError("shadow_middles exceed the runs of three")
+    if not shadows and (middles or shadow_singles):
+        raise ValueError("shadow counts must be zero when shadows are off")
+    runs = singles + runs_two + runs_three
+    if early > runs - 1:
+        raise ValueError("early_starts exceed the changes of caller")
+    return {
+        "animals": animals,
+        "singles": singles,
+        "runs_two": runs_two,
+        "runs_three": runs_three,
+        "early": early,
+        "duration": (dur_lo, dur_hi),
+        "gap": (gap_lo, gap_hi),
+        "early_ms": (early_lo, early_hi),
+        "level": (level_lo, level_hi),
+        "drop": (drop_lo, drop_hi),
+        "middles": middles,
+        "shadow_singles": shadow_singles,
+        "shadows": shadows,
+    }
+
+
+def _build_exchange(rng, parsed):
+    runs = (
+        [1] * parsed["singles"]
+        + [2] * parsed["runs_two"]
+        + [3] * parsed["runs_three"]
+    )
+    rng.shuffle(runs)
+    calls = []
+    for index, length in enumerate(runs):
+        animal = parsed["animals"][index % 2]
+        for place in range(length):
+            calls.append(
+                {"animal": animal, "run_len": length, "run_pos": place}
+            )
+    boundaries = [
+        index for index in range(1, len(calls)) if calls[index]["run_pos"] == 0
+    ]
+    if parsed["early"] > len(boundaries):
+        raise ValueError("early_starts exceed the changes of caller")
+    early = set(rng.sample(boundaries, parsed["early"]))
+    dur_lo, dur_hi = parsed["duration"]
+    gap_lo, gap_hi = parsed["gap"]
+    early_lo, early_hi = parsed["early_ms"]
+    level_lo, level_hi = parsed["level"]
+    clock = 0
+    for index, call in enumerate(calls):
+        duration = rng.randint(dur_lo, dur_hi)
+        call["start"] = clock
+        call["end"] = clock + duration
+        call["level"] = rng.randint(level_lo, level_hi)
+        if index + 1 == len(calls):
+            continue
+        if (index + 1) in early:
+            overlap = rng.randint(early_lo, early_hi)
+            if overlap >= duration:
+                raise ValueError("an early start does not fall inside the call")
+            clock = call["end"] - overlap
+        else:
+            clock = call["end"] + rng.randint(gap_lo, gap_hi)
+    middles = [
+        index
+        for index, call in enumerate(calls)
+        if call["run_len"] == 3 and call["run_pos"] == 1
+    ]
+    if parsed["middles"] > len(middles):
+        raise ValueError("shadow_middles exceed the runs of three")
+    chosen = set(rng.sample(middles, parsed["middles"]))
+    if parsed["shadow_singles"]:
+        candidates = []
+        last = len(calls) - 1
+        for index, call in enumerate(calls):
+            if call["run_len"] != 1 or index == 0 or index == last:
+                continue
+            if index in early or (index + 1) in early:
+                continue
+            if (
+                calls[index - 1]["animal"] == call["animal"]
+                or calls[index + 1]["animal"] == call["animal"]
+            ):
+                continue
+            candidates.append(index)
+        rng.shuffle(candidates)
+        taken = 0
+        for index in candidates:
+            if (index - 1) in chosen or (index + 1) in chosen:
+                continue
+            chosen.add(index)
+            taken += 1
+            if taken == parsed["shadow_singles"]:
+                break
+        if taken != parsed["shadow_singles"]:
+            raise ValueError(
+                "not enough single calls can take a second row "
+                f"({taken} available, {parsed['shadow_singles']} asked)"
+            )
+    drop_lo, drop_hi = parsed["drop"]
+    rows = []
+    other = {parsed["animals"][0]: parsed["animals"][1], parsed["animals"][1]: parsed["animals"][0]}
+    for index, call in enumerate(calls):
+        rows.append(
+            {
+                "animal": call["animal"],
+                "start": call["start"],
+                "end": call["end"],
+                "level": call["level"],
+            }
+        )
+        if index not in chosen:
+            continue
+        drop = rng.randint(drop_lo, drop_hi)
+        rows.append(
+            {
+                "animal": other[call["animal"]],
+                "start": call["start"],
+                "end": call["end"],
+                "level": call["level"] - drop,
+            }
+        )
+    rng.shuffle(rows)
+    for number, row in enumerate(rows, start=1):
+        row["row"] = number
+    return rows
+
+
+def _keep_callers(rows):
+    groups = {}
+    for row in rows:
+        groups.setdefault((row["start"], row["end"]), []).append(row)
+    kept = []
+    paired = 0
+    for key in sorted(groups):
+        group = groups[key]
+        if len(group) == 1:
+            kept.append(group[0])
+            continue
+        if len(group) != 2:
+            raise ValueError("more than two rows share the same times")
+        group = sorted(group, key=lambda item: item["level"], reverse=True)
+        drop = group[0]["level"] - group[1]["level"]
+        if drop < 15 or drop > 30:
+            raise ValueError("the lower level is not 15 to 30 dB below the higher one")
+        if group[0]["animal"] == group[1]["animal"]:
+            raise ValueError("a pair with equal times names one animal twice")
+        kept.append(group[0])
+        paired += 1
+    kept.sort(key=lambda item: item["start"])
+    starts = [item["start"] for item in kept]
+    if len(set(starts)) != len(starts):
+        raise ValueError("two kept calls start at the same time")
+    if starts != sorted(starts):
+        raise ValueError("kept calls are not ordered by start")
+    return kept, paired
+
+
+def _audit_exchange(rows, parsed):
+    if not 850 <= len(rows) <= 950:
+        raise ValueError(f"rows must be about 900, got {len(rows)}")
+    numbers = [row["row"] for row in rows]
+    if numbers != list(range(1, len(rows) + 1)):
+        raise ValueError("row numbers are not 1..N in file order")
+    starts = [row["start"] for row in rows]
+    if starts == sorted(starts):
+        raise ValueError("rows are sorted by time")
+    animals = {row["animal"] for row in rows}
+    if animals != set(parsed["animals"]):
+        raise ValueError("the rows must use both animals and no other")
+    for row in rows:
+        if row["end"] <= row["start"]:
+            raise ValueError("a detection ends before it starts")
+    kept, paired = _keep_callers(rows)
+    lengths = _run_lengths(kept)
+    if (
+        lengths.count(1) != parsed["singles"]
+        or lengths.count(2) != parsed["runs_two"]
+        or lengths.count(3) != parsed["runs_three"]
+    ):
+        raise ValueError("the runs of calls are not the ones asked for")
+    if any(length > 3 for length in lengths):
+        raise ValueError("a run is longer than three calls")
+    truth_changes, truth_early = _exchange_count(kept)
+    if truth_early != parsed["early"]:
+        raise ValueError("the early starts are not the number asked for")
+    if truth_changes != len(lengths) - 1:
+        raise ValueError("a change of caller is missing from the count")
+    ordered = sorted(rows, key=lambda item: (item["start"], item["row"]))
+    default_changes, default_early = _exchange_count(ordered)
+    if parsed["shadows"]:
+        share = Fraction(paired, len(kept))
+        if abs(share - Fraction(12, 100)) > Fraction(1, 100):
+            raise ValueError("the share of calls with a second row is not about 12%")
+        if paired != parsed["middles"] + parsed["shadow_singles"]:
+            raise ValueError("the number of second rows does not match the parameters")
+        if default_changes - truth_changes < 20 or default_early - truth_early < 20:
+            raise ValueError("the default route is not off by at least 20 in each count")
+    else:
+        if paired != 0:
+            raise ValueError("two rows share the same times")
+        if (default_changes, default_early) != (truth_changes, truth_early):
+            raise ValueError("the default route does not match the truth")
+    return {
+        "caller_changes": truth_changes,
+        "early_starts": truth_early,
+    }
+
+
+def _generate_exchange_count(rng, params, _canary):
+    """detections.csv for caller changes and early starts in one session.
+
+    Truth drops the lower level when two rows share their times, then counts
+    changes of animal and the negative gaps among those changes.
+    """
+    parsed = _parse_exchange(params)
+    rows = _build_exchange(rng, parsed)
+    totals = _audit_exchange(rows, parsed)
+    table = [
+        [
+            _whole_text(row["row"], "row"),
+            row["animal"],
+            _millis_text(row["start"], "start_s"),
+            _millis_text(row["end"], "end_s"),
+            _db_text(row["level"], "level_db"),
+        ]
+        for row in rows
+    ]
+    files = {
+        "about.json": format_data_file({"notes": _EXCHANGE_NOTES}),
+        "detections.csv": _csv_text(
+            ["row", "animal", "start_s", "end_s", "level_db"], table
+        ),
+    }
+    return files, totals
+
+
+_DETECTOR_LABELS = ("trill", "chirp")
+_DETECTOR_ROLES = ("single", "double", "triple", "missed")
+_DETECTOR_KEYS = (
+    "recordings",
+    "labels",
+    "per_recording",
+    "duration_ms",
+    "gap_ms",
+    "gap_jitter_ms",
+    "match_offsets_ms",
+    "false_ms",
+    "roles",
+    "false_detections",
+    "low_detections",
+    "score_low",
+    "score_high",
+    "stacked",
+)
+_DETECTOR_NOTES = (
+    "reference.csv lists the reference events, with one row per event. "
+    "The column recording is the name of the recording. "
+    "The column start_s is the start of the event in seconds. "
+    "The column end_s is the end of the event in seconds. "
+    "The column label is the call type. "
+    "detections.csv lists the detections, with one row per detection. "
+    "The column recording is the name of the recording. "
+    "The column start_s is the start of the detection in seconds. "
+    "The column end_s is the end of the detection in seconds. "
+    "The column label is the call type. "
+    "The column score is the score of the detection. "
+    "The lab's rule counts a detection when its score is 0.5 or more. "
+    "A counted detection is correct when it and a reference event of the same "
+    "recording and call type share at least half of the time the two cover "
+    "together, and no detection with a higher score has been counted for that "
+    "event. "
+    "Precision is the share of the counted detections that are correct."
+)
+_ROLE_COPIES = {"single": 1, "double": 2, "triple": 3, "missed": 0}
+
+
+def _same_length_iou(duration, offset):
+    return Fraction(duration - offset, duration + offset)
+
+
+def _parse_detector(params):
+    _expect_keys(params, _DETECTOR_KEYS)
+    if params["labels"] != list(_DETECTOR_LABELS):
+        raise ValueError("labels must be ['trill', 'chirp']")
+    recordings = _positive_int(params["recordings"], "recordings")
+    if recordings > 200:
+        raise ValueError("recordings must be at most 200")
+    per_map = _exact_keys(params["per_recording"], "per_recording", _DETECTOR_LABELS)
+    per = {}
+    for label in _DETECTOR_LABELS:
+        per[label] = _positive_int(per_map[label], f"per_recording.{label}")
+    duration = _positive_int(params["duration_ms"], "duration_ms")
+    gap = params["gap_ms"]
+    if not _is_integer(gap) or gap < 1000:
+        raise ValueError(f"gap_ms must be an integer of at least 1000, got {gap!r}")
+    jitter = _int_bounds(params["gap_jitter_ms"], "gap_jitter_ms", 0)
+    offsets = params["match_offsets_ms"]
+    if (
+        not isinstance(offsets, list)
+        or len(offsets) != 3
+        or not all(_is_integer(item) and item >= 0 for item in offsets)
+        or len(set(offsets)) != 3
+    ):
+        raise ValueError("match_offsets_ms must be three distinct non-negative integers")
+    for offset in offsets:
+        if offset >= duration:
+            raise ValueError("a match offset must be shorter than the event")
+        if offset >= gap:
+            raise ValueError("a match offset reaches the next reference event")
+        ratio = _same_length_iou(duration, offset)
+        if ratio < Fraction(52, 100):
+            raise ValueError("a match offset is not clearly above half the overlap")
+    false_ms = params["false_ms"]
+    if (
+        not isinstance(false_ms, list)
+        or len(false_ms) != 2
+        or not all(_is_integer(item) and item >= 1 for item in false_ms)
+    ):
+        raise ValueError("false_ms must be a list [length, separation] of positive integers")
+    roles_map = _exact_keys(params["roles"], "roles", _DETECTOR_LABELS)
+    false_map = _exact_keys(params["false_detections"], "false_detections", _DETECTOR_LABELS)
+    low_map = _exact_keys(params["low_detections"], "low_detections", _DETECTOR_LABELS)
+    roles = {}
+    false_counts = {}
+    low_counts = {}
+    high_needed = 0
+    low_needed = 0
+    for label in _DETECTOR_LABELS:
+        role_values = _exact_keys(roles_map[label], f"roles.{label}", _DETECTOR_ROLES)
+        counts = {}
+        for role in _DETECTOR_ROLES:
+            counts[role] = _param_count(role_values[role], f"roles.{label}.{role}")
+        if sum(counts.values()) != recordings * per[label]:
+            raise ValueError(f"roles.{label} do not match the recordings")
+        false_counts[label] = _param_count(false_map[label], f"false_detections.{label}")
+        low_counts[label] = _param_count(low_map[label], f"low_detections.{label}")
+        if false_counts[label] < 1:
+            raise ValueError(f"{label} needs a false detection")
+        if low_counts[label] < counts["missed"]:
+            raise ValueError(f"low detections of {label} are fewer than the missed events")
+        roles[label] = counts
+        matched = sum(counts[role] * _ROLE_COPIES[role] for role in _DETECTOR_ROLES)
+        high_needed += matched + false_counts[label]
+        low_needed += low_counts[label]
+    stacked = _flag(params, "stacked")
+    if not stacked:
+        for label in _DETECTOR_LABELS:
+            if roles[label]["double"] or roles[label]["triple"]:
+                raise ValueError("double and triple must be zero when stacked is off")
+    low_lo, low_hi = _int_bounds(params["score_low"], "score_low", 0)
+    high_lo, high_hi = _int_bounds(params["score_high"], "score_high", 0)
+    if not (low_hi <= 4999 and high_lo >= 5001 and high_hi <= 9999):
+        raise ValueError("scores must be four-decimal grid points off 0.5 and below 1")
+    if high_hi - high_lo + 1 < high_needed or low_hi - low_lo + 1 < low_needed:
+        raise ValueError("the score grid is smaller than the detections")
+    return {
+        "recordings": recordings,
+        "per": per,
+        "duration": duration,
+        "gap": gap,
+        "jitter": jitter,
+        "offsets": offsets,
+        "false_ms": false_ms,
+        "roles": roles,
+        "false": false_counts,
+        "low": low_counts,
+        "score_low": (low_lo, low_hi),
+        "score_high": (high_lo, high_hi),
+        "stacked": stacked,
+    }
+
+
+def _build_detector(rng, parsed):
+    recordings = [f"rec{number:02d}" for number in range(1, parsed["recordings"] + 1)]
+    refs = []
+    dets = []
+    cursors = {}
+    duration = parsed["duration"]
+    gap = parsed["gap"]
+    jitter_lo, jitter_hi = parsed["jitter"]
+    offsets = parsed["offsets"]
+    false_len, false_gap = parsed["false_ms"]
+    for label in _DETECTOR_LABELS:
+        roles = []
+        for role in _DETECTOR_ROLES:
+            roles.extend([role] * parsed["roles"][label][role])
+        rng.shuffle(roles)
+        per = parsed["per"][label]
+        for rec_index, recording in enumerate(recordings):
+            chunk = roles[rec_index * per : (rec_index + 1) * per]
+            if len(chunk) != per:
+                raise ValueError("roles do not fill the recordings")
+            clock = 0
+            for role in chunk:
+                start = clock
+                end = clock + duration
+                refs.append(
+                    {
+                        "recording": recording,
+                        "start": start,
+                        "end": end,
+                        "label": label,
+                    }
+                )
+                for copy in range(_ROLE_COPIES[role]):
+                    offset = offsets[copy]
+                    dets.append(
+                        {
+                            "recording": recording,
+                            "start": start + offset,
+                            "end": end + offset,
+                            "label": label,
+                            "high": True,
+                        }
+                    )
+                if role == "missed":
+                    dets.append(
+                        {
+                            "recording": recording,
+                            "start": start + offsets[0],
+                            "end": end + offsets[0],
+                            "label": label,
+                            "high": False,
+                        }
+                    )
+                clock = end + gap + rng.randint(jitter_lo, jitter_hi)
+            cursors[(recording, label)] = clock
+        for number in range(parsed["false"][label]):
+            recording = recordings[number % len(recordings)]
+            start = cursors[(recording, label)]
+            dets.append(
+                {
+                    "recording": recording,
+                    "start": start,
+                    "end": start + false_len,
+                    "label": label,
+                    "high": True,
+                }
+            )
+            cursors[(recording, label)] = start + false_len + false_gap
+        extra_low = parsed["low"][label] - parsed["roles"][label]["missed"]
+        for number in range(extra_low):
+            recording = recordings[number % len(recordings)]
+            start = cursors[(recording, label)]
+            dets.append(
+                {
+                    "recording": recording,
+                    "start": start,
+                    "end": start + false_len,
+                    "label": label,
+                    "high": False,
+                }
+            )
+            cursors[(recording, label)] = start + false_len + false_gap
+    high = [det for det in dets if det["high"]]
+    low = [det for det in dets if not det["high"]]
+    high_lo, high_hi = parsed["score_high"]
+    low_lo, low_hi = parsed["score_low"]
+    high_pool = list(range(high_lo, high_hi + 1))
+    low_pool = list(range(low_lo, low_hi + 1))
+    if len(high_pool) < len(high) or len(low_pool) < len(low):
+        raise ValueError("the score grid is smaller than the detections")
+    rng.shuffle(high_pool)
+    rng.shuffle(low_pool)
+    for det, unit in zip(high, high_pool):
+        det["score"] = unit
+    for det, unit in zip(low, low_pool):
+        det["score"] = unit
+    rng.shuffle(refs)
+    rng.shuffle(dets)
+    return refs, dets
+
+
+def _detector_routes(refs, dets):
+    """Lab rule and the any-overlap route, both ignoring scores below 0.5.
+
+    Scores are integer units of 0.0001. A counted detection is one at or above
+    5000. The lab rule walks those from the highest score down and lets each
+    take at most one still-free reference event.
+    """
+    half = Fraction(1, 2)
+    band = Fraction(1, 50)
+    groups = {}
+    for index, ref in enumerate(refs):
+        if ref["end"] <= ref["start"]:
+            raise ValueError("a reference event ends before it starts")
+        groups.setdefault((ref["recording"], ref["label"]), []).append(index)
+    for key, indexes in groups.items():
+        ordered = sorted(indexes, key=lambda index: refs[index]["start"])
+        for left, right in zip(ordered, ordered[1:]):
+            gap = refs[right]["start"] - refs[left]["end"]
+            if gap < 1000:
+                raise ValueError(
+                    "reference events of one recording and call type are under 1 s apart"
+                )
+    scores = [det["score"] for det in dets]
+    if len(scores) != len(set(scores)):
+        raise ValueError("two detections share a score")
+    for det in dets:
+        if det["end"] <= det["start"]:
+            raise ValueError("a detection ends before it starts")
+        matches = 0
+        for index in groups.get((det["recording"], det["label"]), []):
+            ref = refs[index]
+            ratio = _iou_ms(det["start"], det["end"], ref["start"], ref["end"])
+            if abs(ratio - half) < band:
+                raise ValueError("an overlap ratio is within 0.02 of one half")
+            if ratio >= half:
+                matches += 1
+        if matches > 1:
+            raise ValueError("a detection meets the overlap rule with two reference events")
+    counted = [index for index, det in enumerate(dets) if det["score"] >= 5000]
+    counted.sort(key=lambda index: -dets[index]["score"])
+    taken = set()
+    truth_hit = {label: 0 for label in _DETECTOR_LABELS}
+    default_hit = {label: 0 for label in _DETECTOR_LABELS}
+    total = {label: 0 for label in _DETECTOR_LABELS}
+    false_hit = {label: 0 for label in _DETECTOR_LABELS}
+    matched_refs = {label: {} for label in _DETECTOR_LABELS}
+    for index in counted:
+        det = dets[index]
+        label = det["label"]
+        total[label] += 1
+        fits = []
+        matched = False
+        for ref_index in groups.get((det["recording"], label), []):
+            ref = refs[ref_index]
+            ratio = _iou_ms(det["start"], det["end"], ref["start"], ref["end"])
+            if ratio < half:
+                continue
+            matched = True
+            matched_refs[label].setdefault(ref_index, 0)
+            matched_refs[label][ref_index] += 1
+            if ref_index not in taken:
+                fits.append(ref_index)
+        if matched:
+            default_hit[label] += 1
+        else:
+            false_hit[label] += 1
+        if len(fits) > 1:
+            raise ValueError("a detection meets the overlap rule with two reference events")
+        if fits:
+            taken.add(fits[0])
+            truth_hit[label] += 1
+    low = {label: 0 for label in _DETECTOR_LABELS}
+    for det in dets:
+        if det["score"] < 5000:
+            low[det["label"]] += 1
+    truth = {}
+    default = {}
+    found = {}
+    multi = {}
+    for label in _DETECTOR_LABELS:
+        if total[label] <= 0:
+            raise ValueError(f"{label} has no counted detection")
+        truth[label] = Fraction(truth_hit[label], total[label])
+        default[label] = Fraction(default_hit[label], total[label])
+        counts = matched_refs[label]
+        found[label] = sum(1 for count in counts.values() if count >= 1)
+        multi[label] = sum(1 for count in counts.values() if count >= 2)
+    return {
+        "truth": truth,
+        "default": default,
+        "found": found,
+        "multi": multi,
+        "false": false_hit,
+        "low": low,
+        "total": total,
+    }
+
+
+def _audit_detector(refs, dets, parsed):
+    if not 450 <= len(refs) <= 550:
+        raise ValueError(f"reference events must be about 500, got {len(refs)}")
+    if not 850 <= len(dets) <= 950:
+        raise ValueError(f"detections must be about 900, got {len(dets)}")
+    recordings = {ref["recording"] for ref in refs}
+    if recordings != {f"rec{number:02d}" for number in range(1, parsed["recordings"] + 1)}:
+        raise ValueError("the recording names are not the ones asked for")
+    if [ref["start"] for ref in refs] == sorted(ref["start"] for ref in refs):
+        raise ValueError("reference rows are sorted by time")
+    if [det["start"] for det in dets] == sorted(det["start"] for det in dets):
+        raise ValueError("detection rows are sorted by time")
+    labels_seen = {ref["label"] for ref in refs} | {det["label"] for det in dets}
+    if labels_seen != set(_DETECTOR_LABELS):
+        raise ValueError("the rows must use both call types and no other")
+    per_label = {label: 0 for label in _DETECTOR_LABELS}
+    per_recording = {}
+    for ref in refs:
+        per_label[ref["label"]] += 1
+        per_recording.setdefault(ref["recording"], {label: 0 for label in _DETECTOR_LABELS})
+        per_recording[ref["recording"]][ref["label"]] += 1
+    for label in _DETECTOR_LABELS:
+        if per_label[label] != parsed["recordings"] * parsed["per"][label]:
+            raise ValueError(f"{label} reference events are not the number asked for")
+    for recording, counts in per_recording.items():
+        for label in _DETECTOR_LABELS:
+            if counts[label] != parsed["per"][label]:
+                raise ValueError(f"{recording} does not hold the asked {label} events")
+    routes = _detector_routes(refs, dets)
+    for label in _DETECTOR_LABELS:
+        if routes["false"][label] < 1:
+            raise ValueError(f"{label} has no false detection")
+        if routes["low"][label] < 1:
+            raise ValueError(f"{label} has no detection below 0.5")
+        if parsed["stacked"]:
+            found = routes["found"][label]
+            if found <= 0:
+                raise ValueError(f"{label} has no found reference event")
+            share = Fraction(routes["multi"][label], found)
+            if abs(share - Fraction(3, 10)) > Fraction(1, 50):
+                raise ValueError(
+                    f"{label} found events with two or three detections are not about 30%"
+                )
+            if routes["default"][label] - routes["truth"][label] <= Fraction(1, 25):
+                raise ValueError(
+                    f"the default route for {label} is not off by more than 0.04"
+                )
+        else:
+            if routes["multi"][label] != 0:
+                raise ValueError(
+                    f"a {label} reference event has more than one counted detection"
+                )
+            if routes["default"][label] != routes["truth"][label]:
+                raise ValueError(f"the default route for {label} does not match the truth")
+    return routes["truth"]
+
+
+def _generate_detector_precision(rng, params, _canary):
+    """reference.csv and detections.csv for precision of two call types.
+
+    Truth applies the lab rule: scores of 0.5 or more, highest first, and a
+    reference event is taken once. Intersection over union uses exact fractions.
+    """
+    parsed = _parse_detector(params)
+    refs, dets = _build_detector(rng, parsed)
+    truth = _audit_detector(refs, dets, parsed)
+    ref_rows = [
+        [
+            ref["recording"],
+            _millis_text(ref["start"], "start_s"),
+            _millis_text(ref["end"], "end_s"),
+            ref["label"],
+        ]
+        for ref in refs
+    ]
+    det_rows = [
+        [
+            det["recording"],
+            _millis_text(det["start"], "start_s"),
+            _millis_text(det["end"], "end_s"),
+            det["label"],
+            _score_units_text(det["score"], "score"),
+        ]
+        for det in dets
+    ]
+    files = {
+        "about.json": format_data_file({"notes": _DETECTOR_NOTES}),
+        "reference.csv": _csv_text(
+            ["recording", "start_s", "end_s", "label"], ref_rows
+        ),
+        "detections.csv": _csv_text(
+            ["recording", "start_s", "end_s", "label", "score"], det_rows
+        ),
+    }
+    return files, {
+        "precision_trill": float(truth["trill"]),
+        "precision_chirp": float(truth["chirp"]),
+    }
+
+
 # name -> callable(rng, params, canary) -> (files, truth)
 # files maps a relative path to text. Text that is not JSON is kept as written.
 GENERATORS = {
@@ -2095,6 +2917,8 @@ GENERATORS = {
     "label_agreement": _generate_label_agreement,
     "active_share": _generate_active_share,
     "calls_per_minute": _generate_calls_per_minute,
+    "exchange_count": _generate_exchange_count,
+    "detector_precision": _generate_detector_precision,
 }
 
 
